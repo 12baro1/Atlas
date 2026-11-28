@@ -23,8 +23,8 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("atlas.scan_service")
 
-# Hard ceiling shared by Telegram scan commands and the durable scan queue.
 DEFAULT_SCAN_UNIVERSE_LIMIT = 50
+MAX_SCAN_UNIVERSE_LIMIT = 300
 SCAN_PUBLICATION_BATCH_SIZE = 10
 
 
@@ -43,7 +43,7 @@ class ScanService:
         refresh_tracked_setups=None,
         universe_limit: int = DEFAULT_SCAN_UNIVERSE_LIMIT,
     ):
-        self.universe_limit = min(max(1, int(universe_limit)), DEFAULT_SCAN_UNIVERSE_LIMIT)
+        self.universe_limit = min(max(1, int(universe_limit)), MAX_SCAN_UNIVERSE_LIMIT)
         self.continuous = continuous
         self.scan_allowed = scan_allowed
         self.refresh_tracked_setups = refresh_tracked_setups
@@ -132,10 +132,8 @@ class ScanService:
     def enforce_universe_limit(self) -> Optional[Dict[str, Any]]:
         """Migrate oversized legacy generations to the top volume-ranked N.
 
-        Historical generations remain in SQLite. We deliberately supersede
-        unfinished jobs from the old 300-coin scan: processing them after
-        switching the cap to 50 would violate the new contract. The setup
-        pool and user-owned trade tracking are not deleted.
+        Historical generations remain in SQLite. The active generation
+        must fit the configured cap; user-owned trade tracking stays separate.
         """
         progress = self.queue.progress()
         if int(progress.get("total") or 0) <= self.universe_limit:
@@ -231,7 +229,7 @@ class ScanService:
     def start_scan(self, limit: Optional[int] = None) -> Dict[str, Any]:
         """Enqueue the requested scan and make sure workers are running.
 
-        - limit=None scans the top 50 Gate.io contracts by 24h quote turnover.
+        - limit=None uses the configured Gate.io 24h quote turnover shortlist.
         - If the current scan generation still has unfinished work, the
           command resumes it instead of restarting — even when the inventory
           is temporarily unavailable.
@@ -241,8 +239,7 @@ class ScanService:
         - A larger request during an unfinished generation extends that same
         generation without resetting completed jobs or checkpoints.
         """
-        # "Scan all" means all of the configured liquid universe. Preserve
-        # smaller requests and clamp unbounded/larger requests to top 50.
+        # "Scan all" means all of the configured liquid universe.
         if self.continuous:
             # The worker owns network ranking and publication; commands read the durable queue.
             ranking = self.queue.generation_ranking()
@@ -252,7 +249,8 @@ class ScanService:
             self.queue.reorder_pending(selected + ranked[len(selected):])
             self.ensure_workers()
             return {"started": bool(ranked), "selected": len(selected), "universe_size": len(ranked),
-                    "continuous": True, "ranking_source": ranking.get("ranking_source"), "progress": self.queue.progress()}
+                    "continuous": True, "universe_limit": self.universe_limit,
+                    "ranking_source": ranking.get("ranking_source"), "progress": self.queue.progress()}
         if limit is None:
             limit = self.universe_limit
         else:

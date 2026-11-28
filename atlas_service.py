@@ -29,7 +29,9 @@ def notify_systemd(message):
 
 
 def configured_max_symbols(raw_value: str | None) -> int:
-    """Return the scanner cap; legacy zero/unlimited settings are clamped to the top 50."""
+    """Use a bounded scan size, with 50 symbols as the default."""
+    from scan_service import MAX_SCAN_UNIVERSE_LIMIT
+
     if raw_value is None or not str(raw_value).strip():
         return DEFAULT_MAX_SYMBOLS
     try:
@@ -40,7 +42,7 @@ def configured_max_symbols(raw_value: str | None) -> int:
         raise ValueError("ATLAS_MAX_SYMBOLS must be a non-negative integer")
     if value == 0:
         return DEFAULT_MAX_SYMBOLS
-    return min(value, DEFAULT_MAX_SYMBOLS)
+    return min(value, MAX_SCAN_UNIVERSE_LIMIT)
 
 
 def select_live_symbols(markets, max_symbols: int = DEFAULT_MAX_SYMBOLS, exchange_client=None):
@@ -203,8 +205,8 @@ def main() -> int:
     auto_register_on_startup()
 
     # The durable ScanService is the only background analysis pipeline.
-    # The legacy full_scan loop would analyze the same 50 symbols a second time.
-    runtime = AtlasRuntime(symbols=symbols, logger=logger, full_scan=False)
+    # The legacy full_scan loop would duplicate the durable scanner's work.
+    runtime = AtlasRuntime(symbols=symbols, logger=logger, full_scan=False, scan_universe_limit=max_symbols)
     telegram_commands = create_telegram_command_service(runtime, logger=logger)
     if telegram_commands is not None:
         runtime.attach_telegram_service(telegram_commands)
@@ -220,13 +222,11 @@ def main() -> int:
     )
     logger.info("Selected symbols: %s", ", ".join(symbols))
 
-    # Migration: old persisted 300-symbol queues must not resume after this
-    # service switches to the top-50 market universe. Older generations remain
-    # intact in SQLite, and Telegram trade tracking is not touched.
+    # Supersede unfinished generations above the configured cap.
     migrated = runtime._scan_service.enforce_universe_limit()
     if (migrated is not None and not migrated.get("rebuilt")
             and int(runtime._scan_queue.progress().get("total") or 0) > max_symbols):
-        raise RuntimeError("Cannot migrate legacy scan queue to top-50 volume ranking")
+        raise RuntimeError(f"Cannot migrate legacy scan queue to top-{max_symbols} volume ranking")
 
     runtime.start(daemon=True)
     if telegram_commands is not None:

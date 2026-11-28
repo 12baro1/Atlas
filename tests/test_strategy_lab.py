@@ -1,3 +1,5 @@
+import pytest
+
 from strategy_lab import SevenStrategyLab, _valid_plan
 
 
@@ -694,6 +696,26 @@ def test_common_filter_finalizes_raw_strategy_geometry_and_selects_complete_plan
     assert selected["stop_loss"] < selected["entry"] < selected["tp1"] < selected["tp2"] < selected["tp3"]
     assert "initial_stop_loss" not in selected
 
+
+@pytest.mark.parametrize("direction", ["LONG", "SHORT"])
+def test_raw_geometry_chooses_nearest_confirmed_stop_that_meets_atr_floor(direction):
+    from strategy_lab import _finalize_candidate_geometry, _raw_candidate, _risk_validate_candidate
+
+    highs = [102, 103, 110, 103, 102, 103, 112, 103, 102, 103, 114, 103, 102]
+    lows = [99.8] * len(highs)
+    lows[2], lows[6] = 99.6, 98.0
+    if direction == "SHORT":
+        highs, lows = [200 - low for low in lows], [200 - high for high in highs]
+    candles = [Candle(100, high, low, 100) for high, low in zip(highs, lows)]
+    raw = _raw_candidate(direction, 100, 99.5 if direction == "LONG" else 100.5,
+                         1, "trend_pullback", 75)
+
+    assert _finalize_candidate_geometry(raw, [candles]) is None
+    assert raw["stop_loss"] == (97.95 if direction == "LONG" else 102.05)
+    assert [raw[key] for key in ("tp1", "tp2", "tp3")] == (
+        [110, 112, 114] if direction == "LONG" else [90, 88, 86]
+    )
+    assert _risk_validate_candidate(raw)["eligible"] is True
 
 
 def test_common_filter_rejects_targets_that_collapse_to_same_exchange_price(monkeypatch):

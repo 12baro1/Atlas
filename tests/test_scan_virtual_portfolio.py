@@ -226,6 +226,30 @@ def test_scan_publishes_market_before_waiting_for_full_batch(tmp_path, pool, mon
         queue.close()
 
 
+def test_configured_300_symbol_scan_publishes_after_ten_and_refreshes_tracking(tmp_path, pool):
+    queue = ScanQueue(tmp_path / "queue")
+    try:
+        symbols = [BTC] + [f"S{i}/USDT:USDT" for i in range(1, 300)]
+        queue.rebuild(symbols, ranking_source="gateio_24h_quote_volume")
+        runtime = MagicMock()
+        runtime._opportunity_pool.return_value = pool
+        refreshed = MagicMock()
+        scanner = ScanService(runtime, queue, MagicMock(), continuous=True, universe_limit=300,
+                              refresh_tracked_setups=refreshed)
+        scanner.ensure_workers = MagicMock()
+        assert scanner.start_scan(300)["selected"] == 300
+        for i in range(10):
+            claim = queue.claim_next()
+            symbol = claim["symbol"]
+            queue.complete(symbol, True, claim=claim, result=observation(symbol, setup=(i == 0)))
+        scanner.roll_cycle()
+        refreshed.assert_called_once()
+        assert pool.get_best_setups()[0].symbol == BTC
+        assert queue.progress()["pending"] == 290
+    finally:
+        queue.close()
+
+
 def test_scan_publishes_and_checks_tracking_after_ten_terminal_jobs_including_failures(tmp_path, pool):
     from contextlib import closing
 

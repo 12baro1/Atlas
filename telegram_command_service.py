@@ -1402,9 +1402,11 @@ class TelegramCommandService:
             return "ATLAS | TARAMA BAŞLATILAMADI\nMevcut tarama kuyruğu değiştirilmedi. /taramadurum ile durumu kontrol et."
         if result.get("continuous"):
             progress = result["progress"]
-            limit_note = (f"İstenen: {limit} | En fazla 50 coin taranabilir.\n"
-                          if limit is not None and int(limit) > 50 else "")
-            return (limit_note + f"En fazla 50 hacimli coin | Döngü {progress['generation']}\n"
+            from scan_service import DEFAULT_SCAN_UNIVERSE_LIMIT
+            cap = result.get("universe_limit", DEFAULT_SCAN_UNIVERSE_LIMIT)
+            limit_note = (f"İstenen: {limit} | En fazla {cap} coin taranabilir.\n"
+                          if limit is not None and int(limit) > cap else "")
+            return (limit_note + f"En fazla {cap} hacimli coin | Döngü {progress['generation']}\n"
                     f"Öncelik: hacim sıralamasındaki ilk {result['selected']} sembolün bekleyen işleri.\n"
                     f"Başarılı: {progress['done']} | Başarısız: {progress['failed']} | Bekleyen: {progress['pending']}")
         return self._format_scan_progress(result)
