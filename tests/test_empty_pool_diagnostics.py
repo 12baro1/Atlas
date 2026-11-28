@@ -54,8 +54,8 @@ def test_expired_market_is_stored_but_not_actionable(tmp_path, monkeypatch):
         assert stats["validated_stored"] == 1
         assert stats["market_expired"] == 1
         report = service().handle_pool_status()
-        assert "MARKET süresi dolan: 1" in report
-        assert "Doğrulanmış kayıt (toplam): 1" in report
+        assert "MARKET giriş süresi dolan: 1" in report
+        assert "Havuzda kayıtlı setup: 1" in report
         assert "Güncel giriş adayı: 0" in report
         assert "Şu an girilebilir doğrulanmış setup yok" in report
     finally:
@@ -72,5 +72,27 @@ def test_limit_remains_actionable_when_market_expires(tmp_path):
         assert [c.symbol for c in pool.get_best_setups(limit=5)] == [limit.symbol]
         assert pool.get_stats()["validated"] == 1
         assert pool.get_stats()["market_expired"] == 1
+    finally:
+        pool.stop()
+
+
+def test_pool_counts_expired_market_once_and_reports_other_stale_evidence(tmp_path, monkeypatch):
+    pool = OpportunityPool(base_path=tmp_path / "pool", auto_persist=False)
+    monkeypatch.setattr(opportunity_pool, "_pool_instance", pool)
+    try:
+        now = int(time.time() * 1000)
+        expired = candidate("BTC", entry_type="MARKET")
+        outdated = candidate("ETH", entry_type="LIMIT")
+        fresh = candidate("SOL", entry_type="LIMIT")
+        publish(pool, expired, outdated, fresh)
+        expired.created_at_ms = now - 3 * 60_000
+        expired.requires_revalidation = True
+        outdated.evidence_at_ms = now - 3 * 3_600_000
+
+        report = service().handle_pool_status()
+        assert "Havuzda kayıtlı setup: 3" in report
+        assert "MARKET giriş süresi dolan: 1" in report
+        assert "Güncel analiz kanıtı eksik: 1" in report
+        assert "Güncel giriş adayı: 1" in report
     finally:
         pool.stop()
