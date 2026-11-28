@@ -179,16 +179,19 @@ def _finalize_candidate_geometry(candidate, candle_sets):
         return "INVALID_OHLC_IN_STRUCTURE_DATA"
 
     buffer = atr * 0.05
+    minimum_stop = atr * float(getattr(Config, "MIN_STOP_ATR_MULTIPLIER", 0.75))
     if direction == "LONG":
-        invalidation = [value for value in swing_lows if value < entry]
-        if not invalidation:
-            return "NO_CONFIRMED_STOP_INVALIDATION"
-        structural_stop = max(invalidation) - buffer
+        invalidation = [value - buffer for value in swing_lows if value < entry]
+        stops = [stop for stop in invalidation if stop > 0 and entry - stop >= minimum_stop]
+        structural_stop = max(stops, default=None)
     else:
-        invalidation = [value for value in swing_highs if value > entry]
-        if not invalidation:
-            return "NO_CONFIRMED_STOP_INVALIDATION"
-        structural_stop = min(invalidation) + buffer
+        invalidation = [value + buffer for value in swing_highs if value > entry]
+        stops = [stop for stop in invalidation if stop - entry >= minimum_stop]
+        structural_stop = min(stops, default=None)
+    if not invalidation:
+        return "NO_CONFIRMED_STOP_INVALIDATION"
+    if structural_stop is None:
+        return "STOP_BELOW_ATR_FLOOR"
 
     risk_distance = entry - structural_stop if direction == "LONG" else structural_stop - entry
     if not math.isfinite(risk_distance) or risk_distance <= 0:

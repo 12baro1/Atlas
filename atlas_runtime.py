@@ -45,7 +45,7 @@ def _is_fresh_15m_data(candles, now_ms, max_age_seconds):
 class AtlasRuntime:
     """Background scanner runtime that feeds UI without flooding stdout."""
 
-    def __init__(self, symbols=None, logger=None, full_scan=False):
+    def __init__(self, symbols=None, logger=None, full_scan=False, *, scan_universe_limit=None):
         self.symbols = list(symbols or [])
         self.full_scan = bool(full_scan)
         self.logger = logger or logging.getLogger("atlas.runtime")
@@ -113,7 +113,7 @@ class AtlasRuntime:
         # the Telegram service lifecycle.
         from market_inventory import get_market_inventory
         from scan_queue import ScanQueue
-        from scan_service import ScanService
+        from scan_service import DEFAULT_SCAN_UNIVERSE_LIMIT, ScanService
         from daily_refresh import DailyPoolRefresh
         self._market_inventory = get_market_inventory(exchange=exchange)
         self._scan_queue = ScanQueue()
@@ -122,11 +122,13 @@ class AtlasRuntime:
             scan_queue=self._scan_queue,
             market_inventory=self._market_inventory, continuous=True,
         )
+        if scan_universe_limit is None:
+            scan_universe_limit = min(len(self.symbols) or DEFAULT_SCAN_UNIVERSE_LIMIT, DEFAULT_SCAN_UNIVERSE_LIMIT)
         self._scan_service = ScanService(
             runtime=self, queue=self._scan_queue, inventory=self._market_inventory, continuous=True,
             worker_count=1, analysis_gap_seconds=5, scan_allowed=self._daily_refresh.scan_allowed,
             refresh_tracked_setups=self._refresh_tracked_setups,
-            universe_limit=min(len(self.symbols), 50) if self.symbols else 50,
+            universe_limit=scan_universe_limit,
         )
 
         with self._journal_lock:
