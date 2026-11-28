@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 
-DEFAULT_MAX_SYMBOLS = 50
+DEFAULT_MAX_SYMBOLS = 300
 DEFAULT_SCAN_INTERVAL_SECONDS = 900
 
 
@@ -29,7 +29,7 @@ def notify_systemd(message):
 
 
 def configured_max_symbols(raw_value: str | None) -> int:
-    """Use a bounded scan size, with 50 symbols as the default."""
+    """Use a bounded scan size, with 300 symbols as the default."""
     from scan_service import MAX_SCAN_UNIVERSE_LIMIT
 
     if raw_value is None or not str(raw_value).strip():
