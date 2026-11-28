@@ -57,7 +57,7 @@ Belirli bir sembolle doğrudan açmak için:
 
 ## VPS üzerinde sürekli canlı analiz servisi
 
-Sunucu servisi, terminal arayüzünü açmadan aynı `AtlasRuntime` ve `AtlasEngine` analiz hattını arka planda çalıştırır. Beş strateji, iki kanıt uzmanı ve tek karar mekanizması kullanılır. Gate.io USDT perpetual sözleşmeleri 24 saatlik USDT işlem hacmine göre sıralanır. Varsayılan tarama 50 semboldür. Sunucuda `.env` içindeki `ATLAS_MAX_SYMBOLS` ile 1–300 arasında sınır seçilebilir. Fırsat havuzu her 10 sonuçlanan sembolde güncellenir. Sonraki gruptan önce işlem takibi kontrol edilir.
+Sunucu servisi, terminal arayüzünü açmadan aynı `AtlasRuntime` ve `AtlasEngine` analiz hattını arka planda çalıştırır. Beş strateji, iki kanıt uzmanı ve tek karar mekanizması kullanılır. Gate.io USDT perpetual sözleşmeleri 24 saatlik USDT işlem hacmine göre sıralanır. Sunucuda varsayılan tarama 300 semboldür. `.env` içindeki `ATLAS_MAX_SYMBOLS` ile 1–300 arasında bir sınır seçilebilir. Daha küçük bir tarama sürüyorsa önce o döngü tamamlanır. Fırsat havuzu her 10 sonuçlanan sembolde güncellenir. Sonraki gruptan önce işlem takibi kontrol edilir.
 
 ### Otomatik kurulum (önerilen)
 
