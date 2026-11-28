@@ -478,7 +478,7 @@ def test_pool_status_shows_only_persistent_pool_contents(monkeypatch):
     message = TelegramCommandService(SimpleNamespace(), "token", "chat").handle_pool_status()
     assert "ATLAS | FIRSAT HAVUZU" in message
     assert "Aday: 3" in message
-    assert "Doğrulanmış: 2" in message
+    assert "Güncel giriş adayı: 2" in message
     assert "SMC" not in message
     assert "/islemler" in message
 

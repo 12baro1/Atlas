@@ -1255,14 +1255,16 @@ class OpportunityPool:
         now_ms = int(time.time()*1000)
         with self._lock:
             from market_plan_safety import MAX_MARKET_SIGNAL_AGE_MS
-            validated_now = sum(self._fresh_validation(c, now_ms) for c in self._validated.values())
-            expired_market = sum(
-                c.entry_type == "MARKET"
-                and int(c.created_at_ms or 0) > 0
-                and now_ms - int(c.created_at_ms) > MAX_MARKET_SIGNAL_AGE_MS
-                for c in self._validated.values()
-            )
-            unverified_evidence = sum(bool(c.requires_revalidation) for c in self._validated.values())
+            validated_now = expired_market = unverified_evidence = 0
+            for candidate in self._validated.values():
+                created = int(candidate.created_at_ms or 0)
+                if (candidate.entry_type == "MARKET" and created > 0
+                        and now_ms - created > MAX_MARKET_SIGNAL_AGE_MS):
+                    expired_market += 1
+                elif self._fresh_validation(candidate, now_ms):
+                    validated_now += 1
+                else:
+                    unverified_evidence += 1
             return {
                 "candidates": len(self._candidates),
                 "validated": validated_now,

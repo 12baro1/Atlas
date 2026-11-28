@@ -1338,13 +1338,11 @@ class TelegramCommandService:
             "ATLAS | FIRSAT HAVUZU",
             "",
             f"Aday: {stats.get('candidates', 0)}",
-            f"Doğrulanmış: {stats.get('validated', 0)}",
             f"Güncel giriş adayı: {stats.get('validated', 0)}",
-            f"Doğrulanmış kayıt (toplam): {stats.get('validated_stored', stats.get('validated', 0))}",
+            f"Havuzda kayıtlı setup: {stats.get('validated_stored', stats.get('validated', 0))}",
             f"Aktif takip: {stats.get('active', 0)}",
             f"Arşiv: {stats.get('history', 0)}",
         ]
-        waiting = stats.get("validated_stored", stats.get("validated", 0)) - stats.get("validated", 0)
         if stats.get("last_batch_ms"):
             published = datetime.fromtimestamp(stats["last_batch_ms"] / 1000, ZoneInfo("Europe/Istanbul"))
             lines.append(f"Son havuz güncellemesi {published:%d.%m %H:%M} TSİ")
@@ -1352,13 +1350,9 @@ class TelegramCommandService:
             analyzed, selected = stats["last_batch_result"]
             lines.append(f"Son yayında {analyzed} analiz · {selected} seçilen setup")
         if stats.get("market_expired"):
-            lines.append(f"MARKET süresi dolan: {stats['market_expired']} (2 dakika sonra yeni giriş değildir)")
+            lines.append(f"MARKET giriş süresi dolan: {stats['market_expired']}")
         if stats.get("needs_revalidation"):
-            lines.append(f"Verisi yeniden doğrulanacak: {stats['needs_revalidation']}")
-        other_waiting = max(0, waiting - int(stats.get("market_expired") or 0) -
-                            int(stats.get("needs_revalidation") or 0))
-        if other_waiting:
-            lines.append(f"Güncel kanıtı bulunmayan: {other_waiting}")
+            lines.append(f"Güncel analiz kanıtı eksik: {stats['needs_revalidation']}")
         if best:
             item = best[0]
             entry_type = str(getattr(item, "entry_type", "") or getattr(item, "setup_type", "—")).upper()
@@ -1376,7 +1370,7 @@ class TelegramCommandService:
         else:
             lines.extend(["", "Şu an girilebilir doğrulanmış setup yok."])
             if stats.get("validated_stored"):
-                lines.append("Havuzda eski kayıtlar var; bunlar yeni MARKET giriş talimatı değildir.")
+                lines.append("Eski fırsatlar havuzda saklanır. Yeni fırsatlar normal sembol taramasından gelir.")
             lines.append("Nedenler: /istatistik | Tarama: /taramadurum | Veri: /veri")
         lines.extend([
             "",
