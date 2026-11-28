@@ -223,7 +223,7 @@ class PoolStore:
         """Commit a lifecycle transition and its history as one durable unit."""
         with self._transaction() as conn:
             if publication:
-                key, incoming, _ = publication
+                key, incoming, _, _ = publication
                 previous = conn.execute("SELECT value FROM pool_meta WHERE key=?", (key,)).fetchone()
                 if key == "published_scan_batch":
                     position = tuple(map(int, incoming.split(":")))
@@ -241,8 +241,11 @@ class PoolStore:
                 self.save_pool(name, records, connection=conn)
             self.append_history(history, connection=conn)
             if publication:
-                marker, value, decisions = publication
+                marker, value, decisions, summary = publication
                 conn.execute("INSERT OR REPLACE INTO pool_meta VALUES(?,?)", (marker,str(value)))
+                if summary is not None:
+                    conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_cycle_summary',?)",
+                                 (json.dumps(summary),))
                 if decisions:
                     conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_batch_ms',?)",
                                  (str(int(time.time() * 1000)),))
@@ -713,6 +716,12 @@ class PoolStore:
                 break
         result.reverse()
         return result
+
+    def market_window_expired(self, setup_id):
+        return self._thread_conn().execute(
+            "SELECT 1 FROM history WHERE setup_id=? AND status='EXPIRED' "
+            "AND reason='MARKET_WINDOW_EXPIRED' LIMIT 1", (setup_id,),
+        ).fetchone() is not None
 
     # ------------------------------------------------------------------
     # Migration from the legacy JSON files

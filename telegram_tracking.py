@@ -494,7 +494,12 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
             plan.pop("network_failures", None)
             attempts = plan.get("retry_count", 0) + 1
             plan["retry_count"] = attempts
-            delay = 15 * MINUTE if attempts >= QUICK_VERIFICATION_ATTEMPTS else MINUTE * 2 ** (attempts - 1)
+            if attempts < QUICK_VERIFICATION_ATTEMPTS:
+                delay = MINUTE * 2 ** (attempts - 1)
+            elif entry_confirmed(plan):
+                delay = 15 * MINUTE
+            else:
+                delay = 15 * MINUTE * 2 ** min((attempts - QUICK_VERIFICATION_ATTEMPTS) // 3, 4)
             plan["retry_at"] = now + delay
         return "AMBIGUOUS", plan
     return ("ACTIVE" if plan["entry_reached"] else "WAITING"), plan
@@ -538,15 +543,19 @@ def save(conn, symbol, row, result):
     was_confirmed = entry_confirmed(old)
     if confirmed and not was_confirmed:
         record("ENTRY", "Sinyal takibi: giriş seviyesi görüldü.")
-    for level in sorted(set(plan.get("tps_hit", [])) - set(old.get("tps_hit", []))):
-        record(f"TP{level}", f"Sinyal takibi: TP{level} alındı.")
+    new_targets = sorted(set(plan.get("tps_hit", [])) - set(old.get("tps_hit", [])))
+    closure = f"\nSinyal kapandı · {plan['realized_r']:+.2f}R" if new_state == "CLOSED" else ""
+    for level in new_targets:
+        closing_target = plan["status"] != "SL" and level == new_targets[-1]
+        record(f"TP{level}", f"Sinyal takibi: TP{level} alındı." + (closure if closing_target else ""))
     if plan["status"] == "SL":
-        record("STOP", "Sinyal takibi: stop görüldü.")
+        record("STOP", "Sinyal takibi: stop görüldü." + closure)
     if new_state == "INVALIDATED" and plan.get("status") == "ENTRY_REJECTED":
         record("ENTRY_REJECTED", "MARKET giriş reddedildi: fiyat sapması, stop riski veya net TP1 eşiği.")
     if new_state == "CLOSED":
         watch_closed_targets(conn, chat, symbol, revision, plan)
-        record("CLOSED", f"Sinyal kapandı | {plan['realized_r']:+.2f}R")
+        if plan["status"] != "SL" and not new_targets:
+            record("CLOSED", closure.strip())
     was_verifying_open_position = state == "AMBIGUOUS" and was_confirmed
     if confirmed and new_state == "AMBIGUOUS" and not was_verifying_open_position:
         record(f"VERIFY_{plan['blocked_at']}", "DOĞRULAMA BEKLİYOR — " + plan["ambiguity_reason"])

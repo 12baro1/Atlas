@@ -41,7 +41,7 @@ def test_missing_atr_and_market_history_cannot_be_fabricated():
     assert outcome["reason"] == "STOP_ATR_UNAVAILABLE"
 
 
-def test_expired_market_is_stored_but_not_actionable(tmp_path, monkeypatch):
+def test_expired_market_moves_to_history(tmp_path, monkeypatch):
     pool = OpportunityPool(base_path=str(tmp_path / "pool"), auto_persist=False)
     monkeypatch.setattr(opportunity_pool, "_pool_instance", pool)
     try:
@@ -51,13 +51,12 @@ def test_expired_market_is_stored_but_not_actionable(tmp_path, monkeypatch):
         assert pool.get_best_setups(limit=5) == []
         stats = pool.get_stats()
         assert stats["validated"] == 0
-        assert stats["validated_stored"] == 1
-        assert stats["market_expired"] == 1
+        assert stats["validated_stored"] == 0
+        assert stats["history"] == 1
         report = service().handle_pool_status()
-        assert "MARKET giriş süresi dolan: 1" in report
-        assert "Havuzda kayıtlı setup: 1" in report
         assert "Güncel giriş adayı: 0" in report
         assert "Şu an girilebilir doğrulanmış setup yok" in report
+        assert "BTC/USDT · LONG · MARKET giriş süresi doldu" in service().handle_history()
     finally:
         pool.stop()
 
@@ -71,12 +70,12 @@ def test_limit_remains_actionable_when_market_expires(tmp_path):
         market.created_at_ms = int(time.time() * 1000) - 5 * 60_000
         assert [c.symbol for c in pool.get_best_setups(limit=5)] == [limit.symbol]
         assert pool.get_stats()["validated"] == 1
-        assert pool.get_stats()["market_expired"] == 1
+        assert pool.get_stats()["history"] == 1
     finally:
         pool.stop()
 
 
-def test_pool_counts_expired_market_once_and_reports_other_stale_evidence(tmp_path, monkeypatch):
+def test_expired_market_and_old_limit_each_archive_once(tmp_path, monkeypatch):
     pool = OpportunityPool(base_path=tmp_path / "pool", auto_persist=False)
     monkeypatch.setattr(opportunity_pool, "_pool_instance", pool)
     try:
@@ -90,9 +89,39 @@ def test_pool_counts_expired_market_once_and_reports_other_stale_evidence(tmp_pa
         outdated.evidence_at_ms = now - 3 * 3_600_000
 
         report = service().handle_pool_status()
-        assert "Havuzda kayıtlı setup: 3" in report
-        assert "MARKET giriş süresi dolan: 1" in report
-        assert "Güncel analiz kanıtı eksik: 1" in report
         assert "Güncel giriş adayı: 1" in report
+        assert {row["invalidation_reason"] for row in pool.get_recent_history()} == {
+            "MARKET_WINDOW_EXPIRED", "SETUP_EVIDENCE_EXPIRED",
+        }
+        assert pool.get_stats()["history"] == 2
     finally:
         pool.stop()
+
+
+def test_expired_market_keeps_its_identity_across_restart(tmp_path, monkeypatch):
+    from tests.test_scan_virtual_portfolio import observation
+
+    clock = [1_800_000_000]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    path = tmp_path / "pool"
+    pool = OpportunityPool(base_path=path, auto_persist=False)
+    row = observation(stamp=clock[0] * 1000)
+    row["setup"].update(entry_type="MARKET", created_at_ms=row["observed"])
+    pool.publish_cycle(1, [row])
+    clock[0] += 121
+    assert pool.get_best_setups() == []
+    pool.stop()
+
+    reopened = OpportunityPool(base_path=path, auto_persist=False)
+    try:
+        stamp = clock[0] * 1000
+        repeated = dict(row, cutoff=stamp, observed=stamp,
+                        setup=dict(row["setup"], created_at_ms=stamp, evidence_at_ms=stamp))
+        reopened.publish_cycle(2, [repeated])
+        assert reopened.get_best_setups() == []
+        genuinely_new = dict(repeated, observed=stamp + 1,
+                             setup=dict(repeated["setup"], setup_id="market-new", entry_price=50_010))
+        reopened.publish_cycle(3, [genuinely_new])
+        assert [item.setup_id for item in reopened.get_best_setups()] == ["market-new"]
+    finally:
+        reopened.stop()

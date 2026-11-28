@@ -121,13 +121,14 @@ class AtlasRuntime:
             pool=self._opportunity_pool(),
             scan_queue=self._scan_queue,
             market_inventory=self._market_inventory, continuous=True,
+            check_waiting_structure=self._refresh_waiting_structure,
         )
         if scan_universe_limit is None:
             scan_universe_limit = min(len(self.symbols) or DEFAULT_SCAN_UNIVERSE_LIMIT, DEFAULT_SCAN_UNIVERSE_LIMIT)
         self._scan_service = ScanService(
             runtime=self, queue=self._scan_queue, inventory=self._market_inventory, continuous=True,
-            worker_count=1, analysis_gap_seconds=5, scan_allowed=self._daily_refresh.scan_allowed,
-            refresh_tracked_setups=self._refresh_tracked_setups,
+            worker_count=1, analysis_gap_seconds=5,
+            refresh_tracked_setups=self._daily_refresh.request_tracking_check,
             universe_limit=scan_universe_limit,
         )
 
@@ -241,28 +242,11 @@ class AtlasRuntime:
     def _opportunity_pool(self):
         return get_opportunity_pool()
 
-    def _refresh_tracked_setups(self, stop_event):
-        from tracking_history import TrackingHistory
-
+    def _refresh_waiting_structure(self, stop_event):
         pool = self._opportunity_pool()
         tracking = pool.tracking
         if stop_event.is_set():
             return
-        if tracking.open_symbols():
-            history = TrackingHistory()
-            try:
-                for symbol in tracking.open_symbols(due_only=True):
-                    if stop_event.is_set():
-                        return
-                    try:
-                        tracking.advance_tracking(symbol, history=history, stop_event=stop_event)
-                    except Exception as exc:
-                        self.logger.warning(
-                            "Tracked setup data unavailable for %s (%s)", symbol, type(exc).__name__
-                        )
-            finally:
-                history.exchange.session.close()
-
         waiting = tracking.waiting_symbols()
         self._waiting_structure_checked = {
             symbol: epoch for symbol, epoch in self._waiting_structure_checked.items() if symbol in waiting
@@ -926,14 +910,21 @@ class AtlasRuntime:
                         return {"ok": False, "error": "invalid_selected_plan"}
                     evidence = {"structure_close": closed_15m[-1].close, "symbol": symbol, "cutoff": int(closed_15m[-1].time),
                                 "observed": started, "setup": candidate.to_dict() if candidate else None,
+                                "funnel": {
+                                    "raw": int(diagnostics.get("raw_setup_count") or 0),
+                                    "passed": int(diagnostics.get("common_filter_passed_count") or 0),
+                                    "rejected": [
+                                        reason.split(" (net RR=", 1)[0]
+                                        for item in diagnostics["strategies"]
+                                        if item.get("status") in {"BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT"}
+                                        for reason in item.get("rejection_reasons") or []
+                                    ],
+                                },
                                 "blocked_strategies": [row["strategy_id"] for row in diagnostics["strategies"]
                                                        if row.get("strategy_id") and row.get("status") == "BLOCKED_COMMON_FILTER"],
                                 "broken": [row["strategy_id"] for row in diagnostics.get("strategies", [])
                                            if row.get("strategy_id") and row.get("status") in
                                            {"NO_SETUP", "CONDITION_NOT_MET"}]}
-                    tracking_bars = data.get("5m") or data.get("5M")
-                    if tracking_bars:
-                        pool.tracking.advance_tracking(symbol, tracking_bars)
                     self._register_result(result)
                     with self._lock:
                         self._latest_analysis_by_symbol[symbol] = result

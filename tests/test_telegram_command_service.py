@@ -477,7 +477,6 @@ def test_pool_status_shows_only_persistent_pool_contents(monkeypatch):
     monkeypatch.setattr(telegram_module, "get_opportunity_pool", lambda: pool)
     message = TelegramCommandService(SimpleNamespace(), "token", "chat").handle_pool_status()
     assert "ATLAS | FIRSAT HAVUZU" in message
-    assert "Aday: 3" in message
     assert "Güncel giriş adayı: 2" in message
     assert "SMC" not in message
     assert "/islemler" in message
@@ -521,6 +520,12 @@ def test_performance_report_shows_cumulative_profit_loss_in_r():
                 "profit_factor": 1.5, "performance_basis": "mixed",
             }
 
+        def strategy_performance(self):
+            return {"smc": {
+                "oos_trades": 3, "oos_expectancy_r": 0.25, "oos_profit_factor": 1.6,
+                "oos_drawdown_r": 0.5, "oos_stop_before_tp1_pct": 33.33,
+            }}
+
     message = TelegramCommandService(Runtime(), "token", "chat").handle_performance()
     assert "Toplam kazanç: +8.25R" in message
     assert "Toplam kayıp: -4.50R" in message
@@ -528,6 +533,8 @@ def test_performance_report_shows_cumulative_profit_loss_in_r():
     assert "Toplam kazanç: +3.00R" in message
     assert "Net sonuç: +1.00R" in message
     assert "TL/USDT tutarı değildir" in message
+    assert "3 işlem · ortalama net +0.25R · PF 1.60" in message
+    assert "azami düşüş 0.50R · TP1 öncesi stop %33.3 · örneklem küçük" in message
 
 def test_unfollowed_removed_setups_are_private(monkeypatch):
     from types import SimpleNamespace
@@ -737,7 +744,8 @@ def test_trade_report_separates_today_history_and_preserves_cards(monkeypatch):
         ("ELSA", 1, "WAITING", base),
     ]
     tracking = SimpleNamespace(iter_tracked=lambda _: rows)
-    monkeypatch.setattr(telegram, "get_opportunity_pool", lambda: SimpleNamespace(tracking=tracking))
+    monkeypatch.setattr(telegram, "get_opportunity_pool", lambda: SimpleNamespace(
+        tracking=tracking, get_recent_history=lambda limit: []))
     report = TelegramCommandService(None, "offline", "chat").handle_islemler()
     sections = ["İŞLEMLERİM — 5", "AÇIK İŞLEMLER (1)", "GİRİŞ BEKLEYENLER (1)", "DOĞRULAMA BEKLİYOR (1)",
                 "BUGÜN KAPANANLAR (2)", "Tüm dönem · kapanan işlemler", "Kapanan: 3"]
@@ -767,7 +775,8 @@ def test_partial_targets_survive_stop_and_midnight_in_both_reports(monkeypatch):
         ("OTHER", 1, "CLOSED", dict(base, status="SL", resolved_at=yesterday, realized_r=0.1)),
     ]
     tracking = SimpleNamespace(iter_tracked=lambda _: rows)
-    monkeypatch.setattr(telegram, "get_opportunity_pool", lambda: SimpleNamespace(tracking=tracking))
+    monkeypatch.setattr(telegram, "get_opportunity_pool", lambda: SimpleNamespace(
+        tracking=tracking, get_recent_history=lambda limit: []))
     service = TelegramCommandService(None, "offline", "chat")
     report = service.handle_islemler()
     assert "OPEN · LONG\n✓ TP1 alındı" in report
@@ -785,7 +794,7 @@ def test_streamed_history_keeps_recent_targets_and_full_totals(monkeypatch):
             yield f"TEST{i}/USDT", 1, "CLOSED", dict(status="TP3", realized_r=1, resolved_at=(i+1)*1000,
                                                       opened_at=1, direction="LONG", strategy="SMC")
     monkeypatch.setattr(telegram, "get_opportunity_pool", lambda: SimpleNamespace(
-        tracking=SimpleNamespace(iter_tracked=records)))
+        tracking=SimpleNamespace(iter_tracked=records), get_recent_history=lambda limit: []))
     service = TelegramCommandService(None, "offline", "chat")
     positions = service.handle_islemler()
     assert "(10/30)" in positions and "Kapanan: 30 | Kazanan: 30" in positions

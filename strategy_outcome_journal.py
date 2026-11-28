@@ -43,7 +43,9 @@ class StrategyOutcomeJournal:
         self._records = records
         return records
 
-    def record_outcome(self, *, strategy_id, trade_id, run_id, run_created_at_ms, split, net_r, gross_r, cost_r, cost_model_id, closed_at_ms, costs_included, symbol="UNKNOWN", source_revision="unknown", regime="UNKNOWN", funding_pnl_r=0.0):
+    def record_outcome(self, *, strategy_id, trade_id, run_id, run_created_at_ms, split, net_r, gross_r, cost_r,
+                       cost_model_id, closed_at_ms, costs_included, symbol="UNKNOWN", source_revision="unknown",
+                       regime="UNKNOWN", funding_pnl_r=0.0, exit_reason=None):
         strategy = str(strategy_id or "").strip()
         identifier = str(trade_id or "").strip()
         replay_id = str(run_id or "").strip()
@@ -87,6 +89,7 @@ class StrategyOutcomeJournal:
             "symbol": str(symbol or "UNKNOWN"),
             "source_revision": str(source_revision or "unknown"),
             "regime": str(regime or "UNKNOWN"),
+            "exit_reason": str(exit_reason) if exit_reason else None,
         }
         with self._lock:
             records = self._load()
@@ -160,6 +163,7 @@ class StrategyOutcomeJournal:
             latest = max(matching_records, key=lambda item: int(item.get("run_created_at_ms") or 0))
             requested_run = str(latest.get("run_id") or "")
         grouped = defaultdict(lambda: {"is": [], "oos": []})
+        oos_closures = defaultdict(list)
         for item in matching_records:
             if item.get("costs_included") is not True:
                 continue
@@ -174,11 +178,30 @@ class StrategyOutcomeJournal:
                     continue
                 if math.isfinite(value):
                     grouped[strategy][split].append(value)
+                    if split == "oos":
+                        oos_closures[strategy].append((item.get("closed_at_ms"), value, item.get("exit_reason")))
 
         output = {}
         for strategy, samples in grouped.items():
             ins = self._summarize(samples["is"])
             oos = self._summarize(samples["oos"])
+            closures = oos_closures[strategy]
+            by_time = defaultdict(float)
+            has_complete_clock = bool(closures) and all(isinstance(stamp, int) and stamp > 0
+                                                        for stamp, _, _ in closures)
+            for stamp, value, _ in closures:
+                if isinstance(stamp, int) and stamp > 0:
+                    by_time[stamp] += value
+            equity = peak = drawdown = 0.0
+            for stamp in sorted(by_time):
+                equity += by_time[stamp]
+                peak = max(peak, equity)
+                drawdown = max(drawdown, peak - equity)
+            stop_rate = None
+            if closures and all(reason for _, _, reason in closures):
+                full_stops = sum(reason in {"STOP", "STOP_AND_TARGET_SAME_BAR_STOP_FIRST"}
+                                 for _, _, reason in closures)
+                stop_rate = round(100 * full_stops / len(closures), 2)
             output[strategy] = {
                 "is_trades": ins["trades"],
                 "is_expectancy_r": ins["expectancy_r"],
@@ -187,5 +210,7 @@ class StrategyOutcomeJournal:
                 "oos_trades": oos["trades"],
                 "oos_expectancy_r": oos["expectancy_r"],
                 "oos_profit_factor": oos["profit_factor"],
+                "oos_drawdown_r": round(drawdown, 8) if has_complete_clock else None,
+                "oos_stop_before_tp1_pct": stop_rate,
             }
         return output

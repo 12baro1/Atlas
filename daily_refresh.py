@@ -49,10 +49,12 @@ def istanbul_hour(now_utc_ms: Optional[int] = None) -> int:
 class DailyPoolRefresh:
     """Runs at most one pool refresh per Istanbul calendar day."""
 
-    def __init__(self, pool, scan_queue, market_inventory, refresh_hour: int = REFRESH_HOUR_IST, *, continuous=False):
+    def __init__(self, pool, scan_queue, market_inventory, refresh_hour: int = REFRESH_HOUR_IST,
+                 *, continuous=False, check_waiting_structure=None):
         self.continuous = continuous
-        self.scan_allowed = threading.Event()
-        self.scan_allowed.set()
+        self.check_waiting_structure = check_waiting_structure
+        self._tracking_requested = threading.Event()
+        self._structure_requested = threading.Event()
         self.pool = pool
         self.scan_queue = scan_queue
         self.market_inventory = market_inventory
@@ -61,6 +63,7 @@ class DailyPoolRefresh:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._live_thread: Optional[threading.Thread] = None
+        self._structure_thread: Optional[threading.Thread] = None
 
     # ------------------------------------------------------------------
     # Core operation
@@ -84,6 +87,7 @@ class DailyPoolRefresh:
         now_ms = int(now_utc_ms if now_utc_ms is not None else time.time() * 1000)
         with self._lock:
             if self.continuous:
+                self.pool.cleanup_expired()
                 return {"cleaned": True} if self.pool.clean_published_if_due(now_ms) else None
             if istanbul_hour(now_ms) < self.refresh_hour:
                 return None
@@ -129,24 +133,25 @@ class DailyPoolRefresh:
 
     def refresh_virtual_positions(self):
         from tracking_history import TrackingHistory
-        self.scan_allowed.clear()
+        symbols = self.pool.tracking.open_symbols(due_only=True)
+        if not symbols:
+            return
+        history = TrackingHistory()
         try:
-            symbols = self.pool.tracking.open_symbols(due_only=True)
-            if not symbols:
-                return
-            history = TrackingHistory()
-            try:
-                for symbol in symbols:
-                    if self._stop_event.is_set():
-                        break
-                    try:
-                        self.pool.tracking.advance_tracking(symbol, history=history, stop_event=self._stop_event)
-                    except Exception as exc:
-                        logger.warning("Virtual position data unavailable for %s (%s)", symbol, type(exc).__name__)
-            finally:
-                history.exchange.session.close()
+            for symbol in symbols:
+                if self._stop_event.is_set():
+                    break
+                try:
+                    self.pool.tracking.advance_tracking(symbol, history=history, stop_event=self._stop_event)
+                except Exception as exc:
+                    logger.warning("Virtual position data unavailable for %s (%s)", symbol, type(exc).__name__)
         finally:
-            self.scan_allowed.set()
+            history.exchange.session.close()
+
+    def request_tracking_check(self, scan_stop_event):
+        if not scan_stop_event.is_set():
+            self._tracking_requested.set()
+            self._structure_requested.set()
 
     def start_background(self, check_interval_seconds: int = 60):
         """Start a daemon thread that runs the refresh when it comes due.
@@ -173,8 +178,18 @@ class DailyPoolRefresh:
         def loop():
             interval = max(10, int(check_interval_seconds))
             while not self._stop_event.is_set():
+                self._tracking_requested.clear()
                 maintenance()
-                self._stop_event.wait(interval)
+                self._tracking_requested.wait(interval)
+
+        def structure_loop():
+            while not self._stop_event.is_set():
+                self._structure_requested.clear()
+                try:
+                    self.check_waiting_structure(self._stop_event)
+                except Exception:
+                    logger.exception("Waiting position structure refresh failed")
+                self._structure_requested.wait(max(10, int(check_interval_seconds)))
 
         def live_loop():
             from functools import partial
@@ -205,26 +220,25 @@ class DailyPoolRefresh:
                 history.exchange.session.close()
 
         self._thread = threading.Thread(target=loop, daemon=True, name="AtlasDailyRefresh")
+        self._thread.start()
         if self.continuous:
-            self.scan_allowed.clear()
-        try:
-            self._thread.start()
-            if self.continuous:
-                self._live_thread = threading.Thread(target=live_loop, daemon=True, name="AtlasLiveTracking")
-                self._live_thread.start()
-        except RuntimeError:
-            self.scan_allowed.set()
-            raise
+            self._live_thread = threading.Thread(target=live_loop, daemon=True, name="AtlasLiveTracking")
+            self._live_thread.start()
+            if self.check_waiting_structure is not None:
+                self._structure_thread = threading.Thread(target=structure_loop, daemon=True, name="AtlasWaitingStructure")
+                self._structure_thread.start()
         return self._thread
 
     def stop(self, timeout: float = 5.0) -> bool:
         """Stop the background refresh thread without losing a live thread reference."""
         self._stop_event.set()
+        self._tracking_requested.set()
+        self._structure_requested.set()
         deadline = time.monotonic() + max(0.0, float(timeout))
-        for attribute in ("_thread", "_live_thread"):
+        for attribute in ("_thread", "_live_thread", "_structure_thread"):
             thread = getattr(self, attribute)
             if thread and thread.is_alive():
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
             if thread and not thread.is_alive():
                 setattr(self, attribute, None)
-        return self._thread is None and self._live_thread is None
+        return self._thread is None and self._live_thread is None and self._structure_thread is None

@@ -185,7 +185,9 @@ def test_smaller_persisted_scan_still_publishes_results(tmp_path, pool):
     try:
         generation = queue.rebuild([BTC])["generation"]
         claim = queue.claim_next()
-        queue.complete(BTC, True, claim=claim, result=observation())
+        row = observation()
+        row["funnel"] = {"raw": 2, "passed": 1, "rejected": ["STOP_BELOW_ATR_FLOOR"]}
+        queue.complete(BTC, True, claim=claim, result=row)
         runtime = MagicMock()
         runtime._opportunity_pool.return_value = pool
         inventory = MagicMock()
@@ -198,6 +200,9 @@ def test_smaller_persisted_scan_still_publishes_results(tmp_path, pool):
         status = service().handle_pool_status()
         assert "Son havuz güncellemesi" in status
         assert "Son yayında 1 analiz · 1 seçilen setup" in status
+        summary = pool.get_stats()["last_cycle_summary"]
+        assert (summary["analyzed"], summary["raw"], summary["passed"]) == (1, 2, 1)
+        assert summary["top_rejection"] == ["STOP_BELOW_ATR_FLOOR", 1]
     finally:
         queue.close()
 
@@ -755,7 +760,7 @@ def test_top_setup_can_follow_new_bulla_while_expired_market_replays(
         assert revisions == [(1, "AMBIGUOUS")]
 
 
-def test_no_new_trigger_preserves_setup_until_evidence_breaks_its_stop(tmp_path, monkeypatch):
+def test_pool_archives_stale_evidence_without_ending_waiting_trade(tmp_path, monkeypatch):
     import time
     clock = [1_800_000_000]
     monkeypatch.setattr(time, "time", lambda: clock[0])
@@ -773,10 +778,12 @@ def test_no_new_trigger_preserves_setup_until_evidence_breaks_its_stop(tmp_path,
         pool.publish_cycle(3, [dict(row, cutoff=neutral["cutoff"], observed=neutral["observed"])])
         assert pool.tracking.validation_counts() == {row["setup"]["strategy_id"]:1}
         clock[0] += 3 * 3600
-        assert not pool.get_best_setups() and pool.get_stats()["validated_stored"] == 1
+        assert not pool.get_best_setups() and pool.get_stats()["validated_stored"] == 0
+        assert pool.tracking.tracked("chat")[0][2] == "WAITING"
         pool.stop()
         pool = OpportunityPool(base_path=path, auto_persist=False)
-        assert pool.get_stats()["validated_stored"] == 1 and not pool.get_best_setups()
+        assert pool.get_stats()["validated_stored"] == 0 and not pool.get_best_setups()
+        assert pool.get_recent_history(1)[0]["invalidation_reason"] == "SETUP_EVIDENCE_EXPIRED"
         breach = dict(neutral, cutoff=clock[0]*1000, observed=clock[0]*1000, structure_close=49499)
         pool.publish_cycle(4, [breach])
         assert pool.get_stats()["validated_stored"] == 0
@@ -795,10 +802,6 @@ def test_priority_tracking_checks_waiting_structure_outside_scan_queue(pool, mon
     runtime.logger = MagicMock()
     clock = [1800000000]
     monkeypatch.setattr(time, "time", lambda: clock[0])
-    history = MagicMock()
-    monkeypatch.setattr("tracking_history.TrackingHistory", lambda: history)
-    advance = MagicMock()
-    monkeypatch.setattr(pool.tracking, "advance_tracking", advance)
     row = observation(BTC, stamp=clock[0] * 1000)
     pool.publish_cycle(1, [row])
     pool.follow_best("chat", 1)
@@ -810,16 +813,15 @@ def test_priority_tracking_checks_waiting_structure_outside_scan_queue(pool, mon
     evidence = dict(replacement, cutoff=cutoff, structure_close=51000)
     runtime.analyze_for_cycle = MagicMock(return_value={"ok": True, "cycle_result": evidence})
     stop_event = threading.Event()
-    runtime._refresh_tracked_setups(stop_event)
-    advance.assert_called_once_with(BTC, history=history, stop_event=stop_event)
+    runtime._refresh_waiting_structure(stop_event)
     runtime.analyze_for_cycle.assert_called_once_with(BTC)
     assert pool.tracking.tracked("chat")[0][2] == "WAITING"
-    runtime._refresh_tracked_setups(stop_event)
+    runtime._refresh_waiting_structure(stop_event)
     runtime.analyze_for_cycle.assert_called_once_with(BTC)
 
     clock[0] += 900
     evidence.update(cutoff=cutoff + 900000, observed=clock[0]*1000, structure_close=49499)
-    runtime._refresh_tracked_setups(stop_event)
+    runtime._refresh_waiting_structure(stop_event)
     assert not pool.get_best_setups()
     assert [(row[1], row[2]) for row in pool.tracking.tracked("chat")] == [(1, "INVALIDATED")]
     assert "SETUP KALDIRILDI" in pool.tracking.pending_notifications("chat")[-1][1]

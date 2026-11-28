@@ -349,6 +349,18 @@ def test_background_checks_same_uncertain_position_up_to_three_times(recovers):
         assert state == "AMBIGUOUS" and tracked["retry_at"] == now + 15 * MINUTE
 
 
+@pytest.mark.parametrize(("confirmed", "minutes"), [(False, 30), (True, 15)])
+def test_long_unconfirmed_retries_slow_down_before_entered_positions(confirmed, minutes):
+    history = Mock()
+    history.candles.side_effect = EvidenceMissing("Geçmiş eksik")
+    payload = plan(retry_count=5, entry_reached=confirmed,
+                   entry_reached_at=START - 1 if confirmed else None)
+    now = START + BAR
+    state, tracked = evaluate(BTC, "AMBIGUOUS", json.dumps(payload), now, history=history)
+    assert state == "AMBIGUOUS"
+    assert tracked["retry_at"] == now + minutes * MINUTE
+
+
 def test_background_rechecks_respect_exchange_rate_limit():
     import threading
     import requests
@@ -557,7 +569,9 @@ def test_live_trades_advance_before_bar_closes_and_resume_after_restart(tmp_path
         assert (state, result["status"], result["tps_hit"]) == ("CLOSED", "SL", [1, 2])
         assert result["trailing_stop"] == result["entry"] and result["resolved_at"] == START+8501
         events = [r[0] for r in store._thread_conn().execute("SELECT event FROM chat_events ORDER BY id")]
-        assert events == ["ENTRY", "TP1", "TP2", "STOP", "CLOSED"]
+        assert events == ["ENTRY", "TP1", "TP2", "STOP"]
+        assert any("stop görüldü.\nSinyal kapandı" in message
+                   for _, message in store.pending_notifications("chat"))
     finally:
         store.close()
 

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import logging
 from pathlib import Path
 from gateio_futures import request_metrics
@@ -39,13 +40,11 @@ class ScanService:
         worker_count: int = 1,
         analysis_gap_seconds: float = 0.5,
         continuous=False,
-        scan_allowed=None,
         refresh_tracked_setups=None,
         universe_limit: int = DEFAULT_SCAN_UNIVERSE_LIMIT,
     ):
         self.universe_limit = min(max(1, int(universe_limit)), MAX_SCAN_UNIVERSE_LIMIT)
         self.continuous = continuous
-        self.scan_allowed = scan_allowed
         self.refresh_tracked_setups = refresh_tracked_setups
         self._cycle_lock = threading.Lock()
         self._last_rank_attempt = float("-inf")
@@ -380,13 +379,26 @@ class ScanService:
                     # A shorter ranking can be a partial ticker response.
                     # Its omissions are insufficient to retire other plans.
                     universe = members if len(members) >= self.universe_limit else None
-                    pool.publish_cycle(generation, [], universe)
+                    pool.publish_cycle(generation, [], universe, summary=self._cycle_summary(generation))
                 return complete
             cursor = rows[-1][0]
             pool.publish_cycle(generation, observations, batch_cursor=cursor)
             if not self._check_published_batch(pool, f"{generation}:{cursor}"):
                 return False
         return False
+
+    def _cycle_summary(self, generation):
+        rows = self.queue.cycle_results(generation)
+        progress = self.queue.progress(generation)
+        funnels = [row["funnel"] for row in rows if "funnel" in row]
+        rejected = Counter(reason for funnel in funnels for reason in funnel["rejected"])
+        return {
+            "generation": generation, "analyzed": len(rows), "failed": progress["failed"],
+            "raw": sum(item["raw"] for item in funnels) if len(funnels) == len(rows) else None,
+            "passed": sum(item["passed"] for item in funnels) if len(funnels) == len(rows) else None,
+            "selected": sum(bool(row.get("setup")) for row in rows),
+            "top_rejection": rejected.most_common(1)[0] if rejected else None,
+        }
 
     @staticmethod
     def _market_batch_expiring(observations):
@@ -448,8 +460,6 @@ class ScanService:
 
     def _process_jobs(self):
         while not self._stop_event.is_set():
-            if self.scan_allowed is not None and not self.scan_allowed.wait(timeout=1):
-                continue
             if self._stop_event.is_set():
                 break
             if self.continuous:
@@ -459,7 +469,7 @@ class ScanService:
                     logger.exception("Scan publication, tracking refresh or ranking unavailable")
                     self._stop_event.wait(2.0)
                     continue
-                if self._stop_event.is_set() or (self.scan_allowed is not None and not self.scan_allowed.is_set()):
+                if self._stop_event.is_set():
                     continue
             job = self.queue.claim_next(worker_id=threading.current_thread().name)
             if job is None:

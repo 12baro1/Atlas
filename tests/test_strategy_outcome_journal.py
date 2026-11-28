@@ -31,6 +31,7 @@ def test_journal_persists_and_aggregates_is_oos_separately(tmp_path):
             run_id="run-1",
             run_created_at_ms=1_700_200_000_000,
             split="oos",
+            exit_reason="STOP" if index == 2 else "TP3",
             net_r=value,
             gross_r=value + 0.1,
             cost_r=0.1,
@@ -48,6 +49,8 @@ def test_journal_persists_and_aggregates_is_oos_separately(tmp_path):
     assert stats["is_expectancy_r"] == 0.175
     assert stats["oos_expectancy_r"] > 0
     assert stats["is_profit_factor"] > 1
+    assert stats["oos_drawdown_r"] == 0.3
+    assert stats["oos_stop_before_tp1_pct"] == 33.33
 
 
 def test_journal_rejects_outcomes_without_reconciled_costs_and_duplicate_ids(tmp_path):
@@ -106,3 +109,4 @@ def test_journal_accepts_net_funding_credit_as_negative_cost(tmp_path):
     assert result["record"]["cost_r"] == -0.05
     assert result["record"]["trading_cost_r"] == 0.05
     assert result["record"]["funding_pnl_r"] == 0.10
+    assert journal.performance_snapshot()["trend_pullback"]["oos_stop_before_tp1_pct"] is None
