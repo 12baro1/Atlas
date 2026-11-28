@@ -1268,6 +1268,7 @@ class OpportunityPool:
                 "validated": validated_now,
                 "validated_stored": len(self._validated),
                 "last_batch_ms": int(self.tracking.get_meta("last_opportunity_batch_ms", "0")),
+                "last_batch_result": json.loads(self.tracking.get_meta("last_opportunity_batch_result", "null")),
                 "market_expired": expired_market,
                 "needs_revalidation": unverified_evidence,
                 "active": len(self._active),

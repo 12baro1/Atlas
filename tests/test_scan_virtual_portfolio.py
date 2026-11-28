@@ -195,7 +195,9 @@ def test_smaller_persisted_scan_still_publishes_results(tmp_path, pool):
         assert {item.symbol for item in pool.get_best_setups()} == {BTC, other_symbol}
         assert int(pool.tracking.get_meta("published_generation")) == generation
         assert queue.current_generation() > generation
-        assert "Son havuz güncellemesi" in service().handle_pool_status()
+        status = service().handle_pool_status()
+        assert "Son havuz güncellemesi" in status
+        assert "Son yayında 1 analiz · 1 seçilen setup" in status
     finally:
         queue.close()
 
@@ -442,12 +444,20 @@ def test_runtime_market_input_to_stage_and_manual_portfolio(pool, monkeypatch, r
     bar = SimpleNamespace(time=int(time.time()*1000)-901000,open=50000,low=49900,high=50100,close=50000,volume=10)
     monkeypatch.setattr(module,"get_market_data",lambda *args,**kwargs:{"symbol":BTC,"15m":[bar], "data_provenance": {}})
     monkeypatch.setattr("market_plan_safety.check_market_plan", lambda *args, **kwargs: (False, "MARKET_1M_HISTORY_GAP"))
+    if reject_market:
+        def blocked_result(data, *, track_signal, market_preflight):
+            assert market_preflight(selected) == (False, "MARKET_1M_HISTORY_GAP")
+            result = runtime.engine.analyze.return_value
+            result["strategy_lab"]["selected"] = None
+            return result
+        runtime.engine.analyze.side_effect = blocked_result
     result = runtime.analyze_for_cycle(BTC)
     assert result["ok"], result.get("error")
     if reject_market:
-        assert result["result"] is None and result["cycle_result"]["setup"] is None
+        assert result["result"]["strategy_lab"]["selected"] is None
+        assert result["cycle_result"]["setup"] is None
         assert "mean_reversion" in result["cycle_result"]["broken"]
-        runtime._register_result.assert_not_called()
+        assert runtime._strategy_telemetry["market_preflight_rejections"]["MARKET_1M_HISTORY_GAP"] == 1
         return
     assert result["cycle_result"]["setup"] and not pool.get_best_setups()
     bot = telegram.TelegramCommandService(runtime,"offline","1")

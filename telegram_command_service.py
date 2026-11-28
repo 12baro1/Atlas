@@ -1348,6 +1348,9 @@ class TelegramCommandService:
         if stats.get("last_batch_ms"):
             published = datetime.fromtimestamp(stats["last_batch_ms"] / 1000, ZoneInfo("Europe/Istanbul"))
             lines.append(f"Son havuz güncellemesi {published:%d.%m %H:%M} TSİ")
+        if stats.get("last_batch_result"):
+            analyzed, selected = stats["last_batch_result"]
+            lines.append(f"Son yayında {analyzed} analiz · {selected} seçilen setup")
         if stats.get("market_expired"):
             lines.append(f"MARKET süresi dolan: {stats['market_expired']} (2 dakika sonra yeni giriş değildir)")
         if stats.get("needs_revalidation"):

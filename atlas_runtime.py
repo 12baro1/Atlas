@@ -730,6 +730,22 @@ class AtlasRuntime:
         self.logger.warning("MARKET opportunity hidden | symbol=%s reason=%s", candidate.symbol, reason)
         return False
 
+    def _preflight_market_candidate(self, data, plan):
+        from market_plan_safety import check_market_plan
+        from data_engine import exchange as market_exchange
+
+        symbol = data["symbol"]
+        safe, reason = check_market_plan(
+            market_exchange, symbol, plan["direction"], plan["entry"], plan["stop_loss"],
+            data.get("snapshot_timestamp_ms"), tp1=plan["tp1"], costs=plan.get("risk_plan"),
+        )
+        if not safe:
+            with self._lock:
+                counter = self._strategy_telemetry.setdefault("market_preflight_rejections", defaultdict(int))
+                _count_reason(counter, reason, 32)
+            self._log(f"SKIP {symbol} MARKET: {reason}")
+        return safe, reason
+
     def strategy_performance(self, symbol=None, regime=None):
         """Return independently aggregated, cost-adjusted IS/OOS results per strategy."""
         return self.strategy_outcome_journal.performance_snapshot(
@@ -879,7 +895,10 @@ class AtlasRuntime:
                 pool = get_opportunity_pool()
                 with self._journal_lock:
                     should_track_signal = (not from_scan) if track_signal is None else bool(track_signal)
-                    result = self.engine.analyze(data, track_signal=should_track_signal)
+                    options = {}
+                    if isinstance(data.get("data_provenance"), dict):
+                        options["market_preflight"] = lambda plan: self._preflight_market_candidate(data, plan)
+                    result = self.engine.analyze(data, track_signal=should_track_signal, **options)
                     # AtlasEngine already ran the seven generators, common filter,
                     # and final selector before recording this result.
                     if result is None:
@@ -903,26 +922,6 @@ class AtlasRuntime:
                                                          regime=strategy_lab.get("regime")) if selected else None
                     if selected and not candidate:
                         return {"ok": False, "error": "invalid_selected_plan"}
-                    rejected_market = None
-                    if (candidate is not None and candidate.entry_type == "MARKET"
-                            and isinstance(data.get("data_provenance"), dict)):
-                        from market_plan_safety import check_market_plan
-                        from data_engine import exchange as market_exchange
-                        safe, reason = check_market_plan(
-                            market_exchange, symbol, candidate.direction, candidate.entry_price,
-                            candidate.stop_loss, data.get("snapshot_timestamp_ms"),
-                            tp1=candidate.tp1, costs=candidate.execution_costs,
-                        )
-                        if not safe:
-                            with self._lock:
-                                counter = self._strategy_telemetry.setdefault("market_preflight_rejections", defaultdict(int))
-                                _count_reason(counter, reason, 32)
-                            self._log(f"SKIP {symbol} MARKET: {reason}")
-                            if not from_scan:
-                                self._inc("skipped")
-                                return {"ok": False, "symbol": symbol, "error": reason}
-                            rejected_market = reason
-                            candidate = None
                     evidence = {"structure_close": closed_15m[-1].close, "symbol": symbol, "cutoff": int(closed_15m[-1].time),
                                 "observed": started, "setup": candidate.to_dict() if candidate else None,
                                 "blocked_strategies": [row["strategy_id"] for row in diagnostics["strategies"]
@@ -933,12 +932,11 @@ class AtlasRuntime:
                     tracking_bars = data.get("5m") or data.get("5M")
                     if tracking_bars:
                         pool.tracking.advance_tracking(symbol, tracking_bars)
-                    if not rejected_market:
-                        self._register_result(result)
-                        with self._lock:
-                            self._latest_analysis_by_symbol[symbol] = result
-                            self._latest_analysis_at[symbol] = started
-                        self._prune_latest_analyses()
+                    self._register_result(result)
+                    with self._lock:
+                        self._latest_analysis_by_symbol[symbol] = result
+                        self._latest_analysis_at[symbol] = started
+                    self._prune_latest_analyses()
                     if Config.SIGNAL_TRACKING_ENABLED:
                         resolved = self.engine.trade_journal.resolve_signal_outcomes({symbol: closed_15m})
                         if resolved:
@@ -957,7 +955,7 @@ class AtlasRuntime:
             return {
                 "ok": True,
                 "symbol": symbol,
-                "result": None if rejected_market else result,
+                "result": result,
                 "cycle_result": evidence,
                 "elapsed_ms": int(time.time() * 1000) - started,
             }
@@ -1276,7 +1274,7 @@ class AtlasRuntime:
                     counts = telemetry["per_strategy"][strategy_id]
                     counts["analyses"] = counts.get("analyses", 0) + 1
                     status = str(row.get("status") or "")
-                    if status in ("SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_COMMON_FILTER"):
+                    if status in ("SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT"):
                         counts["setups"] += 1
                         side = str(row.get("direction") or "").lower()
                         if side in ("long", "short"):
@@ -1302,6 +1300,8 @@ class AtlasRuntime:
                         counts["passed"] += 0 if row.get("selected") else 1
                         for reason in row.get("rejection_reasons") or []:
                             _count_reason(telemetry["rejection_reasons"], f"SINGLE_DECISION:{reason}", 64)
+                    elif status == "BLOCKED_ENTRY_PREFLIGHT":
+                        counts["passed"] += 1
                     elif status == "BLOCKED_COMMON_FILTER":
                         counts["rejected"] += 1
                         for reason in row.get("rejection_reasons") or []:
