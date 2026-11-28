@@ -382,6 +382,7 @@ def _regime_fit(strategy_id, regime):
 # eşlemesiyle üretilir; yalnızca stratejinin gerçekten okuduğu alanlar raporlanır.
 _SETUP_PRODUCED_STATUSES = {
     "RAW_SETUP", "FILTERED_SETUP", "SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_COMMON_FILTER",
+    "BLOCKED_ENTRY_PREFLIGHT",
 }
 
 
@@ -390,7 +391,7 @@ def _setup_produced(status):
 
 
 def _common_filter_result(status):
-    if status in {"SELECTED", "FILTERED_NOT_SELECTED"}:
+    if status in {"SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_ENTRY_PREFLIGHT"}:
         return "PASSED"
     if status == "BLOCKED_COMMON_FILTER":
         return "REJECTED"
@@ -812,7 +813,7 @@ class SevenStrategyLab:
         return _regime(data)
 
     @analysis_scope
-    def analyze(self, data, smc_result=None, performance_by_strategy=None):
+    def analyze(self, data, smc_result=None, performance_by_strategy=None, *, market_preflight=None):
         """Run five independent setup generators, one shared filter, one selector."""
         ensure_trace(data)
         if not isinstance(data.get("shared_market_evidence"), dict):
@@ -1063,6 +1064,7 @@ class SevenStrategyLab:
                 risk_plan.get("partial_exit_weights") or _configured_partial_tp_weights()
             )
             candidate["estimated_net_rr"] = validation.get("weighted_net_rr")
+            candidate["entry_type"] = entry_type
             candidate["status"] = "FILTERED_SETUP"
             eligible.append(candidate)
             _record_common_filter(candidate, "PASSED")
@@ -1071,11 +1073,18 @@ class SevenStrategyLab:
         # candidate. No strategy can bypass the common filter or win via an
         # unvalidated historical-performance promotion flag.
         selected = self.decision_engine.select_strategy_candidate(eligible)
+        while selected is not None and selected["entry_type"] == "MARKET" and market_preflight is not None:
+            safe, reason = market_preflight(selected)
+            if safe:
+                break
+            selected.update(status="BLOCKED_ENTRY_PREFLIGHT", rejection_stage="MARKET_PREFLIGHT",
+                            rejection_reasons=[reason])
+            selected = self.decision_engine.select_strategy_candidate(eligible)
         for candidate in eligible:
             candidate["selected"] = candidate is selected
             if candidate is selected:
                 candidate["status"] = "SELECTED"
-            else:
+            elif candidate["status"] != "BLOCKED_ENTRY_PREFLIGHT":
                 candidate["status"] = "FILTERED_NOT_SELECTED"
                 candidate["rejection_stage"] = "SINGLE_DECISION"
                 candidate["rejection_reasons"] = ["Another eligible setup ranked higher"]
@@ -1118,7 +1127,7 @@ class SevenStrategyLab:
                 "analysis_features": list(usage.get("analysis_features") or []),
                 "shared_source_status": dict(usage.get("shared_source_status") or {}),
             }
-            if status == "BLOCKED_COMMON_FILTER":
+            if status in {"BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT"}:
                 row["filter_reasons"] = list(item.get("rejection_reasons") or [])
             elif status == "FILTERED_NOT_SELECTED":
                 row["filter_reasons"] = [

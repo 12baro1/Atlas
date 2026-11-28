@@ -241,17 +241,19 @@ class AtlasEngine:
         with self._scanner_lock:
             self.scanner.clear()
 
-    def analyze(self, data, track_signal=True):
+    def analyze(self, data, track_signal=True, *, market_preflight=None):
         """Route every market analysis through the single main engine."""
         # Trace kimliği burada yalnızca eksikse üretilir; data_engine ile
         # başlatılan aynı analiz aynı kimliği taşır.
         ensure_trace(data)
         return self.main_engine.analyze(
             data,
-            pipeline=lambda payload: self._analyze_with_motors(payload, track_signal=track_signal),
+            pipeline=lambda payload: self._analyze_with_motors(
+                payload, track_signal=track_signal, market_preflight=market_preflight,
+            ),
         )
 
-    def _analyze_with_motors(self, data, track_signal=True):
+    def _analyze_with_motors(self, data, track_signal=True, *, market_preflight=None):
         """Execute registered specialist motors and assemble their evidence."""
         self._validate_market_data(data)
 
@@ -507,7 +509,7 @@ class AtlasEngine:
         # strategy as read-only evidence. SMC's own submotors remain in SMC.
         strategy_data = dict(data)
         strategy_data["specialist_evidence"] = self.main_engine.strategy_evidence_snapshot()
-        strategy_report = self.strategy_lab.analyze(strategy_data, smc_result=smc_raw)
+        strategy_report = self.strategy_lab.analyze(strategy_data, smc_result=smc_raw, market_preflight=market_preflight)
         selected = strategy_report.get("selected")
         if isinstance(selected, dict):
             selected_risk = dict(selected.get("risk_plan") or {})

@@ -728,3 +728,36 @@ def test_common_filter_distant_targets_cannot_offset_weak_net_tp1(monkeypatch):
     strong = strategy_lab._risk_validate_candidate(dict(plan, tp1=102.0))
     assert strong["tp1_net_rr"] > 0.80
     assert strong["eligible"]
+
+
+def test_market_preflight_rejects_top_candidate_before_final_choice(monkeypatch):
+    import strategy_lab
+
+    def plan(strategy, strength, entry_type, entry):
+        raw = strategy_lab._raw_candidate("LONG", entry, 95.0, 2.0, strategy, strength)
+        return dict(raw, entry_type=entry_type, stop_loss=95.0, tp1=108.0, tp2=112.0, tp3=117.0)
+
+    monkeypatch.setattr(strategy_lab, "_regime_fit", lambda *args: 1.0)
+    monkeypatch.setattr(strategy_lab, "_trend_pullback",
+                        lambda data: plan("trend_pullback", 90, "MARKET", 100.0))
+    monkeypatch.setattr(strategy_lab, "_volatility_breakout",
+                        lambda data: plan("volatility_breakout", 80, "LIMIT", 99.0))
+    monkeypatch.setattr(strategy_lab, "_risk_validate_candidate", lambda plan: {
+        "eligible": True, "weighted_net_rr": 2.5,
+        "risk_plan": {"final_geometry_reconciled": True, "risk_setup_valid": True},
+    })
+    checked = []
+
+    def preflight(candidate):
+        checked.append(candidate["strategy_id"])
+        return False, "MARKET_1M_HISTORY_GAP"
+
+    result = SevenStrategyLab().analyze(
+        {"symbol": "BTC/USDT:USDT", "current_price": 100.0}, market_preflight=preflight,
+    )
+    assert checked == ["trend_pullback"]
+    assert result["selected"]["strategy_id"] == "volatility_breakout"
+    assert result["diagnostics"]["common_filter_passed_count"] == 2
+    blocked = next(row for row in result["diagnostics"]["strategies"] if row["strategy_id"] == "trend_pullback")
+    assert blocked["status"] == "BLOCKED_ENTRY_PREFLIGHT"
+    assert blocked["rejection_reasons"] == ["MARKET_1M_HISTORY_GAP"]

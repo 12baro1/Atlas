@@ -246,6 +246,8 @@ class PoolStore:
                 if decisions:
                     conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_batch_ms',?)",
                                  (str(int(time.time() * 1000)),))
+                    conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_batch_result',?)",
+                                 (json.dumps([len(decisions), sum(bool(row.get("setup")) for row in decisions)]),))
                 for row in decisions:
                     symbol = row["symbol"]
                     if row.get("new_validation"):
