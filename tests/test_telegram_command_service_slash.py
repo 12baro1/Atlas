@@ -145,7 +145,8 @@ def test_start_command_is_registered_and_recognized():
     service = TelegramCommandService(runtime, "token", "-100123")
     reply = service.execute_command("/start")
     assert "ATLAS | KOMUT MERKEZİ" in reply
-    assert "/20tara" in reply
+    assert all(name in reply for name in ("/havuz", "/eniyi10", "/islemler", "/gecmis"))
+    assert is_recognized_command("/20tara")
 
 
 def test_recognizes_mevcut_command():

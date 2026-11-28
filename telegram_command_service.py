@@ -1059,11 +1059,10 @@ class TelegramCommandService:
         """Handle Telegram's conventional /start command."""
         return (
             "ATLAS | KOMUT MERKEZİ\n\n"
-            "Analiz: /btc, /eth, /sol, /analiz BTC\n"
-            "Tarama: /tara 20, /tara 30, /20tara, /tumtara\n"
-            "Havuz: /havuz, /eniyi5, /eniyi10, /setup BTC\n"
-            "İşlemler: /islemler, /gecmis, /likidite BTC\n"
-            "Sistem: /motorlar, /veri, /taramadurum, /durum, /sistem\n\n"
+            "Fırsatlar: /havuz · /eniyi10\n"
+            "Takip: /islemler · /gecmis\n"
+            "Sembol analizi: /analiz BTC\n"
+            "Tarama ve filtre: /taramadurum · /istatistik\n\n"
             "Tüm komutlar: /yardim"
         )
 
@@ -1247,7 +1246,8 @@ class TelegramCommandService:
 
     def handle_history(self) -> str:
         """Show recent completed and invalidated signal records."""
-        rows = get_opportunity_pool().tracking.iter_tracked(self.chat_id)
+        pool = get_opportunity_pool()
+        rows = pool.tracking.iter_tracked(self.chat_id)
         history = heapq.nlargest(15, (row for row in rows if row[2] in {"CLOSED", "INVALIDATED", "UNVERIFIED", "REMOVED"}),
                                  key=lambda row: row[3].get("resolved_at") or row[3]["opened_at"])
         lines = ["SİNYAL GEÇMİŞİ"]
@@ -1270,6 +1270,15 @@ class TelegramCommandService:
             lines.append(tracked_levels(plan))
         if not history:
             lines.append("Henüz kapanan veya geçersizleşen takip kaydı yok.")
+        expired_labels = {"MARKET_WINDOW_EXPIRED": "MARKET giriş süresi doldu",
+                          "SETUP_EVIDENCE_EXPIRED": "Analiz kanıtının süresi doldu"}
+        expired = [row for row in pool.get_recent_history(25)
+                   if row.get("invalidation_reason") in expired_labels][-5:]
+        if expired:
+            lines.extend(["", "SÜRESİ DOLAN HAVUZ FIRSATLARI"])
+            for row in reversed(expired):
+                lines.append(f"{row['symbol'].removesuffix(':USDT')} · {row['direction']} · "
+                             f"{expired_labels[row['invalidation_reason']]}")
         return "\n".join(lines)
 
     def handle_motors(self) -> str:
@@ -1337,11 +1346,7 @@ class TelegramCommandService:
         lines = [
             "ATLAS | FIRSAT HAVUZU",
             "",
-            f"Aday: {stats.get('candidates', 0)}",
             f"Güncel giriş adayı: {stats.get('validated', 0)}",
-            f"Havuzda kayıtlı setup: {stats.get('validated_stored', stats.get('validated', 0))}",
-            f"Aktif takip: {stats.get('active', 0)}",
-            f"Arşiv: {stats.get('history', 0)}",
         ]
         if stats.get("last_batch_ms"):
             published = datetime.fromtimestamp(stats["last_batch_ms"] / 1000, ZoneInfo("Europe/Istanbul"))
@@ -1349,10 +1354,6 @@ class TelegramCommandService:
         if stats.get("last_batch_result"):
             analyzed, selected = stats["last_batch_result"]
             lines.append(f"Son yayında {analyzed} analiz · {selected} seçilen setup")
-        if stats.get("market_expired"):
-            lines.append(f"MARKET giriş süresi dolan: {stats['market_expired']}")
-        if stats.get("needs_revalidation"):
-            lines.append(f"Güncel analiz kanıtı eksik: {stats['needs_revalidation']}")
         if best:
             item = best[0]
             entry_type = str(getattr(item, "entry_type", "") or getattr(item, "setup_type", "—")).upper()
@@ -1369,8 +1370,22 @@ class TelegramCommandService:
                 lines.append("Güncel MARKET giriş kontrolü: /setup " + item.symbol.split("/")[0])
         else:
             lines.extend(["", "Şu an girilebilir doğrulanmış setup yok."])
-            if stats.get("validated_stored"):
-                lines.append("Eski fırsatlar havuzda saklanır. Yeni fırsatlar normal sembol taramasından gelir.")
+            if summary := stats.get("last_cycle_summary"):
+                cycle = [f"{summary['analyzed']} analiz", f"{summary['selected']} seçilen setup"]
+                if summary.get("raw") is not None:
+                    cycle.insert(1, f"{summary['raw']} ham aday")
+                    cycle.insert(2, f"{summary['passed']} ortak filtreden geçen")
+                if summary.get("failed"):
+                    cycle.append(f"{summary['failed']} hatalı")
+                lines.append("Son tamamlanan tur · " + " · ".join(cycle))
+                if top := summary.get("top_rejection"):
+                    reason, count = top
+                    labels = {
+                        "STOP_BELOW_ATR_FLOOR": "stop mesafesi ATR eşiğinin altında",
+                        "Common net-RR/stop-cost gate failed": "maliyet sonrası net RR yetersiz",
+                        "TP1_NET_RR_BELOW_MINIMUM": "TP1 net RR eşiği geçilmedi",
+                    }
+                    lines.append(f"En sık ret · {labels.get(reason, reason)} ({count})")
             lines.append("Nedenler: /istatistik | Tarama: /taramadurum | Veri: /veri")
         lines.extend([
             "",
@@ -1525,7 +1540,7 @@ class TelegramCommandService:
                 if changed else f"{base} bu sohbetin takip listesinde yok.")
 
     def handle_islemler(self) -> str:
-        from telegram_tracking import CandleSimulation, entry_confirmed
+        from telegram_tracking import CandleSimulation, QUICK_VERIFICATION_ATTEMPTS, entry_confirmed
 
         rows = get_opportunity_pool().tracking.iter_tracked(self.chat_id)
         tz = ZoneInfo("Europe/Istanbul")
@@ -1631,6 +1646,8 @@ class TelegramCommandService:
                     attempts = int(plan.get("retry_count") or 0)
                     if attempts:
                         card.append(f"Doğrulama denemesi: {attempts}")
+                    if attempts >= QUICK_VERIFICATION_ATTEMPTS and not entry_confirmed(plan):
+                        card.append("Sonuç belirsiz · Arka plan kontrolü sürüyor.")
                     if plan.get("history_checked_at"):
                         checked = datetime.fromtimestamp(plan["history_checked_at"] / 1000, tz)
                         card.append(f"Son arka plan kontrolü {checked:%d.%m %H:%M} TSİ")
@@ -1827,6 +1844,33 @@ class TelegramCommandService:
             lines.append("Manuel sonuçlar komisyon ve slippage düşülmeden hesaplanmış.")
         if int(signal.get("closed", 0) or 0) < 20:
             lines.append("Otomatik sinyal örneklemi 20 kapanan işlemin altında.")
+        try:
+            evidence = self.runtime.strategy_performance()
+        except Exception as exc:
+            self.logger.warning("Strategy replay summary unavailable | type=%s", type(exc).__name__)
+            evidence = None
+        lines.extend(["", "ÖRNEKLEM DIŞI STRATEJİ REPLAY"])
+        shown = False
+        if isinstance(evidence, dict):
+            from strategy_performance import DEFAULT_GATES
+            for strategy, label in TRADE_STRATEGY_LABELS.items():
+                sample = evidence.get(strategy) or {}
+                count = sample.get("oos_trades") or 0
+                if not count:
+                    continue
+                shown = True
+                details = [f"{label} · {count} işlem", f"ortalama net {_format_rr(sample.get('oos_expectancy_r'))}"]
+                if (profit_factor := sample.get("oos_profit_factor")) is not None:
+                    details.append("PF kayıp yok" if profit_factor == 999.0 else f"PF {profit_factor:.2f}")
+                if (drawdown := sample.get("oos_drawdown_r")) is not None:
+                    details.append(f"azami düşüş {drawdown:.2f}R")
+                if (stop_rate := sample.get("oos_stop_before_tp1_pct")) is not None:
+                    details.append(f"TP1 öncesi stop %{stop_rate:.1f}")
+                if count < DEFAULT_GATES["min_oos_trades"]:
+                    details.append("örneklem küçük")
+                lines.append(" · ".join(details))
+        if not shown:
+            lines.append("Bu sürüm için kayıtlı örneklem dışı replay sonucu yok.")
         return "\n".join(lines)
 
     def handle_statistics(self) -> str:

@@ -131,8 +131,9 @@ def test_old_market_is_not_listed_as_new_best_opportunity(tmp_path):
         item.created_at_ms -= 3 * 60_000
         item.evidence_at_ms = int(time.time() * 1000)
         assert pool.get_best_setups(limit=5) == []
-        # History is still available until strategy-native invalidation.
-        assert pool.get_setup(item.setup_id) is item
+        assert pool.get_setup(item.setup_id) is None
+        assert pool.get_recent_history(1)[0]["invalidation_reason"] == "MARKET_WINDOW_EXPIRED"
+        assert not pool.add_candidate(candidate("BTC", entry_type="MARKET"))
     finally:
         pool.stop()
 

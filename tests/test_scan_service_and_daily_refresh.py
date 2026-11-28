@@ -595,7 +595,7 @@ def test_scan_worker_retries_transient_queue_lock(monkeypatch):
     assert service.queue.claim_next.call_count == 2
 
 
-def test_scan_defers_claim_until_tracking_releases_even_on_data_failure(monkeypatch):
+def test_scan_can_claim_a_symbol_while_historical_tracking_waits(monkeypatch):
     import threading
     from unittest.mock import Mock
 
@@ -606,10 +606,11 @@ def test_scan_defers_claim_until_tracking_releases_even_on_data_failure(monkeypa
     pool.tracking.get_meta.side_effect = lambda key, default=None: default
     queue.staged_batch.return_value = []
     queue.progress.return_value = {"generation": 1, "total": 1, "complete": False}
-    scanner = ScanService(runtime, queue, Mock(), continuous=True, scan_allowed=refresh.scan_allowed)
+    scanner = ScanService(runtime, queue, Mock(), continuous=True,
+                          refresh_tracked_setups=refresh.request_tracking_check)
     release = threading.Event()
     checking = threading.Event()
-    scanner_waiting = threading.Event()
+    claimed = threading.Event()
     history = Mock()
     monkeypatch.setattr("tracking_history.TrackingHistory", lambda: history)
     pool.tracking.open_symbols.return_value = ["BTC"]
@@ -620,15 +621,9 @@ def test_scan_defers_claim_until_tracking_releases_even_on_data_failure(monkeypa
         raise TimeoutError()
 
     def claim(worker_id):
+        claimed.set()
         scanner._stop_event.set()
         return None
-
-    original_wait = refresh.scan_allowed.wait
-    def wait(timeout):
-        scanner_waiting.set()
-        return original_wait(timeout)
-
-    monkeypatch.setattr(refresh.scan_allowed, "wait", wait)
     pool.tracking.advance_tracking.side_effect = track
     queue.claim_next.side_effect = claim
     worker = threading.Thread(target=refresh.refresh_virtual_positions)
@@ -636,15 +631,13 @@ def test_scan_defers_claim_until_tracking_releases_even_on_data_failure(monkeypa
     try:
         assert checking.wait(2)
         scanner.ensure_workers()
-        assert scanner_waiting.wait(2)
-        queue.claim_next.assert_not_called()
+        assert claimed.wait(2)
     finally:
         release.set()
         worker.join(3)
     scanner._workers[0].join(3)
     queue.claim_next.assert_called_once()
     history.exchange.session.close.assert_called_once()
-    assert refresh.scan_allowed.is_set()
 
 
 def test_due_symbols_prioritize_entered_positions_and_skip_unclosed_bars(tmp_path, monkeypatch):

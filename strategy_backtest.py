@@ -508,6 +508,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
                 symbol=symbol,
                 source_revision=revision,
                 regime=record["regime"],
+                exit_reason=outcome["exit_reason"],
             )
 
     results = {}

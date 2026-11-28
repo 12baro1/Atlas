@@ -296,10 +296,10 @@ class OpportunityPool:
         return self._store
 
     @contextmanager
-    def _publish_transaction(self, marker, value, decisions):
+    def _publish_transaction(self, marker, value, decisions, summary=None):
         with self._lock:
             self._batch_depth += 1
-            self._publication = (marker, value, decisions)
+            self._publication = (marker, value, decisions, summary)
             try:
                 try:
                     yield
@@ -325,7 +325,7 @@ class OpportunityPool:
                 self.cleanup_expired()
             return True
 
-    def publish_cycle(self, generation, observations, universe=None, *, batch_cursor=None):
+    def publish_cycle(self, generation, observations, universe=None, *, batch_cursor=None, summary=None):
         with self._lock:
             if generation <= int(self.tracking.get_meta("published_generation", "0")):
                 return False
@@ -334,7 +334,8 @@ class OpportunityPool:
             if batch_cursor is not None:
                 marker = "published_scan_batch"
                 value = f"{generation}:{batch_cursor}"
-            with self._publish_transaction(marker, value, applied):
+            with self._publish_transaction(marker, value, applied, summary):
+                self.cleanup_expired()
                 if universe is not None:
                     members = set(universe)
                     for old in list(self._validated.values()):
@@ -355,6 +356,11 @@ class OpportunityPool:
                         candidate = SetupCandidate.from_dict(row["setup"])
                         if candidate is None:
                             raise ValueError("Invalid staged setup")
+                        if self._expired_market_identity(candidate) or self._opportunity_expiry_reason(
+                            candidate, int(time.time() * 1000)
+                        ):
+                            applied.append(dict(row, setup=None))
+                            continue
                         old = self._validated.get(candidate.setup_id)
                         version = old.setup_version if old else int(self.tracking.get_meta("version:"+symbol, "0"))+1
                         candidate.setup_version = version
@@ -441,6 +447,8 @@ class OpportunityPool:
         Deduplication uses symbol + direction + strategy_id fingerprint.
         """
         with self._lock:
+            if self._expired_market_identity(candidate):
+                return False
             # A new analysis supersedes only an older unaccepted setup from
             # the same strategy. Other strategies remain independent and are
             # removed only when their own generator reports broken structure.
@@ -879,9 +887,10 @@ class OpportunityPool:
     def accept_setup(self, setup_id: str, user_id: str, message_id: Optional[int] = None) -> bool:
         """Move validated setup to active tracking pool (user accepted)."""
         with self._lock:
-            candidate = self._validated.pop(setup_id, None)
-            if not candidate:
+            candidate = self._validated.get(setup_id)
+            if not candidate or not self._fresh_validation(candidate, int(time.time() * 1000)):
                 return False
+            self._validated.pop(setup_id)
             
             self._unindex_candidate(candidate)
             
@@ -1022,8 +1031,27 @@ class OpportunityPool:
     # Expiry & Cleanup
     # ---------------------------------------------------------------------
     
+    def _opportunity_expiry_reason(self, candidate, now):
+        from market_plan_safety import MAX_MARKET_SIGNAL_AGE_MS
+
+        created = candidate.created_at_ms or 0
+        if candidate.entry_type == "MARKET" and created and now - created > MAX_MARKET_SIGNAL_AGE_MS:
+            return "MARKET_WINDOW_EXPIRED"
+        stamp = candidate.evidence_at_ms or candidate.validated_at_ms or created
+        if stamp and now - stamp > self.freshness_hours * 3_600_000:
+            return "SETUP_EVIDENCE_EXPIRED"
+        return None
+
+    def _expired_market_identity(self, candidate):
+        if candidate.entry_type != "MARKET":
+            return False
+        return any(
+            row["setup_id"] == candidate.setup_id and row["invalidation_reason"] == "MARKET_WINDOW_EXPIRED"
+            for row in self._history[self._history_flushed:]
+        ) or self.tracking.market_window_expired(candidate.setup_id)
+
     def cleanup_expired(self) -> Dict[str, int]:
-        """Expire raw candidates and active records; validated setups require structural invalidation."""
+        """Archive expired proposals and untouched legacy accepted setups."""
         now = int(time.time() * 1000)
         with self._lock:
             stats = {"candidates": 0, "validated": 0, "active": 0}
@@ -1035,9 +1063,12 @@ class OpportunityPool:
                     self._archive_candidate(candidate, SetupStatus.EXPIRED.value, "Expired")
                     stats["candidates"] += 1
             
-            # Validated setups are NOT removed by age. They remain available
-            # until their strategy-native structure is explicitly invalidated,
-            # replaced by a newer setup from that same strategy, or user action.
+            for cid, candidate in list(self._validated.items()):
+                reason = self._opportunity_expiry_reason(candidate, now)
+                if reason:
+                    self._remove_validated(cid)
+                    self._archive_candidate(candidate, SetupStatus.EXPIRED.value, reason)
+                    stats["validated"] += 1
             # Check active for SL/TP expiry
             for cid, candidate in list(self._active.items()):
                 if candidate.entry_filled_price is not None or candidate.status == SetupStatus.ENTERED.value:
@@ -1252,6 +1283,7 @@ class OpportunityPool:
 
     def get_stats(self) -> Dict[str, Any]:
         """Get pool statistics."""
+        self.cleanup_expired()
         now_ms = int(time.time()*1000)
         with self._lock:
             from market_plan_safety import MAX_MARKET_SIGNAL_AGE_MS
@@ -1271,6 +1303,7 @@ class OpportunityPool:
                 "validated_stored": len(self._validated),
                 "last_batch_ms": int(self.tracking.get_meta("last_opportunity_batch_ms", "0")),
                 "last_batch_result": json.loads(self.tracking.get_meta("last_opportunity_batch_result", "null")),
+                "last_cycle_summary": json.loads(self.tracking.get_meta("last_opportunity_cycle_summary", "null")),
                 "market_expired": expired_market,
                 "needs_revalidation": unverified_evidence,
                 "active": len(self._active),

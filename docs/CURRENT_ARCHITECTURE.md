@@ -44,6 +44,15 @@ Gate.io public market feeds / synchronized candle + L2/trade/OI/funding inputs
 - `/islemler` contains only user-requested follow-ups. Automatic pool
   publication may update an existing waiting trade but does not automatically
   enroll a new trade; terminal history stays separate.
+- Gate.io trades, historical verification and waiting LIMIT structure checks
+  run independently of the scan worker. Each published scan batch requests a
+  tracking pass. The next scan can proceed while Gate.io history is pending.
+- MARKET proposals expire after two minutes. LIMIT proposals whose analysis
+  evidence is older than two hours expire. The archive is visible in
+  `/gecmis`, while `/islemler` keeps the separate tracking lifecycle.
+- `/havuzdurum` shows the last completed scan's decision counts.
+  `/performans` shows revision-matched out-of-sample replay metrics when
+  verified cost-adjusted outcomes have been recorded.
 - Atlas does not place exchange orders; tracking is virtual, not execution.
 - Liquidation OI contraction and funding changes are **not** confirmed
   exchange liquidation events.
