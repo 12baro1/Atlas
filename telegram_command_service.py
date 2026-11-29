@@ -1352,9 +1352,20 @@ class TelegramCommandService:
         if stats.get("last_batch_ms"):
             published = datetime.fromtimestamp(stats["last_batch_ms"] / 1000, ZoneInfo("Europe/Istanbul"))
             lines.append(f"Son havuz güncellemesi {published:%d.%m %H:%M} TSİ")
-        if stats.get("last_batch_result"):
+        publication_reasons = {
+            "MARKET_WINDOW_EXPIRED": "MARKET giriş süresi doldu",
+            "SETUP_EVIDENCE_EXPIRED": "analiz verisinin süresi doldu",
+            "NEWER_POOL_EVIDENCE": "havuzda daha yeni analiz var",
+            "POOL_VALIDATION_UNAVAILABLE": "havuz uygunluğu doğrulanamadı",
+        }
+        if batch := stats.get("last_batch_outcomes"):
+            lines.append(f"Son yayında {batch['analyzed']} analiz · {batch['selected']} seçilen setup"
+                         f" · {batch['admitted']} havuza alınan")
+        elif stats.get("last_batch_result"):
             analyzed, selected = stats["last_batch_result"]
             lines.append(f"Son yayında {analyzed} analiz · {selected} seçilen setup")
+        if stats.get("needs_revalidation"):
+            lines.append(f"Tekrar doğrulama bekleyen havuz kaydı · {stats['needs_revalidation']}")
         if best:
             item = best[0]
             entry_type = str(getattr(item, "entry_type", "") or getattr(item, "setup_type", "—")).upper()
@@ -1378,7 +1389,13 @@ class TelegramCommandService:
                     cycle.insert(2, f"{summary['passed']} ortak filtreden geçen")
                 if summary.get("failed"):
                     cycle.append(f"{summary['failed']} hatalı")
+                if "pool_admitted" in summary:
+                    cycle.append(f"{summary['pool_admitted']} havuza alınan")
                 lines.append("Son tamamlanan tur · " + " · ".join(cycle))
+                if rejected := summary.get("pool_rejected"):
+                    reasons = [f"{publication_reasons.get(reason, reason)} ({count})"
+                               for reason, count in sorted(rejected.items(), key=lambda row: -row[1])]
+                    lines.append("Yayın retleri · " + " · ".join(reasons))
                 if top := summary.get("top_rejection"):
                     reason, count = top
                     labels = {
