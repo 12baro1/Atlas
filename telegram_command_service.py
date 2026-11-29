@@ -1513,11 +1513,22 @@ class TelegramCommandService:
 
     @staticmethod
     def _setup_tracking_message(item, status):
-        tracked_id, state, muted = status
+        tracked_id, state, muted, block_reason = status
         if muted:
             return "Yeni setup takibe alınmadı. Bu sembolün takibi kapalı."
         if tracked_id == item.setup_id and state in {"WAITING", "ACTIVE", "AMBIGUOUS"}:
             return "Bu setup /islemler listesinde takip ediliyor."
+        reasons = {
+            "SETUP_PREVIOUSLY_CLOSED": "Aynı giriş, stop ve hedeflere sahip işlem daha önce kapandı.",
+            "SETUP_PREVIOUSLY_UNVERIFIED": "Bu setup'ın önceki giriş kaydı doğrulanamadı ve takip sonlandı.",
+            "NEWER_TRACKING_EVIDENCE": "Takipteki son kontrol, bu havuz planından daha yeni. Güncel setup bekleniyor.",
+            "TRACKING_PREFERENCE_CHANGED": "İstek sırasında takip tercihi değişti. /ekle komutunu yeniden kullan.",
+            "PREVIOUS_AMBIGUOUS": "Önceki kayıt doğrulama bekliyor.",
+            "PREVIOUS_ACTIVE": "Önceki işlem hâlâ açık.",
+            "PREVIOUS_WAITING": "Önceki giriş takip ediliyor.",
+        }
+        if block_reason in reasons:
+            return f"Yeni setup takibe alınmadı. {reasons[block_reason]}"
         if tracked_id != item.setup_id and state == "AMBIGUOUS":
             return "Yeni setup takibe alınmadı. Önceki kayıt doğrulama bekliyor."
         if tracked_id != item.setup_id and state == "ACTIVE":

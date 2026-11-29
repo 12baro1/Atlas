@@ -88,6 +88,7 @@ def _same_trade_setup(previous, setup, previous_id):
 
 
 def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=False):
+    """Apply the tracking transition and report why a requested setup was blocked."""
     now = int(time.time() * 1000)
     separate = False
     current = conn.execute("SELECT setup_id,state,payload FROM chat_plans WHERE chat=? AND symbol=? AND revision=?",
@@ -96,7 +97,11 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
         previous_id, state, raw = current
         old = json.loads(raw)
         if setup and previous_id == setup["setup_id"] and state not in {"INVALIDATED", "REMOVED"}:
-            return
+            if state == "CLOSED":
+                return "SETUP_PREVIOUSLY_CLOSED"
+            if state == "UNVERIFIED":
+                return "SETUP_PREVIOUSLY_UNVERIFIED"
+            return None
         old_market = (old.get("payload") or {}).get("execution_costs", {}).get("entry_type") == "MARKET"
         pending_market = state == "WAITING" and old_market
         separate = bool(
@@ -113,7 +118,7 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
                       "HAVUZDA YENİ SETUP VAR\n"
                       "Bu semboldeki mevcut takip kaydı devam ediyor.",
                       old)
-            return
+            return "PREVIOUS_" + state
         if state == "WAITING" and not setup:
             old["resolved_at"] = now
             conn.execute("UPDATE chat_plans SET state='INVALIDATED',payload=? WHERE chat=? AND symbol=? AND revision=?",
@@ -136,9 +141,11 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
     ).fetchall()
     for prior_id, prior_state, raw in prior:
         prior_plan = json.loads(raw)
-        if (_same_trade_setup(prior_plan, setup, prior_id) or prior_state == "ACTIVE"
-                or (prior_state == "AMBIGUOUS" and entry_confirmed(prior_plan))):
-            return
+        same_setup = _same_trade_setup(prior_plan, setup, prior_id)
+        if prior_state == "CLOSED" and same_setup:
+            return "SETUP_PREVIOUSLY_CLOSED"
+        if same_setup or prior_state == "ACTIVE" or (prior_state == "AMBIGUOUS" and entry_confirmed(prior_plan)):
+            return "PREVIOUS_" + prior_state
     if current and state == "WAITING":
         old["resolved_at"] = now
         conn.execute("UPDATE chat_plans SET state='INVALIDATED',payload=? WHERE chat=? AND symbol=? AND revision=?",

@@ -475,7 +475,7 @@ def test_best_setups_output_includes_levels_per_displayed_plan(monkeypatch):
     )
     pool = SimpleNamespace(
         prepare_best_reply=lambda chat, count, **options: ([setup], []),
-        follow_best_reply=lambda chat, shown, requested_at: {setup.symbol: (None, None, True)},
+        follow_best_reply=lambda chat, shown, requested_at: {setup.symbol: (None, None, True, "TRACKING_MUTED")},
     )
     monkeypatch.setattr(telegram_module, "get_opportunity_pool", lambda: pool)
     service = TelegramCommandService(object(), "token", "chat")

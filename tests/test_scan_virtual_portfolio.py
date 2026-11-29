@@ -711,6 +711,44 @@ def test_ekle_verifies_market_before_registering_it(pool, verified):
     assert ("MARKET girişi doğrulanamadı." in reply) is not verified
 
 
+@pytest.mark.parametrize("previous_state, message", [
+    ("CLOSED", "işlem daha önce kapandı"),
+    ("UNVERIFIED", "önceki giriş kaydı doğrulanamadı"),
+])
+def test_ekle_explains_terminal_duplicate_but_follows_a_distinct_setup(pool, previous_state, message):
+    bot = service()
+    symbol = "BTR/USDT:USDT"
+    first = observation(symbol, stamp=1)
+    pool.publish_cycle(1, [first])
+    assert "/islemler listesinde takip ediliyor." in bot.execute_command("/ekle BTR")
+    with pool.tracking._transaction() as conn:
+        conn.execute(
+            "UPDATE chat_plans SET state=?,payload=json_set(payload,'$.resolved_at',1) WHERE chat=? AND symbol=?",
+            (previous_state, bot.chat_id, symbol),
+        )
+    assert "BTR/USDT" not in bot.handle_islemler()
+    assert message in bot.execute_command("/ekle BTR")
+    assert [row[2] for row in pool.tracking.tracked(bot.chat_id)] == [previous_state]
+
+    distinct = observation(symbol, stamp=2)
+    distinct["setup"].update(setup_id="btr-revised-target", tp3=54_000)
+    pool.publish_cycle(2, [distinct])
+    assert "/islemler listesinde takip ediliyor." in bot.execute_command("/ekle BTR")
+    assert [row[2] for row in pool.tracking.tracked(bot.chat_id)] == ["WAITING", previous_state]
+
+
+def test_ekle_reports_when_following_would_overwrite_newer_tracking_evidence(pool):
+    import json
+
+    bot = service()
+    symbol = "BTR/USDT:USDT"
+    pool.publish_cycle(1, [observation(symbol, stamp=1)])
+    pool.tracking.set_meta(f"watch:{bot.chat_id}:{symbol}", json.dumps([2, 2]))
+
+    assert "Takipteki son kontrol, bu havuz planından daha yeni." in bot.execute_command("/ekle BTR")
+    assert not pool.tracking.tracked(bot.chat_id)
+
+
 def test_delivered_top_ten_tracks_current_setups_after_explicit_reenable(pool, monkeypatch):
     import time
 
