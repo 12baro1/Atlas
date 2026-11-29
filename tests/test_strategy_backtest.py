@@ -1,3 +1,5 @@
+import pytest
+
 from strategy_backtest import simulate_candidate, _snapshot_at
 from backtest_runner import BacktestRunner
 from backtest import _configured_partial_tp_weights
