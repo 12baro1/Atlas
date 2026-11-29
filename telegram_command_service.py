@@ -1508,20 +1508,23 @@ class TelegramCommandService:
                 lines.append("MARKET · Güncel giriş kontrolü için /setup " + item.symbol.split("/")[0])
             if item.symbol not in tracking_status:
                 continue
-            tracked_id, state, muted = tracking_status[item.symbol]
-            if muted:
-                lines.append("Yeni setup takibe alınmadı. Bu sembolün takibi kapalı.")
-            elif tracked_id == item.setup_id and state in {"WAITING", "ACTIVE", "AMBIGUOUS"}:
-                lines.append("Bu setup /islemler listesinde takip ediliyor.")
-            elif tracked_id != item.setup_id and state == "AMBIGUOUS":
-                lines.append("Yeni setup takibe alınmadı. Önceki kayıt doğrulama bekliyor.")
-            elif tracked_id != item.setup_id and state == "ACTIVE":
-                lines.append("Yeni setup takibe alınmadı. Önceki işlem hâlâ açık.")
-            elif tracked_id != item.setup_id and state == "WAITING":
-                lines.append("Yeni setup takibe alınmadı. Önceki giriş takip ediliyor.")
-            else:
-                lines.append("Bu setup için /islemler listesinde güncel takip yok.")
+            lines.append(self._setup_tracking_message(item, tracking_status[item.symbol]))
         return "\n".join(lines)
+
+    @staticmethod
+    def _setup_tracking_message(item, status):
+        tracked_id, state, muted = status
+        if muted:
+            return "Yeni setup takibe alınmadı. Bu sembolün takibi kapalı."
+        if tracked_id == item.setup_id and state in {"WAITING", "ACTIVE", "AMBIGUOUS"}:
+            return "Bu setup /islemler listesinde takip ediliyor."
+        if tracked_id != item.setup_id and state == "AMBIGUOUS":
+            return "Yeni setup takibe alınmadı. Önceki kayıt doğrulama bekliyor."
+        if tracked_id != item.setup_id and state == "ACTIVE":
+            return "Yeni setup takibe alınmadı. Önceki işlem hâlâ açık."
+        if tracked_id != item.setup_id and state == "WAITING":
+            return "Yeni setup takibe alınmadı. Önceki giriş takip ediliyor."
+        return "Bu setup için /islemler listesinde güncel takip yok."
 
     def handle_remove_symbol(self, raw):
         return self._set_symbol_tracking(raw, enabled=False)
@@ -1535,12 +1538,26 @@ class TelegramCommandService:
             return "Kullanım: /ekle ARB" if enabled else "Kullanım: /kaldir BNB"
         base = ticker[1]
         symbol = f"{base}/USDT:USDT"
-        changed = get_opportunity_pool().tracking.set_symbol_tracking(self.chat_id, symbol, enabled=enabled)
-        if enabled:
-            return (f"{base} için takip açıldı (tercih). İşlem eklemek için /analiz {base} kullan." if changed
-                    else f"{base} bu sohbette zaten takipte.")
-        return (f"{base} bu sohbetin işlem takibinden çıkarıldı. Yeniden takip için /ekle {base}"
-                if changed else f"{base} bu sohbetin takip listesinde yok.")
+        pool = get_opportunity_pool()
+        changed = pool.tracking.set_symbol_tracking(self.chat_id, symbol, enabled=enabled)
+        if not enabled:
+            return (f"{base} bu sohbetin işlem takibinden çıkarıldı. Yeniden takip için /ekle {base}"
+                    if changed else f"{base} bu sohbetin takip listesinde yok.")
+
+        preference = f"{base} için takip açıldı." if changed else f"{base} için takip zaten açık."
+        requested_at = int(time.time() * 1000)
+        items = pool.get_validated_setups(symbol=symbol, limit=1)
+        if not items:
+            return f"{preference}\nHavuzda güncel doğrulanmış setup yok. Yeni analiz için /analiz {base}"
+        item = items[0]
+        if item.entry_type == "MARKET" and not self._verify_market_proposal(item):
+            return f"{preference}\nMARKET girişi doğrulanamadı. Yeni setup takibe alınmadı."
+        displayed = pool.tracking.displayed_observations([item])
+        status = pool.follow_best_reply(self.chat_id, displayed, requested_at).get(symbol)
+        if status is None:
+            return f"{preference}\nHavuzdaki setup değişti veya süresi doldu. Güncel plan için /ekle {base}"
+        levels = format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3)
+        return f"{preference}\n{item.direction} · {item.entry_type}\n{levels}\n{self._setup_tracking_message(item, status)}"
 
     def handle_islemler(self) -> str:
         from telegram_tracking import CandleSimulation, QUICK_VERIFICATION_ATTEMPTS, entry_confirmed

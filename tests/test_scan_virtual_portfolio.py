@@ -668,6 +668,49 @@ def test_remove_and_resume_symbol_persists_and_is_chat_scoped(tmp_path, monkeypa
         pool.stop()
 
 
+def test_ekle_follows_current_pool_limit_without_another_analysis(pool):
+    bot = service()
+    other = service("other")
+    symbol = "BTR/USDT:USDT"
+    observed = observation(symbol)
+    assert pool.publish_cycle(1, [observed])
+    pool.tracking.set_symbol_tracking(bot.chat_id, symbol, enabled=True)
+    pool.tracking.set_symbol_tracking(bot.chat_id, symbol, enabled=False)
+    assert not pool.tracking.tracked(bot.chat_id)
+
+    reply = bot.execute_command("/ekle btr")
+
+    assert "BTR için takip açıldı." in reply
+    assert "/islemler listesinde takip ediliyor." in reply
+    assert "BTR/USDT" in bot.handle_islemler()
+    tracked_symbol, _, state, plan = pool.tracking.tracked(bot.chat_id)[0]
+    assert (tracked_symbol, state) == (symbol, "WAITING")
+    assert plan["entry"] == observed["setup"]["entry_price"]
+    assert plan["stop_loss"] == observed["setup"]["stop_loss"]
+    assert plan["tp1"] == observed["setup"]["tp1"]
+    assert not pool.tracking.tracked(other.chat_id)
+    bot.runtime.analyze_symbol.assert_not_called()
+    assert "/islemler listesinde takip ediliyor." in bot.execute_command("/ekle BTR")
+    assert len(pool.tracking.tracked(bot.chat_id)) == 1
+
+
+@pytest.mark.parametrize("verified", [False, True])
+def test_ekle_verifies_market_before_registering_it(pool, verified):
+    import time
+
+    bot = service()
+    observed = observation(stamp=int(time.time() * 1000))
+    observed["setup"]["entry_type"] = "MARKET"
+    assert pool.publish_cycle(1, [observed])
+    bot.runtime.verify_market_opportunity.return_value = verified
+
+    reply = bot.execute_command("/ekle BTC")
+
+    bot.runtime.verify_market_opportunity.assert_called_once()
+    assert bool(pool.tracking.tracked(bot.chat_id)) is verified
+    assert ("MARKET girişi doğrulanamadı." in reply) is not verified
+
+
 def test_delivered_top_ten_tracks_current_setups_after_explicit_reenable(pool, monkeypatch):
     import time
 

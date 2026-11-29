@@ -50,7 +50,7 @@ TELEGRAM_COMMANDS = [
     TelegramCommand("setup", "Belirtilen sembolün havuz setup detayları (örn: /setup BTC)", "handle_setup_symbol", "setup", True, "symbol"),
     TelegramCommand("kaldir", "Sembolü bu sohbetin işlem takibinden çıkar (örn: /kaldir BNB)", "handle_remove_symbol", "setup", True, "symbol"),
     TelegramCommand("cikart", "Sembolü bu sohbetin işlem takibinden çıkar (örn: /çıkart ARB)", "handle_remove_symbol", "setup", True, "symbol"),
-    TelegramCommand("ekle", "Sembolün yeni setuplarını bu sohbette takip et", "handle_add_symbol", "setup", True, "symbol"),
+    TelegramCommand("ekle", "Sembolün takibini aç ve güncel setup varsa ekle", "handle_add_symbol", "setup", True, "symbol"),
     TelegramCommand("gecmis", "Son kapanan ve iptal edilen kayıtlar", "handle_history", "setup"),
 
     # İşlem görünümü: sinyal günlüğü ve doğrulanmış setup'lar tek komutta
