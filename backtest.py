@@ -64,7 +64,7 @@ def _load_cached_candles(symbol, timeframe, since_ms, now_ms):
     path = _cache_path(symbol, timeframe)
     if not os.path.exists(path):
         return None
-    duration_ms = TIMEFRAME_DURATION_MS.get(timeframe)
+    duration_ms = 300_000 if timeframe == "5m" else TIMEFRAME_DURATION_MS.get(timeframe)
     if duration_ms is None:
         return None
     try:
@@ -262,6 +262,23 @@ def _fetch_history(symbol, timeframe, since_ms, limit=1000):
         ordered.append(candle)
     return ordered
 
+def load_killzone_history(symbol, start_ms, end_ms, use_cache=True):
+    """Optional genuine Gate.io 5m history; never substitute live/synthetic data."""
+    start = max(0, int(start_ms) - 120 * 300_000)
+    cached = _load_cached_candles(symbol, "5m", start, end_ms) if use_cache else None
+    if cached and cached[0].time <= start + 600_000 and cached[-1].time + 300_000 >= end_ms - 600_000:
+        return cached
+    try:
+        bars = [bar for bar in _fetch_history(symbol, "5m", start, 1000)
+                if bar.time + 300_000 <= end_ms]
+        if use_cache and bars:
+            _save_cached_candles(symbol, "5m", bars)
+        return bars
+    except RuntimeError as exc:
+        logging.warning("Killzone 5m historical coverage unavailable: %s", exc)
+        return cached or []
+
+
 def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
                     use_cache=True):
     """Load evaluation history, clamped to the market's actual listing date.
@@ -322,6 +339,8 @@ def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
             len(candles),
             history_days,
         )
+    if Config.KILLZONE_ENABLED and data.get("15m"):
+        data["5m"] = load_killzone_history(symbol, data["15m"][0].time, now, use_cache)
     return data
 
 
