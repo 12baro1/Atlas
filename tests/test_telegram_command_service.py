@@ -92,6 +92,43 @@ def test_service_requires_explicit_group_target():
     assert not service_without_chat.enabled
 
 
+def test_learning_report_uses_validation_metadata_and_latest_score_delta(monkeypatch):
+    from threading import Lock
+    from types import SimpleNamespace
+    from atlas_runtime import AtlasRuntime
+    from config import Config
+
+    monkeypatch.setattr(Config, "LEARNING_OOS_REQUIRED", True)
+    monkeypatch.setattr(Config, "LEARNING_OOS_MIN_SAMPLES", 10)
+    runtime = AtlasRuntime.__new__(AtlasRuntime)
+    runtime._lock = Lock()
+    runtime._journal_lock = Lock()
+    runtime._current_signal = {"symbol": "BTC/USDT:USDT", "learning_adjustment": 3}
+    runtime.engine = SimpleNamespace(
+        trade_journal=SimpleNamespace(manual_trade_performance=lambda: {}),
+        learning=SimpleNamespace(stats={
+            "source": "signal",
+            "feed_meta": {"signal": 24},
+            "meta": {"records_fed": 24, "oos_records": 8, "oos_passed_buckets": 0},
+            "index": {"exact": {"example": {"total": 4, "weight": 1.0}}},
+        }),
+    )
+    service = TelegramCommandService(runtime, "offline", "123")
+
+    report = service.handle_learning()
+    assert "Setup grubu (tam eşleşme): 1" in report
+    assert "BTC/USDT · +3 puan" in report
+    assert "doğrulama · zorunlu" in report
+    assert "8 kayıt · Grup başına en az 10" in report
+    assert "geçen grup (tüm eşleşme düzeyleri) · 0" in report
+
+    runtime._current_signal = None
+    runtime.engine.learning.stats.clear()
+
+    report = service.handle_learning()
+    assert "öğrenme düzeltmesi · veri yok" in report
+    assert "örneklemi · henüz hesaplanmadı" in report
+
 
 def test_mevcut_daily_report_uses_turkey_local_day_and_net_r():
     from datetime import datetime
