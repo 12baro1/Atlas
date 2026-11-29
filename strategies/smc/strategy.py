@@ -154,7 +154,6 @@ def generate(result, data=None):
         # Never synthesize arbitrary R-multiple or ATR targets.
         if any(value is None or not math.isfinite(value) or value <= 0 for value in target_values):
             from strategy_lab import _finalize_candidate_geometry
-            from shared.analysis_services import _atr
             data_sets = [
                 (data or {}).get(tf) or [] for tf in ("15m", "1h", "4h", "1d", "1w")
                 if (data or {}).get(tf)
