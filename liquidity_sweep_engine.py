@@ -138,6 +138,10 @@ class LiquiditySweepEngine:
                 "sweep_index": sweep_index,
                 "sweep_age_bars": len(candles) - 1 - sweep_index,
                 "sweep_level": candidate.get("level"),
+                "sweep_extreme": (
+                    candles[sweep_index].low if active_side == "SELL_SIDE"
+                    else candles[sweep_index].high
+                ),
                 "sweep_side": active_side,
                 "event_id": sweep_event_id,
             }

@@ -126,7 +126,7 @@ def _risk_validate_candidate(candidate):
         return {"eligible": False, "reason": f"risk validation error: {type(exc).__name__}: {exc}", "weighted_net_rr": None, "risk_plan": None}
 
 
-def _finalize_candidate_geometry(candidate, candle_sets):
+def _finalize_candidate_geometry(candidate, candle_sets, *, preserve_initial_stop=False):
     """Apply shared swing invalidation and real-liquidity targets after generation.
 
     Returns a rejection reason, or None after mutating the candidate with its
@@ -192,6 +192,8 @@ def _finalize_candidate_geometry(candidate, candle_sets):
         return "NO_CONFIRMED_STOP_INVALIDATION"
     if structural_stop is None:
         return "STOP_BELOW_ATR_FLOOR"
+    if preserve_initial_stop:
+        structural_stop = min(structural_stop, initial_stop) if direction == "LONG" else max(structural_stop, initial_stop)
 
     risk_distance = entry - structural_stop if direction == "LONG" else structural_stop - entry
     if not math.isfinite(risk_distance) or risk_distance <= 0:

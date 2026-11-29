@@ -717,6 +717,16 @@ def test_raw_geometry_chooses_nearest_confirmed_stop_that_meets_atr_floor(direct
     )
     assert _risk_validate_candidate(raw)["eligible"] is True
 
+    sweep_stop = 96.0 if direction == "LONG" else 104.0
+    raw["initial_stop_loss"] = sweep_stop
+    assert _finalize_candidate_geometry(raw, [candles], preserve_initial_stop=True) is None
+    assert raw["stop_loss"] == sweep_stop
+
+    raw["initial_stop_loss"] = 91.0 if direction == "LONG" else 109.0
+    assert _finalize_candidate_geometry(raw, [candles], preserve_initial_stop=True) == (
+        "INSUFFICIENT_OPPOSING_SWING_TARGETS:2/3"
+    )
+
 
 def test_common_filter_rejects_targets_that_collapse_to_same_exchange_price(monkeypatch):
     import strategy_lab

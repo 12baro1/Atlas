@@ -175,6 +175,7 @@ def test_sweep_is_retained_and_confirmed_by_a_later_close_through_post_sweep_swi
     assert result["is_sweep"] is True
     assert result["sweep_index"] == 3
     assert result["sweep_age_bars"] == 5
+    assert result["sweep_extreme"] == 100.5
     assert result["post_structure"]["confirmed"] is True
     assert result["post_structure"]["direction"] == "BEARISH"
     assert result["post_structure"]["type"] == "CHOCH"
@@ -302,6 +303,7 @@ def test_sell_side_sweep_confirms_bullish_market_structure_on_a_later_close():
 
     assert result["is_sweep"] is True
     assert result["sweep_side"] == "SELL_SIDE"
+    assert result["sweep_extreme"] == 99.5
     assert result["post_structure"]["confirmed"] is True
     assert result["post_structure"]["direction"] == "BULLISH"
     assert result["post_structure"]["confirmation_index"] == 8
