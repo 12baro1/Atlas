@@ -71,7 +71,10 @@ def _risk_validate_candidate(candidate):
         atr = float(atr_value)
         if not math.isfinite(atr) or atr <= 0:
             return {"eligible": False, "reason": "STOP_ATR_UNAVAILABLE", "weighted_net_rr": None, "risk_plan": None}
-        minimum_stop = atr * float(getattr(Config, "MIN_STOP_ATR_MULTIPLIER", 0.75))
+        multiplier = float(getattr(Config, "MIN_STOP_ATR_MULTIPLIER", 0.75))
+        if candidate.get("strategy_id") == "smc":
+            multiplier = max(multiplier, float(Config.SMC_MIN_STOP_ATR_MULTIPLIER))
+        minimum_stop = atr * multiplier
         distance = abs(entry - stop)
         tick = candidate.get("tick_size")
         try:
