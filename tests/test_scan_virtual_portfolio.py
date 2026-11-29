@@ -484,7 +484,11 @@ def test_menu_group_dispatch_arguments_and_service_failure(cmd, monkeypatch):
     if cmd.takes_parameter:
         handler.assert_called_once_with(arg)
     invalid = f"/{cmd.name}" + ("" if cmd.takes_parameter else " extra")
-    assert "KULLANIM" in bot.execute_command(invalid)
+    if cmd.optional_parameter:
+        assert bot.execute_command(invalid) == "sonuç"
+        handler.assert_called_with()
+    else:
+        assert "KULLANIM" in bot.execute_command(invalid)
     handler.side_effect = RuntimeError("internal")
     assert bot.execute_command(raw)=="Komut tamamlanamadı. Biraz sonra tekrar deneyin."
     update["message"]["chat"]["id"]="other"

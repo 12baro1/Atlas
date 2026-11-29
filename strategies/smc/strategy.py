@@ -260,3 +260,72 @@ def generate(result, data=None):
     }
     plan["reasons"].append(f"SMC narrative evidence {narrative_info['evidence_count']}/5; diagnostic only")
     return plan
+
+
+def generate_killzone(result, data):
+    """Propose additional SMC candidates without replacing the native SMC adapter."""
+    from config import Config
+    from strategies.smc.killzone_models import MODEL_NAMES, candidates
+    from strategy_lab import _finalize_candidate_geometry, _structure_candle_sets
+    from shared.analysis_services import _current_price
+
+    analysis = (result or {}).get("analysis") or {}
+    context = analysis.get("killzone") or {}
+    if not Config.KILLZONE_ENABLED or not context.get("enabled") or not (context.get("active") or context.get("silver")):
+        return [], []
+    diagnostics, plans = [], []
+    spot = _current_price(data)
+    h4 = data.get("4h") or []
+    structure = [dict(item) for item in analysis.get("smc_h4_structure") or [] if isinstance(item, dict)]
+    last_choch = next((item for item in reversed(structure) if item.get("choch")), None)
+    if last_choch is not None and last_choch.get("age_bars") is None:
+        index = last_choch.get("break_index")
+        if isinstance(index, int) and 0 <= index < len(h4):
+            last_choch["age_bars"] = len(h4) - 1 - index
+    gate_analysis = dict(analysis, smc_h4_structure=structure)
+    for plan in candidates(analysis, data, context):
+        model = plan["model_id"]
+        reason = _mandatory_confluence_reason(gate_analysis, plan["direction"], plan["entry"])
+        if reason is None and last_choch.get("age_bars") is None:
+            reason = "KILLZONE_H4_CHOCH_AGE_UNAVAILABLE"
+        objectives = plan.pop("objectives")
+        if reason is None:
+            # Match each model's draw to the appropriate session, then merge it
+            # with the existing opposing swings and apply the shared first-target floor.
+            reference = plan["killzone"]["liquidity"].rsplit(" ", 1)[0]
+            if model in {"SESSION_REVERSAL", "JUDAS_SWING"}:
+                preferred = [item for item in objectives if item["source"] in {reference, "PREVIOUS_DAY"}]
+            elif model in {"SESSION_CONTINUATION", "SESSION_RANGE_BREAKOUT"}:
+                preferred = [item for item in objectives if item["source"] != reference]
+            else:
+                preferred = objectives
+            reason = _finalize_candidate_geometry(
+                plan, _structure_candle_sets(data), preserve_initial_stop=True,
+                liquidity_targets=[item["price"] for item in preferred], target_reference=spot,
+            )
+            if reason is None:
+                targets = [plan[key] for key in ("tp1", "tp2", "tp3")]
+                objective = next((item for item in preferred
+                                  if any(math.isclose(item["price"], tp, rel_tol=1e-9) for tp in targets)), None)
+                if model == "SILVER_BULLET" and objective is None:
+                    reason = "SILVER_BULLET_NO_SESSION_DRAW_IN_TARGETS"
+                elif objective:
+                    plan["killzone"]["target"] = f"{objective['source']} {objective['side']}"
+                else:
+                    plan["killzone"]["target"] = "Yapısal swing hedefleri"
+        if reason:
+            diagnostics.append({"model_id": model, "status": "REJECTED_GEOMETRY", "reason": reason,
+                                "selected": False})
+            continue
+        plan.update(
+            strategy_id="smc", strategy=STRATEGY_NAMES["smc"], status="RAW_SETUP",
+            strength=65.0 + min(5.0, len(plan["supporting_event_ids"]) * 2.5),
+            reasons=[MODEL_NAMES[model], plan["killzone"]["confirmation"]],
+            partial_exit_weights=_configured_partial_tp_weights(), experimental=True,
+        )
+        plans.append(plan)
+    priority = {name: index for index, name in enumerate((
+        "SILVER_BULLET", "JUDAS_SWING", "AMD", "VOLATILITY_EXPANSION",
+        "SESSION_CONTINUATION", "SESSION_RANGE_BREAKOUT", "LIQUIDITY_SWEEP_RECLAIM", "SESSION_REVERSAL",
+    ))}
+    return sorted(plans, key=lambda item: priority[item["model_id"]]), diagnostics

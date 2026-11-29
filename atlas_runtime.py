@@ -333,6 +333,8 @@ class AtlasRuntime:
             "common_filter_rejected": self._strategy_telemetry["common_filter_rejected"],
             "rejection_reasons": dict(self._strategy_telemetry["rejection_reasons"]),
             "market_preflight_rejections": dict(self._strategy_telemetry.get("market_preflight_rejections") or {}),
+            "killzone_models": {key: dict(value) for key, value in
+                                self._strategy_telemetry.get("killzone_models", {}).items()},
             "per_strategy": per_strategy,
             "specialists": {
                 key: dict(value)
@@ -893,7 +895,7 @@ class AtlasRuntime:
                     if isinstance(data.get("data_provenance"), dict):
                         options["market_preflight"] = lambda plan: self._preflight_market_candidate(data, plan)
                     result = self.engine.analyze(data, track_signal=should_track_signal, **options)
-                    # AtlasEngine already ran the seven generators, common filter,
+                    # AtlasEngine already ran the five strategies, common filter,
                     # and final selector before recording this result.
                     if result is None:
                         self._inc("skipped")
@@ -1242,6 +1244,8 @@ class AtlasRuntime:
             validated_at_ms=0,  # Set by validate_candidate
             entry_distance_pct=distance,
             regime_fit=fit,
+            model_id=selected.get("model_id"),
+            killzone=dict(selected.get("killzone") or {}),
             trace_id=trace_id,
         )
         return candidate
@@ -1259,6 +1263,13 @@ class AtlasRuntime:
                 telemetry["common_filter_passed"] += passed
                 raw = int(diagnostics.get("raw_setup_count") or 0)
                 telemetry["common_filter_rejected"] += max(0, raw - passed)
+                for model in diagnostics.get("killzone_models") or []:
+                    counts = telemetry.setdefault("killzone_models", {}).setdefault(
+                        model["model_id"], {"produced": 0, "rejected": 0, "selected": 0}
+                    )
+                    counts["produced"] += 1
+                    counts["selected"] += int(bool(model.get("selected")))
+                    counts["rejected"] += int(model["status"].startswith(("REJECTED", "BLOCKED")))
                 for specialist_id in SPECIALIST_IDS:
                     evidence = (lab.get("specialist_evidence") or {}).get(specialist_id)
                     if not isinstance(evidence, dict):

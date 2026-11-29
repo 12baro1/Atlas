@@ -33,3 +33,19 @@ def test_shared_specialist_event_is_counted_once_in_confluence_score():
     assert not any(item.startswith("✔ Volume Profile BULLISH") for item in checks)
     assert not any(item.startswith("✔ Institutional Flow LONG") for item in checks)
     assert sum("duplicate event suppressed" in item for item in checks) == 4
+
+
+def test_session_clock_awards_at_most_one_bonus_and_never_penalizes_inactive():
+    inputs = dict(
+        mtf={"valid": True}, trend={"trend": "BULLISH"},
+        entry={"direction": "LONG", "valid": True}, confirmation={"confirmed": True},
+        premium_discount={"valid": True}, liquidity_sweep={"is_sweep": False},
+        ote={"valid": False}, htf_orderblock={"valid": False}, htf_fvg={"valid": False},
+    )
+    engine = ConfluenceEngine()
+    base = engine.evaluate(**inputs, killzone=False, session=False)
+    inactive = engine.evaluate(**inputs, killzone={"active": False}, session={"active": False})
+    active = engine.evaluate(**inputs, killzone={"active": True}, session={"active": True})
+    assert inactive["score"] == base["score"]
+    assert active["score"] == base["score"] + 2
+    assert active["checks"].count("✔ Session") == 1

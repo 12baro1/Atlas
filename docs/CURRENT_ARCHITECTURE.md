@@ -64,3 +64,88 @@ prove live exchange feed continuity, real fill quality, future profitability,
 or VPS deployment state. Validate the deployed service separately after
 merging a passing pull request. Do not clear the pool database to apply
 this software migration.
+
+## Killzone session context
+
+`KillZoneEngine.detect` learns nothing from the clock alone. The optional
+engine combines the `America/New_York` calendar with closed 15m Gate.io
+candles available at the decision timestamp. It reuses the existing candle
+request. `SessionFilter` reads the same clock context and confluence applies
+the active clock at most once. The five native strategies keep their
+eligibility rules. Inactive sessions, weekends, missing session candles
+and a disabled flag introduce no entry gate or confidence penalty.
+
+Session rebuilding uses the current and two preceding New York dates, capped
+at 320 closed bars. Completed OHLC, midpoint, range, mean true range and
+volume are cached in a bounded thread-safe LRU. High and low stay
+provisional until the timestamp interval is complete. Missing follow-up
+bars invalidate the evidence for taking a level. The engine rebuilds
+the bounded session history on restart from the same candle stream.
+Candidate model metadata uses optional fields in existing SQLite JSON
+payloads. Old rows load with defaults and require no table rewrite.
+
+Liquidities have deterministic symbol, session, interval and side IDs.
+A wick beyond the level followed by an inside close registers a sweep.
+Two consecutive outside closes register breakout acceptance. Returning
+inside after an outside close marks a failed breakout and a subsequent
+inside close establishes a reclaim. Previous day high and low and
+untouched completed levels remain visible outside active windows.
+
+| SMC model | Evidence used for proposal |
+| --- | --- |
+| Session Reversal | Linked prior-session sweep/reclaim, 15m structure break and displacement |
+| Session Continuation | Accepted breakout, aligned 1H break and a retest that holds the level |
+| Judas Swing | Early session failed break, subsequent reclaim and reversal impulse |
+| Power of Three / AMD | Pre-event compression, liquidity grab and directional expansion beyond that range |
+| Session Range Breakout | Accepted break of a linked range, structure and directional extension |
+| Liquidity Sweep & Reclaim | Slower multi-bar reclaim with structural confirmation and a retest-based entry |
+| Volatility Expansion | Accepted breakout with impulse extending beyond recent candle ranges |
+| ICT Silver Bullet | Configured window, in-window FVG and an untouched session target included in the target ladder |
+
+Every proposal is a conditional LIMIT inside an existing directional FVG
+or OB. The native SMC 4H CHoCH gate applies. OTE is optional. Sweep wicks
+or breakout invalidation and the POI edge anchor stops, with outward tick
+rounding and the existing ATR floor. Opposing unconsumed session levels
+and confirmed swings supply targets. Three distinct structural targets
+and the common net 2.0R threshold are required. Fresh observed spread
+feeds the common costing model when available. The native SMC plan and
+additional proposals pass the same common eligibility gate. Duplicate
+opportunities sharing a session level and direction yield one eligible
+representative. All proposals retain strategy ID `smc` and carry separate
+`model_id` metadata. The existing selector still chooses one winner.
+
+The scan workers, two-minute MARKET and two-hour LIMIT evidence lifetimes,
+and explicit chat tracking workflow remain in use. The standard journal
+keeps its TP2 break-even rule. Telegram virtual tracking and replay keep
+their existing TP1 break-even rule. No automatic exchange orders are sent.
+
+### Measured replay
+
+The cached comparison uses the same closed bars, timestamps, initial
+warmup, fill rules, fees, spread and slippage in both modes. It uses
+`backtest.py` for the Gate.io cache, `motor_ablation.py` for identical
+decision sampling, and `strategy_backtest.py` for transaction simulation,
+chronological IS/OOS and anchored walk-forward metrics. It makes no
+live API requests or journal writes.
+
+Gate.io cached BTC and BNB (22–27 November 2026 UTC) and TUT (14–21
+November 2026 UTC) were sampled at 24 decision closes per symbol per
+mode. Both modes selected one setup, a native BNB NY Lunch trade. Both
+closed that trade in IS for −1.4316R net with 0% win rate, profit
+factor 0.0000 and 1.4316R maximum drawdown. The trade appeared in the
+second anchored walk-forward test fold. All other folds and OOS had
+zero trades. The other sessions and outside-session sample produced
+no selected trades. No Killzone model completed a trade, so model
+performance cannot be estimated from this replay.
+
+| Symbol | Median analysis CPU ms, off / on | End RSS KiB, off / on | API calls, off / on |
+| --- | ---: | ---: | ---: |
+| BTC | 541.54 / 484.49 | 111,624 / 112,536 | 0 / 0 |
+| BNB | 859.86 / 832.15 | 112,668 / 112,700 | 0 / 0 |
+| TUT | 948.28 / 778.81 | 118,216 / 119,028 | 0 / 0 |
+
+These are local replay measurements. Each process ran off then on, so
+allocator and cache warmup affect the comparison. Historical order flow,
+funding and SMT peers were unavailable in these cache-only runs. Sample
+coverage does not validate profitability, live timing, or load on a
+1 GB server.

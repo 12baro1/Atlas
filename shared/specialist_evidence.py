@@ -5,7 +5,8 @@ remain independent: this module never converts evidence into a strategy decision
 """
 from __future__ import annotations
 
-# Only upstream analysis motors are shared with the six non-SMC strategies.
+# Only upstream analysis motors are shared with the four non-SMC strategies
+# and the two evidence specialists.
 # SMC-owned submotors remain inside strategies.smc and are not exported here.
 STRATEGY_SPECIALIST_MOTORS = {
     "trend_pullback": (
@@ -37,7 +38,7 @@ STRATEGY_SPECIALIST_MOTORS = {
 # filters and decision components must never be routed back into strategies.
 SHARED_ANALYSIS_MOTORS = frozenset(
     motor for motors in STRATEGY_SPECIALIST_MOTORS.values() for motor in motors
-)
+) | {"killzone"}
 
 
 def build_strategy_evidence(records):
@@ -48,6 +49,8 @@ def build_strategy_evidence(records):
             continue
         motor = str(record.get("motor") or "")
         if motor not in SHARED_ANALYSIS_MOTORS or record.get("status") != "COMPLETED":
+            continue
+        if motor == "killzone" and not (record.get("output") or {}).get("enabled"):
             continue
         output.append({
             "sequence": record.get("sequence"),

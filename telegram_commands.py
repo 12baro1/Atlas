@@ -18,6 +18,7 @@ class TelegramCommand:
     category: str                # Category for grouping: "market", "scan", "setup", "performance", "system"
     takes_parameter: bool = False  # Whether command accepts a parameter (e.g., "/analiz BTC")
     parameter_name: str = ""     # Name of parameter for help text (e.g., "symbol")
+    optional_parameter: bool = False
 
 
 # All supported Telegram commands - single source of truth
@@ -56,6 +57,7 @@ TELEGRAM_COMMANDS = [
     # İşlem görünümü: sinyal günlüğü ve doğrulanmış setup'lar tek komutta
     TelegramCommand("islemler", "Bu sohbetin çağırdığı sinyaller ve sonuçları", "handle_islemler", "setup"),
     TelegramCommand("likidite", "Belirtilen coin için likidite haritası (örn: /likidite BTC)", "handle_liquidity", "setup", True, "symbol"),
+    TelegramCommand("killzone", "New York seans takvimi ve isteğe bağlı sembol analizi", "handle_killzone", "setup", True, "symbol", True),
 
     # Performans ve öğrenme
     TelegramCommand("performans", "Otomatik sinyal ve manuel işlem performansı", "handle_performance", "performance"),
@@ -134,7 +136,7 @@ def format_help_text() -> str:
         for cmd in get_commands_by_category(category):
             command = f"/{cmd.name}"
             if cmd.takes_parameter:
-                command += f" <{cmd.parameter_name}>"
+                command += f" [{cmd.parameter_name}]" if cmd.optional_parameter else f" <{cmd.parameter_name}>"
             lines.append(f"{command} — {cmd.description}")
         lines.append("")
     lines.extend([

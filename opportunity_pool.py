@@ -131,6 +131,8 @@ class SetupCandidate:
     # Optional, observed at the analysis timestamp; never fabricate missing inputs.
     entry_distance_pct: Optional[float] = None
     regime_fit: Optional[float] = None
+    model_id: Optional[str] = None
+    killzone: dict = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -166,6 +168,8 @@ class SetupCandidate:
                     filtered[name] = bool(value)
                 elif fdef.type in ("List[str]", "List[Any]") and not isinstance(value, list):
                     filtered[name] = []
+                elif name == "killzone" and not isinstance(value, dict):
+                    filtered[name] = {}
             except (TypeError, ValueError, OverflowError):
                 logger.warning(f"Dropped candidate record with invalid field {name}")
                 return None
@@ -560,6 +564,8 @@ class OpportunityPool:
         existing.updated_at_ms = int(time.time() * 1000)
         existing.requires_revalidation = new.requires_revalidation
         existing.evidence_at_ms = new.evidence_at_ms
+        existing.model_id = new.model_id
+        existing.killzone = new.killzone
         existing.entry_price = new.entry_price
         existing.stop_loss = new.stop_loss
         existing.tp1 = new.tp1
@@ -774,6 +780,10 @@ class OpportunityPool:
         return removed
 
     def _fresh_validation(self, candidate, now_ms):
+        if candidate.model_id:
+            from config import Config
+            if not Config.KILLZONE_ENABLED:
+                return False
         stamp = candidate.evidence_at_ms or candidate.validated_at_ms
         if candidate.entry_type == "MARKET":
             # A MARKET instruction is immediate, unlike an unfilled LIMIT.

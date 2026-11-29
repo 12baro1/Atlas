@@ -230,6 +230,9 @@ class Config:
 
     # Sessions (UTC)
     LONDON_START = 7
+    KILLZONE_ENABLED = _env_or_rc("ATLAS_KILLZONE_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
+    KILLZONE_WINDOWS = _env_or_rc("ATLAS_KILLZONE_WINDOWS", "")
+    KILLZONE_SILVER_WINDOWS = _env_or_rc("ATLAS_KILLZONE_SILVER_WINDOWS", "")
     LONDON_END = 10
 
     NEWYORK_START = 12
@@ -433,6 +436,9 @@ class Config:
     @classmethod
     def refresh_from_env(cls):
         """Runtime'da environment değişikliklerini Config sınıfına yeniden yükler."""
+        cls.KILLZONE_ENABLED = _env_or_rc("ATLAS_KILLZONE_ENABLED", "1" if cls.KILLZONE_ENABLED else "0").strip().lower() in {"1", "true", "yes"}
+        cls.KILLZONE_WINDOWS = _env_or_rc("ATLAS_KILLZONE_WINDOWS", cls.KILLZONE_WINDOWS)
+        cls.KILLZONE_SILVER_WINDOWS = _env_or_rc("ATLAS_KILLZONE_SILVER_WINDOWS", cls.KILLZONE_SILVER_WINDOWS)
         cls.MIN_STOP_PERCENT = float(_env_or_rc("ATLAS_MIN_STOP_PERCENT", str(cls.MIN_STOP_PERCENT)))
         cls.MIN_STOP_ATR_MULTIPLIER = float(
             _env_or_rc("ATLAS_MIN_STOP_ATR_MULTIPLIER", str(cls.MIN_STOP_ATR_MULTIPLIER))
