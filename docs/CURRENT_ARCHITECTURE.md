@@ -149,3 +149,8 @@ allocator and cache warmup affect the comparison. Historical order flow,
 funding and SMT peers were unavailable in these cache-only runs. Sample
 coverage does not validate profitability, live timing, or load on a
 1 GB server.
+
+
+### Killzone 15m/5m refinement
+
+When enabled, closed 15m candles determine session levels and hypotheses; only qualified live hypotheses request up to 120 genuine closed Gate.io 5m bars using the bounded cache. A directional 5m local close-break with displacement and FVG/OB is required (a local-break proxy, not pivot CHoCH). Native SMC retains H4 CHoCH; Killzone does not require H4 or H1 alignment. Missing or stale 5m data yields WAIT_5M without blocking other strategies. All candidates use the same common risk filter and one-winner pool. Replay uses closed 5m history when available; execution fills remain simulated on 15m bars. Cached comparison needs genuine 5m history.
