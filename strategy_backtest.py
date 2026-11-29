@@ -585,6 +585,7 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
     now_ms = int(time.time() * 1000)
     history = {tf: _load_cached_candles(symbol, tf, 0, now_ms) or [] for tf in TIMEFRAME_DURATION_MS}
     history["symbol"] = symbol
+    history["5m"] = _load_cached_candles(symbol, "5m", 0, now_ms) or []
     bars = history["15m"]
     horizon = max_holding_bars + limit_expiry_bars
     last = len(bars) - 1 - horizon
@@ -681,7 +682,7 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
         Config.KILLZONE_ENABLED = initial_flag
     return {"symbol": symbol, "provider": "Gate.io cached OHLCV", "decision_samples": len(indices),
             "start_ms": start, "end_ms": end, "timing": timings, "results": variants,
-            "coverage": "Cached 15m/1h/4h/1d/1w; historical order flow, funding and peer market data "
+            "coverage": "Cached 5m (if available)/15m/1h/4h/1d/1w; historical order flow, funding and peer market data "
                         "are not provided by this comparison. Small samples do not establish profitability."}
 
 
