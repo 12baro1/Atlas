@@ -207,7 +207,8 @@ def test_smaller_persisted_scan_still_publishes_results(tmp_path, pool):
         queue.close()
 
 
-def test_scan_publishes_market_before_waiting_for_full_batch(tmp_path, pool, monkeypatch):
+@pytest.mark.parametrize("age", [5, 75])
+def test_scan_publishes_market_before_waiting_for_full_batch(tmp_path, pool, monkeypatch, age):
     import time
 
     now = 1_800_000_000
@@ -216,7 +217,7 @@ def test_scan_publishes_market_before_waiting_for_full_batch(tmp_path, pool, mon
     try:
         queue.rebuild([BTC] + [f"S{i}/USDT:USDT" for i in range(1, 50)])
         claim = queue.claim_next()
-        row = observation(stamp=(now - 75) * 1000)
+        row = observation(stamp=(now - age) * 1000)
         row["setup"].update(entry_type="MARKET", created_at_ms=row["observed"])
         queue.complete(BTC, True, claim=claim, result=row)
         runtime = MagicMock()
@@ -227,6 +228,39 @@ def test_scan_publishes_market_before_waiting_for_full_batch(tmp_path, pool, mon
         assert pool.get_best_setups()[0].symbol == BTC
         assert queue.progress()["done"] == 1
         refresh.assert_called_once()
+    finally:
+        queue.close()
+
+
+def test_cycle_reports_selected_admitted_and_expired_as_distinct_counts(tmp_path, pool, monkeypatch):
+    import time
+
+    now = 1_800_000_000
+    monkeypatch.setattr(time, "time", lambda: now)
+    queue = ScanQueue(tmp_path / "queue")
+    try:
+        symbols = [BTC, "ETH/USDT:USDT"]
+        generation = queue.rebuild(symbols)["generation"]
+        for _ in symbols:
+            claim = queue.claim_next()
+            symbol = claim["symbol"]
+            row = observation(symbol, stamp=now * 1000)
+            if symbol == BTC:
+                row["setup"].update(entry_type="MARKET", created_at_ms=(now - 121) * 1000)
+            queue.complete(symbol, True, claim=claim, result=row)
+
+        runtime = MagicMock()
+        runtime._opportunity_pool.return_value = pool
+        scanner = ScanService(runtime, queue, MagicMock(), continuous=True)
+        assert scanner._publish_scan_batches(pool, generation, complete=True)
+        assert [item.symbol for item in pool.get_best_setups()] == ["ETH/USDT:USDT"]
+
+        summary = pool.get_stats()["last_cycle_summary"]
+        assert summary["selected"] == 2
+        assert summary["pool_admitted"] == 1
+        assert summary["pool_rejected"] == {"MARKET_WINDOW_EXPIRED": 1}
+        assert "2 seçilen setup · 1 havuza alınan" in service().handle_pool_status()
+        assert not pool.publish_cycle(generation, [], batch_cursor=2)
     finally:
         queue.close()
 

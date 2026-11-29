@@ -296,10 +296,10 @@ class OpportunityPool:
         return self._store
 
     @contextmanager
-    def _publish_transaction(self, marker, value, decisions, summary=None):
+    def _publish_transaction(self, marker, value, decisions, summary=None, outcomes=None):
         with self._lock:
             self._batch_depth += 1
-            self._publication = (marker, value, decisions, summary)
+            self._publication = (marker, value, decisions, summary, outcomes)
             try:
                 try:
                     yield
@@ -330,11 +330,14 @@ class OpportunityPool:
             if generation <= int(self.tracking.get_meta("published_generation", "0")):
                 return False
             applied = []
+            selected = admitted = 0
+            rejected = defaultdict(int)
+            outcomes = {}
             marker, value = "published_generation", generation
             if batch_cursor is not None:
                 marker = "published_scan_batch"
                 value = f"{generation}:{batch_cursor}"
-            with self._publish_transaction(marker, value, applied, summary):
+            with self._publish_transaction(marker, value, applied, summary, outcomes):
                 self.cleanup_expired()
                 if universe is not None:
                     members = set(universe)
@@ -343,8 +346,12 @@ class OpportunityPool:
                             old.requires_revalidation = True
                 for row in observations:
                     symbol = row["symbol"]
+                    has_setup = bool(row["setup"])
+                    selected += has_setup
                     last = self.tracking.get_meta("cycle:"+symbol)
                     if last and [row["cutoff"],row["observed"]] < json.loads(last):
+                        if has_setup:
+                            rejected["NEWER_POOL_EVIDENCE"] += 1
                         continue
                     for setup_id in self._by_symbol.get(symbol, ()):
                         old = self._validated.get(setup_id)
@@ -352,13 +359,14 @@ class OpportunityPool:
                             old.requires_revalidation = True
                     for strategy in row["broken"]:
                         self.invalidate_strategy_setup(symbol, strategy, evidence=row)
-                    if row["setup"]:
+                    if has_setup:
                         candidate = SetupCandidate.from_dict(row["setup"])
                         if candidate is None:
                             raise ValueError("Invalid staged setup")
-                        if self._expired_market_identity(candidate) or self._opportunity_expiry_reason(
-                            candidate, int(time.time() * 1000)
-                        ):
+                        reason = ("MARKET_WINDOW_EXPIRED" if self._expired_market_identity(candidate)
+                                  else self._opportunity_expiry_reason(candidate, int(time.time() * 1000)))
+                        if reason:
+                            rejected[reason] += 1
                             applied.append(dict(row, setup=None))
                             continue
                         old = self._validated.get(candidate.setup_id)
@@ -366,8 +374,16 @@ class OpportunityPool:
                         candidate.setup_version = version
                         row = dict(row, version=version)
                         self.replace_selected(candidate)
-                        row["new_validation"] = old is None and candidate.setup_id in self._validated
+                        current = self._validated.get(candidate.setup_id)
+                        row["new_validation"] = old is None and current is not None
+                        if current is not None and self._fresh_validation(current, int(time.time() * 1000)):
+                            admitted += 1
+                        else:
+                            rejected["POOL_VALIDATION_UNAVAILABLE"] += 1
                     applied.append(row)
+                if observations:
+                    outcomes.update(analyzed=len(observations), selected=selected, admitted=admitted,
+                                    rejected=dict(rejected))
             return True
 
     def replace_selected(self, candidate):
@@ -1303,6 +1319,7 @@ class OpportunityPool:
                 "validated_stored": len(self._validated),
                 "last_batch_ms": int(self.tracking.get_meta("last_opportunity_batch_ms", "0")),
                 "last_batch_result": json.loads(self.tracking.get_meta("last_opportunity_batch_result", "null")),
+                "last_batch_outcomes": json.loads(self.tracking.get_meta("last_opportunity_batch_outcomes", "null")),
                 "last_cycle_summary": json.loads(self.tracking.get_meta("last_opportunity_cycle_summary", "null")),
                 "market_expired": expired_market,
                 "needs_revalidation": unverified_evidence,
