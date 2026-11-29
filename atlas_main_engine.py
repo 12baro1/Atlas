@@ -454,6 +454,13 @@ class AtlasMainEngine:
                           "entry_reason_code": "INVALID_FINAL_GEOMETRY"})
             return {"entry": setup, "risk": risk_payload, "targets": target_payload}
 
+        # Risk output precision must not move a sweep stop back toward the wick.
+        if setup.get("stop_source") == "sweep_wick_invalidation":
+            if side == "LONG":
+                stop = min(stop, requested_stop)
+            elif side == "SHORT":
+                stop = max(stop, requested_stop)
+
         if tick is not None:
             entry_rounding = "nearest"
             if str(setup.get("entry_type") or "").upper() == "LIMIT":

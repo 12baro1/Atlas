@@ -528,11 +528,20 @@ class SetupReasoningEngine:
                     else:
                         entry_price = min(entry_price, max(low, current - clearance))
 
-                # Stop must invalidate the full overlapping OTE/POI zone.
-                # Calculated AFTER entry_price is finalized (including
-                # clearance adjustment above) so total risk stays >= risk
-                # engine's minimum ATR floor. No unnecessary widening when
-                # natural entry-to-edge risk is already sufficient.
+                # A confirmed reversal also depends on the sweeping candle's wick.
+                sweep_extreme = self._number(sweep.get("sweep_extreme"))
+                if market_confirmed and not sweep.get("ambiguous_sweep") and sweep_extreme is not None:
+                    if (
+                        direction == "LONG" and sweep.get("sweep_side") == "SELL_SIDE"
+                        and 0 < sweep_extreme < stop_reference
+                    ) or (
+                        direction == "SHORT" and sweep.get("sweep_side") == "BUY_SIDE"
+                        and sweep_extreme > stop_reference
+                    ):
+                        stop_reference = sweep_extreme
+                        stop_source = "sweep_wick_invalidation"
+
+                # Apply clearance and the ATR floor after the entry and anchor are final.
                 natural_risk = abs(entry_price - stop_reference)
                 min_risk = (
                     atr_value * float(getattr(Config, "MIN_STOP_ATR_MULTIPLIER", 0.75))
@@ -544,22 +553,12 @@ class SetupReasoningEngine:
                     if atr_value
                     else 0.0
                 )
-                if natural_risk >= min_risk:
-                    atr_buffer = structural_clearance
-                else:
-                    # Yeterli değilse sadece minimum zemine ulaşacak kadar genişlet.
-                    atr_buffer = min_risk - natural_risk + max(
-                        0.01, atr_value * 0.01 if atr_value else 0.0
-                    )
+                # Keep a price-scaled margin for the risk engine's strict floor comparison.
+                atr_buffer = max(structural_clearance, min_risk * (1.0 + 1e-9) - natural_risk)
                 if direction == "LONG":
                     stop = stop_reference - atr_buffer
                 else:
                     stop = stop_reference + atr_buffer
-                stop_source = "ote_invalidation" if (
-                    (direction == "LONG" and stop_reference < low)
-                    or (direction == "SHORT" and stop_reference > high)
-                ) else f"{source.lower()}_invalidation"
-
                 executable = (
                     (inside and market_confirmed)
                     or (direction == "LONG" and current > entry_price)

@@ -1,3 +1,6 @@
+import pytest
+
+from core.candle import Candle
 from setup_reasoning_engine import SetupReasoningEngine
 
 
@@ -322,6 +325,64 @@ def test_short_stop_is_beyond_the_overlapping_ote_and_poi():
     assert selected["stop_source"] == "ote_invalidation"
 
 
+@pytest.mark.parametrize("direction, bias, swept_side, extreme, target", [
+    ("LONG", "BULLISH", "SELL_SIDE", 98.0, 125.0),
+    ("SHORT", "BEARISH", "BUY_SIDE", 107.0, 80.0),
+])
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_smc_stop_accounts_for_wick_only_after_directional_confirmation(
+    direction, bias, swept_side, extreme, target, confirmed, monkeypatch,
+):
+    monkeypatch.setattr("utils.atr.atr", lambda candles, period=14: 1.0)
+    candles = [
+        Candle(time=index, open=102.5, high=103, low=102, close=102.5, volume=1)
+        for index in range(20)
+    ]
+    selected = _run(
+        candles=candles,
+        mtf={"entry": direction, "weekly": bias, "daily": bias, "h4": bias},
+        current_price=102.5,
+        fvg=[{"type": bias, "from": 100, "to": 105}],
+        structure=[],
+        smt={},
+        liquidity_sweep={
+            "is_sweep": True, "sell_side": direction == "LONG",
+            "buy_side": direction == "SHORT", "sweep_side": swept_side,
+            "sweep_extreme": extreme,
+            "post_structure": {"confirmed": confirmed, "direction": bias},
+        },
+        liquidity=[{"type": "BUY_SIDE" if direction == "LONG" else "SELL_SIDE", "price": target}],
+    )["selected"]
+    assert selected["valid"]
+    assert selected["direction"] == direction
+    assert selected["stop_source"] == ("sweep_wick_invalidation" if confirmed else "fvg_invalidation")
+    zone_edge = 100 if direction == "LONG" else 105
+    expected_anchor = extreme if confirmed else zone_edge
+    clearance = -0.1 if direction == "LONG" else 0.1
+    assert selected["stop_loss"] == pytest.approx(expected_anchor + clearance)
+
+
+def test_smc_atr_floor_scales_with_low_quoted_prices(monkeypatch):
+    atr = 0.0001
+    monkeypatch.setattr("utils.atr.atr", lambda candles, period=14: atr)
+    candles = [
+        Candle(time=index, open=0.00105, high=0.0011, low=0.001, close=0.00105, volume=1)
+        for index in range(20)
+    ]
+    selected = _run(
+        candles=candles,
+        current_price=0.00105,
+        fvg=[{"type": "BULLISH", "from": 0.001, "to": 0.0011}],
+        ote={},
+        smt={},
+        liquidity=[{"type": "BUY_SIDE", "price": 0.0015}],
+        structure=[],
+    )["selected"]
+    assert selected["valid"]
+    assert selected["entry"] - selected["stop_loss"] >= 0.75 * atr
+    assert selected["stop_loss"] == pytest.approx(0.000975)
+
+
 
 def test_short_limit_rejects_targets_already_crossed_before_entry():
     result = _run(
@@ -389,8 +450,7 @@ def test_structural_stop_widens_to_new_075_atr_floor_when_natural_risk_is_smalle
         def __init__(self, t, o, h, l, c):
             self.time=t; self.open=o; self.high=h; self.low=l; self.close=c
     candles = [C(i, 100+i, 101+i, 99+i, 100+i) for i in range(50)]
-    # inside + market_confirmed → entry_price = current, no evidence weighting,
-    # natural risk stays large enough that only structural clearance is added.
+    # The market entry has 4.0 natural risk with a 7.5 minimum.
     result = _run(
         candles=candles,
         current_price=104,  # inside FVG 100-105
@@ -400,9 +460,9 @@ def test_structural_stop_widens_to_new_075_atr_floor_when_natural_risk_is_smalle
         },
     )
     selected = result["selected"]
-    if selected.get("valid"):
-        assert abs(selected["stop_buffer"] - 3.6) < 0.02
-        assert selected["entry"] - selected["stop_loss"] >= 7.5
+    assert selected["valid"]
+    assert selected["stop_buffer"] == pytest.approx(3.5)
+    assert selected["entry"] - selected["stop_loss"] >= 7.5
 
 
 def test_structural_stop_widens_only_when_natural_risk_insufficient(monkeypatch):

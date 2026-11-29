@@ -1,3 +1,5 @@
+import pytest
+
 from atlas_main_engine import AtlasMainEngine
 
 
@@ -416,6 +418,25 @@ def test_main_engine_rejects_final_geometry_with_stop_on_wrong_side():
     )
     assert result["entry"]["valid"] is False
     assert result["entry"]["entry_reason_code"] == "INVALID_FINAL_STOP"
+
+
+@pytest.mark.parametrize("side, structural_stop, rounded_stop, target, expected", [
+    ("LONG", 0.000995999, 0.000996, 0.0011, 0.000995),
+    ("SHORT", 0.001004001, 0.001004, 0.0009, 0.001005),
+])
+def test_final_geometry_does_not_round_sweep_stop_toward_wick(
+    side, structural_stop, rounded_stop, target, expected,
+):
+    result = AtlasMainEngine.finalize_setup_geometry(
+        {"valid": True, "direction": side, "entry": 0.001,
+         "stop_loss": structural_stop, "stop_source": "sweep_wick_invalidation"},
+        {"risk_setup_valid": True, "stop_loss": rounded_stop},
+        {"tp1": target},
+        tick_size=0.000001,
+    )
+    assert result["entry"]["valid"]
+    assert result["entry"]["stop_loss"] == expected
+    assert result["risk"]["stop_loss"] == expected
 
 
 def test_main_engine_rejects_risk_entry_mismatch_before_publishing_geometry():

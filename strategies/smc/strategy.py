@@ -163,7 +163,10 @@ def generate(result, data=None):
                 atr = _atr(data.get("15m") or [])
             fallback = {"direction": direction, "entry": entry,
                         "stop_loss": stop, "atr": atr}
-            reason = _finalize_candidate_geometry(fallback, data_sets)
+            reason = _finalize_candidate_geometry(
+                fallback, data_sets,
+                preserve_initial_stop=entry_state.get("stop_source") == "sweep_wick_invalidation",
+            )
             if reason:
                 analysis["smc_mandatory_gate_reason"] = f"SMC_STRUCTURAL_TARGET_RECOVERY:{reason}"
                 return None
