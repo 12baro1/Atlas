@@ -549,6 +549,11 @@ class AtlasEngine:
                     "market_context": list(selected.get("market_context") or [strategy_report.get("regime", {}).get("label", "UNKNOWN")]),
                 },
             })
+            if selected.get("stop_model") == "SMC_PROTECTED_STRUCTURE":
+                selected_entry.update(stop_source=selected["stop_model"],
+                                      stop_anchor=selected.get("stop_anchor"),
+                                      stop_anchor_source=selected.get("stop_anchor_source"),
+                                      stop_buffer=abs(selected["stop_loss"] - selected["stop_anchor"]))
             if model:
                 low, high = selected["killzone_poi"]
                 selected_entry.update(

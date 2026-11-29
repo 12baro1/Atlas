@@ -166,7 +166,8 @@ def test_native_smc_remains_available_inside_outside_and_with_flag_disabled(monk
     data, smc = smc_snapshot()
     smc.update(risk={"entry": 100.3, "stop_loss": 96.5, "atr": 1, "tp1": 113, "tp2": 121, "tp3": 128},
                signal={"signal": "LONG", "confidence": 90})
-    smc["analysis"]["entry"] = {"entry_type": "LIMIT", "direction": "LONG", "entry": 100.3}
+    smc["analysis"]["entry"] = {"entry_type": "LIMIT", "direction": "LONG", "entry": 100.3,
+                                "stop_source": "sweep_wick_invalidation", "stop_loss": 96.5, "stop_buffer": 0.5}
     inside = SevenStrategyLab().analyze(data, smc_result=smc)
     assert inside["selected"]["strategy_id"] == "smc"
     assert not inside["selected"].get("model_id")

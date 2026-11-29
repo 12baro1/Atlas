@@ -1,7 +1,8 @@
 """Single integrated SMC candidate adapter; specialist motors remain evidence-only."""
 import math
 
-from shared.analysis_services import _value
+from shared.analysis_services import _value, _atr
+from strategies.smc.stop_geometry import structural_stop, poi_edge_for_entry, confirmed_swings, positive
 from shared.market_structure_services import trend_structure, displacement
 from strategies.candidate import _configured_partial_tp_weights, STRATEGY_NAMES
 from strategies.smc.submotors import (
@@ -153,7 +154,6 @@ def generate(result, data=None):
         # Never synthesize arbitrary R-multiple or ATR targets.
         if any(value is None or not math.isfinite(value) or value <= 0 for value in target_values):
             from strategy_lab import _finalize_candidate_geometry
-            from shared.analysis_services import _atr
             data_sets = [
                 (data or {}).get(tf) or [] for tf in ("15m", "1h", "4h", "1d", "1w")
                 if (data or {}).get(tf)
@@ -190,6 +190,49 @@ def generate(result, data=None):
     if direction == "SHORT" and not (target_values[0] >= target_values[1] >= target_values[2] and target_values[0] < entry < stop):
         analysis["smc_mandatory_gate_reason"] = "SMC_INVALID_SHORT_ENTRY_STOP_TARGET_ORDER"
         return None
+    # Final live/replay SMC geometry, before the one common tick/risk filter.
+    # Legacy result-only adapters remain inspectable as raw proposals.
+    stop_details = {}
+    observed_bars = (data or {}).get("15m") or []
+    observed_atr = _atr(observed_bars)
+    if observed_bars:
+        atr = max(observed_atr or 0.0, positive(source_risk.get("atr")) or 0.0)
+        edge = poi_edge_for_entry(analysis, entry_state, direction, entry)
+        sweep = None
+        if entry_state.get("stop_source") == "sweep_wick_invalidation":
+            old_entry_stop = positive(entry_state.get("stop_loss"))
+            old_buffer = positive(entry_state.get("stop_buffer"))
+            if old_entry_stop is not None and old_buffer is not None:
+                sweep = old_entry_stop + old_buffer if direction == "LONG" else old_entry_stop - old_buffer
+        stop_details = structural_stop(
+            direction, entry, edge, atr, observed_bars, (data or {}).get("4h") or [],
+            confirmed_anchor=sweep, existing_stop=stop,
+        )
+        if not stop_details:
+            analysis["smc_mandatory_gate_reason"] = "SMC_PROTECTED_STOP_ANCHOR_UNAVAILABLE"
+            return None
+        new_stop = stop_details["stop_loss"]
+        if not math.isclose(new_stop, stop, rel_tol=1e-12, abs_tol=0.0):
+            from dynamic_tp_engine import DynamicTPEngine
+            from shared.analysis_services import _current_price
+            spot = _current_price(data)
+            sign = 1 if direction == "LONG" else -1
+            reference = max(entry, spot or entry) if sign > 0 else min(entry, spot or entry)
+            # Retain genuine upstream targets and add confirmed opposing swings.
+            # Never move a target to an invented R multiple.
+            target_side = "SHORT" if direction == "LONG" else "LONG"
+            objectives = list(target_values)
+            for tf in ("15m", "1h", "4h", "1d", "1w"):
+                objectives.extend(confirmed_swings((data or {}).get(tf) or [], target_side))
+            objectives = [value for value in objectives if sign * (value-reference) > 0]
+            target_values = DynamicTPEngine().select_structural_targets(
+                direction, entry, abs(entry-new_stop), objectives, atr_snapshot=atr,
+            )
+            if len(target_values) != 3:
+                analysis["smc_mandatory_gate_reason"] = "SMC_PROTECTED_STOP_INSUFFICIENT_TARGETS"
+                return None
+        stop = new_stop
+        stop_details["atr"] = atr
     risk_distance = abs(entry - stop)
     if risk_distance <= 0:
         return None
@@ -258,6 +301,9 @@ def generate(result, data=None):
             "narrative": narrative_info,
         },
     }
+    plan.update(stop_details)
+    if stop_details:
+        plan["reasons"].append(f"Protected structure stop: {stop_details['stop_anchor_source']}")
     plan["reasons"].append(f"SMC narrative evidence {narrative_info['evidence_count']}/5; diagnostic only")
     return plan
 
@@ -295,6 +341,7 @@ def generate_killzone(result, data):
                 liquidity_targets=[item["price"] for item in preferred], target_reference=spot,
             )
             if reason is None:
+                plan["stop_model"] = "SMC_PROTECTED_STRUCTURE"
                 targets = [plan[key] for key in ("tp1", "tp2", "tp3")]
                 objective = next((item for item in preferred
                                   if any(math.isclose(item["price"], tp, rel_tol=1e-9) for tp in targets)), None)

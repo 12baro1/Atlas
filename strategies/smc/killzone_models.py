@@ -8,6 +8,7 @@ from shared.analysis_services import _atr, _current_price
 from fvg_engine import FVGEngine
 from orderblock_engine import OrderBlockEngine
 from mitigation_engine import MitigationEngine
+from strategies.smc.stop_geometry import structural_stop
 
 FIVE_MS = 300_000
 
@@ -225,11 +226,16 @@ def candidates(analysis, data, context, diagnostics=None):
                     entry = min(high, max(low, level["price"]))
                 if sign * (spot - entry) <= 0:
                     continue
-                structural_edge = min(low, anchor) if sign > 0 else max(high, anchor)
-                clearance = atr * float(Config.STOP_STRUCTURE_BUFFER_ATR)
-                minimum = max(atr, _atr(bars15) or atr) * float(Config.MIN_STOP_ATR_MULTIPLIER) * (1.0 + 1e-9)
-                stop = entry - sign * max(abs(entry - structural_edge) + clearance, minimum)
-                if not (0 < stop and sign * (entry - stop) > 0):
+                # Breakout model references alone are not stop anchors. Protect
+                # the actual 15m event wick plus nearby confirmed 5m/15m swings.
+                event_wick = bars15[index15].low if sign > 0 else bars15[index15].high
+                event_anchor = min(anchor, event_wick) if sign > 0 else max(anchor, event_wick)
+                stop_atr = max(atr, _atr(bars15) or atr)
+                stop_details = structural_stop(
+                    direction, entry, low if sign > 0 else high, stop_atr,
+                    bars, bars15, confirmed_anchor=event_anchor,
+                )
+                if not stop_details:
                     continue
                 if model in {"JUDAS_SWING", "AMD"} and level["state"] == "RECLAIMED":
                     # The fake move is invalid if its wick has already been re-breached.
@@ -238,7 +244,7 @@ def candidates(analysis, data, context, diagnostics=None):
                         continue
                 yield {
                     "model_id": model, "direction": direction, "entry_type": "LIMIT",
-                    "entry": entry, "stop_loss": stop, "atr": max(atr, _atr(bars15) or atr), "objectives": objectives,
+                    "entry": entry, **stop_details, "atr": stop_atr, "objectives": objectives,
                     "killzone_poi": (low, high),
                     "supporting_event_ids": list(dict.fromkeys(filter(None, (level["event_id"], confirmation["event_id"], poi_event)))),
                     "killzone": {"session": context["zone"] if context.get("active") else context["silver"],
