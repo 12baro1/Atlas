@@ -2,7 +2,7 @@
 
 This is a pre-publication / pre-display guard, not a claim that an order filled.
 The 1m candle containing the signal time is intentionally included: because
-OHLC does not reveal the intraminute order of events, a stop touch is unsafe.
+OHLC does not reveal the intraminute order, a stop or TP1 touch is unsafe.
 """
 from __future__ import annotations
 
@@ -96,6 +96,9 @@ def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp
         return False, "MARKET_PRICES_INVALID"
     if (direction == "LONG" and stop >= entry) or (direction == "SHORT" and stop <= entry):
         return False, "MARKET_GEOMETRY_INVALID"
+    first_target = _positive_number(tp1)
+    if tp1 is not None and first_target is None:
+        return False, "MARKET_ENTRY_QUALITY_REJECTED"
 
     try:
         ticker = exchange.fetch_ticker(symbol) or {}
@@ -106,6 +109,8 @@ def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp
             return False, "MARKET_TICKER_UNAVAILABLE"
         if stop_breached(direction, stop, latest, latest):
             return False, "MARKET_STOP_ALREADY_HIT"
+        if first_target is not None and (latest >= first_target if direction == "LONG" else latest <= first_target):
+            return False, "MARKET_TP1_ALREADY_HIT"
         if not market_entry_distance_ok(entry, latest):
             return False, "MARKET_ENTRY_PRICE_STALE"
 
@@ -128,6 +133,8 @@ def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp
             observed_minutes.add(ts)
             if stop_breached(direction, stop, low, high):
                 return False, "MARKET_STOP_ALREADY_HIT"
+            if first_target is not None and (high >= first_target if direction == "LONG" else low <= first_target):
+                return False, "MARKET_TP1_ALREADY_HIT"
         last_required = max(start, (stamp // MINUTE - 1) * MINUTE)
         if not set(range(start, last_required + MINUTE, MINUTE)).issubset(observed_minutes):
             return False, "MARKET_1M_HISTORY_GAP"

@@ -202,20 +202,16 @@ def _finalize_candidate_geometry(candidate, candle_sets, *, preserve_initial_sto
         return "INVALID_STRUCTURAL_STOP_DISTANCE"
 
     if direction == "LONG":
-        structural_targets = sorted(set(
-            value for value in swing_highs
-            if value > entry and (value - entry) / risk_distance >= 1.25
-        ))
+        structural_targets = sorted({value for value in swing_highs if value > entry})
     else:
-        structural_targets = sorted(set(
-            value for value in swing_lows
-            if value < entry and (entry - value) / risk_distance >= 1.25
-        ), reverse=True)
+        structural_targets = sorted({value for value in swing_lows if value < entry}, reverse=True)
 
     if len(structural_targets) < 3:
         return f"INSUFFICIENT_OPPOSING_SWING_TARGETS:{len(structural_targets)}/3"
     targets = structural_targets[:3]
     rr_values = [abs(value - entry) / risk_distance for value in targets]
+    if rr_values[0] < 1.25:
+        return "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW"
     candidate.update({
         "stop_loss": round(structural_stop, 10),
         "tp1": round(targets[0], 10),
@@ -1027,7 +1023,11 @@ class SevenStrategyLab:
             elif current_price is not None:
                 distance_pct = abs(entry - current_price) / current_price
                 candidate["entry_distance_pct"] = distance_pct
-                if entry_type == "MARKET":
+                if (direction == "LONG" and current_price >= targets[0]) or (
+                    direction == "SHORT" and current_price <= targets[0]
+                ):
+                    execution_rejection = "TP1_ALREADY_REACHED"
+                elif entry_type == "MARKET":
                     if not market_entry_distance_ok(entry, current_price):
                         execution_rejection = "MARKET_ENTRY_TOO_FAR"
                 elif direction == "LONG" and entry >= current_price:
