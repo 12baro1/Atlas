@@ -1044,7 +1044,7 @@ class BacktestRunner:
                         entry=entry_price, stop_loss=stop, targets=tps,
                         future_candles=future, direction=signal_dir,
                         tp_weights=trade_tp_weights, max_holding_bars=horizon_after_fill,
-                        break_even_target=1,
+                        break_even_target=2,
                     )
                 else:
                     outcome = simulate_trade(
@@ -1061,7 +1061,7 @@ class BacktestRunner:
                     entry=entry_price, stop_loss=stop, targets=tps,
                     future_candles=future, direction=signal_dir,
                     tp_weights=trade_tp_weights, max_holding_bars=self.max_holding_bars,
-                    break_even_target=1,
+                    break_even_target=2,
                 )
             else:
                 outcome = simulate_trade(
