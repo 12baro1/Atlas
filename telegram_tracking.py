@@ -157,6 +157,8 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
                    strategy=setup["strategy_name"], strategy_id=setup["strategy_id"], opened_at=now, status="PENDING",
                    partial_weights=costs.get("partial_exit_weights") or CandleSimulation()._signal_partial_weights(), realized_r=0.0,
                    entry_reached=False, payload={"execution_costs":costs})
+    if setup.get("model_id"):
+        outcome.update(model_id=setup["model_id"], killzone=setup.get("killzone") or {})
     conn.execute("UPDATE chat_follows SET revision=? WHERE chat=? AND symbol=?", (revision, chat, symbol))
     conn.execute("INSERT INTO chat_plans VALUES(?,?,?,?,?,?)",
                  (chat, symbol, revision, setup["setup_id"], "WAITING", json.dumps(outcome)))

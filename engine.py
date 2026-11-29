@@ -166,7 +166,7 @@ class AtlasEngine:
         self.mtf = MTFEngine()
         self.premium_discount = PremiumDiscountEngine()
         self.killzone = KillZoneEngine()
-        self.session = SessionFilter()
+        self.session = SessionFilter(self.killzone)
         self.ote = OTEEngine()
         self.htf_orderblock = HTFOrderBlockEngine()
         self.htf_fvg = HTFFVGEngine()
@@ -263,6 +263,7 @@ class AtlasEngine:
         # değerlendirilir; ama varlığı artık yeni analizi DURDURMAZ. Aşağıda
         # beş işlem stratejisi, ortak filtre ve tek karar mekanizması yeniden çalışır.
         active_setup = None
+        session_candles = candles if Config.KILLZONE_ENABLED else ()
         if bool(getattr(Config, "STATE_ENGINE_ENABLED", True)):
             active_setup = self.state_engine.get_active_setup(
                 symbol,
@@ -286,6 +287,14 @@ class AtlasEngine:
             and bool(getattr(Config, "INCREMENTAL_ANALYSIS_ENABLED", True))
         ):
             cached = self._restore_incremental_if_unchanged(symbol, candles)
+            if isinstance(cached, dict):
+                cached_context = (cached.get("analysis") or {}).get("killzone") or {}
+                current_timestamp = data.get("snapshot_timestamp_ms") or candles[-1].time + 900_000
+                if bool(cached_context.get("enabled")) != Config.KILLZONE_ENABLED or (
+                    Config.KILLZONE_ENABLED
+                    and int(cached_context.get("as_of_ms") or 0) // 60_000 != current_timestamp // 60_000
+                ):
+                    cached = None
             if cached is not None:
                 cached_analysis = cached.get("analysis") if isinstance(cached, dict) else None
                 if cached_analysis:
@@ -381,6 +390,9 @@ class AtlasEngine:
             orderblocks=structure_state["orderblocks"],
             liquidity_sweep=structure_state["liquidity_sweep"],
             breakers=structure_state["breaker"],
+            session_candles=session_candles,
+            session_symbol=symbol,
+            session_as_of=data.get("snapshot_timestamp_ms"),
         )
 
         market_regime_state = self.market_regime.analyze(h4)
@@ -476,7 +488,7 @@ class AtlasEngine:
             taker_fee_rate=data.get("taker_fee_rate"),
         )
 
-        # Seven raw setups (SMC included) share one filter and one final selector.
+        # Five strategies share one filter and one final selector.
         smc_raw = {
             "entry": execution_state.get("entry") or {},
             "risk": execution_state.get("risk") or {},
@@ -490,6 +502,9 @@ class AtlasEngine:
                 "smc_orderblocks": structure_state.get("orderblocks", []),
                 "smc_fvg": structure_state.get("fvg", []),
                 "smc_ote": context_state.get("ote", {}),
+                "killzone": context_state["killzone"],
+                "smc_15m_structure": structure_state["structure"],
+                "smc_1h_structure": tf_analysis.get("h1", {}).get("structure", []),
             },
         }
         invoked_motors = sorted(
@@ -513,7 +528,8 @@ class AtlasEngine:
         selected = strategy_report.get("selected")
         if isinstance(selected, dict):
             selected_risk = dict(selected.get("risk_plan") or {})
-            selected_entry = dict(execution_state.get("entry") or {})
+            model = selected.get("model_id")
+            selected_entry = {} if model else dict(execution_state.get("entry") or {})
             selected_entry.update({
                 "valid": True,
                 "direction": selected["direction"],
@@ -533,7 +549,18 @@ class AtlasEngine:
                     "market_context": list(selected.get("market_context") or [strategy_report.get("regime", {}).get("label", "UNKNOWN")]),
                 },
             })
-            if selected.get("strategy_id") != "smc":
+            if model:
+                low, high = selected["killzone_poi"]
+                selected_entry.update(
+                    poi_zone={"low": low, "high": high}, model_id=model,
+                    poi_source=selected["killzone"]["poi_source"], requires_pullback=True,
+                )
+                execution_state["confirmation"] = {
+                    "confirmed": True, "direction": selected["direction"],
+                    "reason": selected["killzone"]["confirmation"],
+                    "execution_advisory": "LIMIT_ENTRY_WAITING",
+                }
+            elif selected.get("strategy_id") != "smc":
                 selected_entry.pop("poi_zone", None)
             selected_risk.update({
                 "entry": selected["entry"], "stop_loss": selected["stop_loss"],
@@ -1197,6 +1224,9 @@ class AtlasEngine:
         orderblocks,
         liquidity_sweep,
         breakers,
+        session_candles=(),
+        session_symbol=None,
+        session_as_of=None,
     ):
         """MTF, trend, premium/discount, OTE ve market phase katmanını üretir."""
         swing_high, swing_low, current_price = self._price_context(candles)
@@ -1207,9 +1237,9 @@ class AtlasEngine:
             current_price,
         )
 
-        timestamp = candles[-1].time
-        killzone = self.killzone.detect(timestamp)
-        session = self.session.check(timestamp)
+        timestamp = (session_as_of or candles[-1].time + 900_000) if session_candles else candles[-1].time
+        killzone = self.killzone.detect(timestamp, symbol=session_symbol, candles=session_candles)
+        session = self.session.check(timestamp, context=killzone) if isinstance(killzone, dict) else None
 
         mtf = self.mtf.detect(
             weekly_structure,

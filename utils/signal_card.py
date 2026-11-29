@@ -380,6 +380,7 @@ def build_selected_strategy_card(result):
         "entry_distance_atr": None,
         "requires_pullback": entry_type == "LIMIT",
         "setup_thesis": selected.get("strategy") or strategy_id,
+        "killzone": selected.get("killzone"),
         "supporting_evidence": reasons,
         "opposing_evidence": [],
         "market_context": [],

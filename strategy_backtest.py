@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import math
 import time
@@ -280,6 +281,11 @@ def _summarize(rows):
     winners = [value for value in values if value > 0]
     losers = [-value for value in values if value < 0]
     count = len(values)
+    balance = peak = drawdown = 0.0
+    for value in values:
+        balance += value
+        peak = max(peak, balance)
+        drawdown = max(drawdown, peak - balance)
     return {
         "trades": count,
         "full_stop_count": sum(row.get("exit_reason") == "STOP" for row in rows),
@@ -288,6 +294,7 @@ def _summarize(rows):
         "net_expectancy_r": round(sum(values) / count, 4) if count else 0.0,
         "net_profit_factor": round(sum(winners) / sum(losers), 4) if losers else (999.0 if winners else 0.0),
         "net_r": round(sum(values), 4),
+        "max_drawdown_r": round(drawdown, 4),
         "average_cost_r": round(sum(float(item["cost_r"]) for item in rows) / count, 4) if count else 0.0,
     }
 
@@ -562,6 +569,122 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
     }
 
 
+def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_expiry_bars):
+    """Compare both flag settings against the same cached Gate.io OHLCV."""
+    import resource
+    from pathlib import Path
+    from statistics import median
+
+    from backtest import _load_cached_candles
+    from config import Config
+    from gateio_futures import request_metrics
+    from killzone_engine import KillZoneEngine
+    from motor_ablation import _sample_indices
+
+    _disable_backtest_live_features()
+    now_ms = int(time.time() * 1000)
+    history = {tf: _load_cached_candles(symbol, tf, 0, now_ms) or [] for tf in TIMEFRAME_DURATION_MS}
+    history["symbol"] = symbol
+    bars = history["15m"]
+    horizon = max_holding_bars + limit_expiry_bars
+    last = len(bars) - 1 - horizon
+    indices = _sample_indices(last, samples, step=step, warmup=299)
+    if len(indices) < 2 or not all(history[tf] for tf in ("1w", "1d", "4h", "15m")):
+        raise RuntimeError(f"{symbol}: karşılaştırma için Gate.io mum geçmişi yetersiz")
+    start, end = _closed_at(bars[indices[0]], "15m"), _closed_at(bars[indices[-1] + horizon], "15m")
+    cutoff = start + int((end - start) * 0.7)
+    timings, variants = {}, {}
+    initial_flag = Config.KILLZONE_ENABLED
+
+    def rss():
+        status = Path("/proc/self/status")
+        if not status.exists():
+            return None
+        return next((int(line.split()[1]) for line in status.read_text().splitlines()
+                     if line.startswith("VmRSS:")), None)
+
+    try:
+        # Use one calendar for reporting strata even when analysis has the motor disabled.
+        Config.KILLZONE_ENABLED = True
+        calendar = KillZoneEngine()
+        zones = {}
+        for index in indices:
+            context = calendar.detect(_closed_at(bars[index], "15m"))
+            zones[index] = context["zone"] if context["active"] else context["silver"] or "OFF_SESSION"
+        for enabled in (False, True):
+            Config.KILLZONE_ENABLED = enabled
+            engine = AtlasEngine()
+            windows, cpu_windows = [], []
+            trades, setup_counts = [], defaultdict(int)
+            model_counts, session_counts = defaultdict(int), defaultdict(int)
+            model_funnel = defaultdict(lambda: defaultdict(int))
+            errors, busy_until = 0, -1
+            request_before = request_metrics().count
+            rss_before = rss()
+            for index in indices:
+                decision_ms = _closed_at(bars[index], "15m")
+                snapshot = _snapshot_at(history, index)
+                started = time.perf_counter()
+                cpu_started = time.process_time()
+                try:
+                    result = engine.analyze(snapshot, track_signal=False)
+                except (ValueError, RuntimeError) as exc:
+                    errors += 1
+                    logging.warning("Killzone replay skipped %s at %s: %s", symbol, index, exc)
+                    continue
+                finally:
+                    windows.append((time.perf_counter() - started) * 1000)
+                    cpu_windows.append((time.process_time() - cpu_started) * 1000)
+                report = result.get("strategy_lab") or {}
+                for model in (report.get("diagnostics") or {}).get("killzone_models") or []:
+                    model_funnel[model["model_id"]][model["status"]] += 1
+                selected = report.get("selected")
+                if not selected:
+                    continue
+                zone, model = zones[index], selected.get("model_id") or "NATIVE"
+                split = "IS" if decision_ms < cutoff else "OOS"
+                setup_counts[split] += 1
+                session_counts[zone] += 1
+                model_counts[model] += 1
+                if index <= busy_until:
+                    continue
+                trade = simulate_candidate(selected, bars[index + 1:index + 1 + horizon],
+                                           max_bars=max_holding_bars, limit_expiry_bars=limit_expiry_bars,
+                                           signal_candle=bars[index])
+                if trade:
+                    busy_until = index + trade["bars_until_exit"]
+                    trades.append(dict(trade, session=zone, model=model, split=split))
+
+            label = "on" if enabled else "off"
+            timings[label] = {
+                "analysis_calls": len(indices), "failures": errors,
+                "analysis_total_ms": round(sum(windows), 2), "analysis_median_ms": round(median(windows), 2),
+                "analysis_cpu_median_ms": round(median(cpu_windows), 2),
+                "api_requests": request_metrics().count - request_before,
+                "rss_before_kib": rss_before, "rss_after_kib": rss(),
+                "process_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            }
+            variants[label] = {
+                "all": {"setups": sum(setup_counts.values()), **_summarize(trades)},
+                **{split: {"setups": setup_counts[split], **_summarize([item for item in trades if item["split"] == split])}
+                   for split in ("IS", "OOS")},
+                "by_session": {zone: {"setups": count, **_summarize([item for item in trades if item["session"] == zone])}
+                               for zone, count in sorted(session_counts.items())},
+                "killzone_models": {model: {"setups": count, **_summarize([item for item in trades if item["model"] == model])}
+                                    for model, count in sorted(model_counts.items()) if model != "NATIVE"},
+                "killzone_model_funnel": {model: dict(counts) for model, counts in sorted(model_funnel.items())},
+                "outside_session": {"setups": session_counts["OFF_SESSION"],
+                                    **_summarize([item for item in trades if item["session"] == "OFF_SESSION"])},
+                "walk_forward": _walk_forward_summary(trades, start, end),
+            }
+    finally:
+        Config.KILLZONE_ENABLED = initial_flag
+    return {"symbol": symbol, "provider": "Gate.io cached OHLCV", "decision_samples": len(indices),
+            "start_ms": start, "end_ms": end, "timing": timings, "results": variants,
+            "coverage": "Cached 15m/1h/4h/1d/1w; historical order flow, funding and peer market data "
+                        "are not provided by this comparison. Small samples do not establish profitability."}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Atlas 5 işlem stratejisi tarihsel replay")
     parser.add_argument("--symbol", default="BTC/USDT:USDT")
@@ -569,10 +692,21 @@ def main():
     parser.add_argument("--step", type=int, default=1, help="Her kaç 15m mumda bir analiz")
     parser.add_argument("--max-holding-bars", type=int, default=32)
     parser.add_argument("--limit-expiry-bars", type=int, default=8)
+    parser.add_argument("--compare-killzone-cached", type=int, metavar="SAMPLES")
     parser.add_argument("--persist", action="store_true", help="Doğrulanmış maliyet modeliyle IS/OOS sonuçlarını performans günlüğüne yaz")
     args = parser.parse_args()
     if args.days <= 0 or args.step <= 0 or args.max_holding_bars <= 0 or args.limit_expiry_bars <= 0:
         parser.error("--days, --step, --max-holding-bars ve --limit-expiry-bars pozitif olmalı")
+    if args.compare_killzone_cached is not None:
+        if args.compare_killzone_cached < 2 or args.persist:
+            parser.error("Killzone karşılaştırması için en az 2 örnek gerekir ve sonuçlar günlüğe yazılmaz")
+        report = compare_killzone_cached(
+            args.symbol, samples=args.compare_killzone_cached,
+            step=None if args.step == 1 else args.step,
+            max_holding_bars=args.max_holding_bars, limit_expiry_bars=args.limit_expiry_bars,
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return
     report = run_seven_strategy_backtest(
         args.symbol, days=args.days, step=args.step,
         max_holding_bars=args.max_holding_bars,

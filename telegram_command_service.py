@@ -450,7 +450,39 @@ def _format_telegram_card(card, elapsed_ms=0):
         else "Durum: MARKET planı hazır; borsaya emir gönderilmedi.",
         "━━━━━━━━━━━━━━━━━━━━",
     ]
+    if context := card.get("killzone"):
+        lines[3:3] = _killzone_card_lines(context)
+        if card.get("confidence") is not None:
+            lines.insert(-2, f"Kalite puanı · {card['confidence']:g}")
     return "\n".join(lines)
+
+
+def _killzone_card_lines(context):
+    if not context.get("model"):
+        return []
+    return [
+        f"Model · Killzone — {context['model']}",
+        f"Seans · {context.get('session', '—')}",
+        f"Alınan likidite · {context.get('liquidity', '—')} ({context.get('liquidity_state', '—')})",
+        f"Hedef likidite · {context.get('target', '—')}",
+        f"Giriş doğrulaması · {context.get('confirmation', '—')}",
+    ]
+
+
+def _killzone_model_counts(telemetry):
+    from config import Config
+
+    if not Config.KILLZONE_ENABLED:
+        return []
+    from strategies.smc.killzone_models import MODEL_NAMES
+
+    models = telemetry.get("killzone_models") or {}
+    lines = ["", "KILLZONE · SMC ALT MODELLERİ"]
+    for key, name in MODEL_NAMES.items():
+        row = models.get(key) or {}
+        lines.append(f"{name} · {row.get('produced', 0)} üretildi · "
+                     f"{row.get('rejected', 0)} elendi · {row.get('selected', 0)} seçildi")
+    return lines
 
 
 def is_recognized_command(command: str) -> bool:
@@ -861,7 +893,9 @@ class TelegramCommandService:
             return parts[0].upper() if _is_symbol_input(parts[0]) else None
         if command and command.handler in {"handle_best_five", "handle_best_ten"}:
             return "FIRSAT KONTROLÜ"
-        if not command or command.handler not in {"handle_analyze_symbol", "handle_liquidity", "handle_setup_symbol"}:
+        if command and command.handler == "handle_killzone" and len(parts) == 1:
+            return None
+        if not command or command.handler not in {"handle_analyze_symbol", "handle_liquidity", "handle_setup_symbol", "handle_killzone"}:
             return None
         symbol = parts[1] if command.takes_parameter and len(parts) > 1 else parts[0]
         return str(symbol or "").strip().upper() or None
@@ -968,6 +1002,8 @@ class TelegramCommandService:
                     if cmd_def.takes_parameter:
                         if param:
                             return handler(param)
+                        if cmd_def.optional_parameter:
+                            return handler()
                         return f"KULLANIM: /{cmd_def.name} <{cmd_def.parameter_name}>"
                     else:
                         if param:
@@ -1243,6 +1279,7 @@ class TelegramCommandService:
         return _format_telegram_card(dict(symbol=item.symbol, direction=item.direction,
             strategy=item.strategy_name, decision_action="EXECUTE", entry_type=item.entry_type,
             entry=item.entry_price, stop_loss=item.stop_loss, tp_levels=[item.tp1,item.tp2,item.tp3],
+            killzone=getattr(item, "killzone", None), confidence=item.confidence,
             net_rr=item.net_rr_after_costs))
 
     def handle_history(self) -> str:
@@ -1316,6 +1353,7 @@ class TelegramCommandService:
                 f"son veri durumu={item.get('last_state') or 'HENÜZ ÖLÇÜLMEDİ'} | işlem setup'ı=YOK"
             )
         lines.extend(["", "Ortak filtre istatistiği: /istatistik"])
+        lines.extend(_killzone_model_counts(telemetry))
         return "\n".join(lines)
 
     def handle_data_status(self) -> str:
@@ -1534,6 +1572,8 @@ class TelegramCommandService:
             lines.append(format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3))
             if count == 20 and item.entry_type == "MARKET":
                 lines.append("MARKET · Güncel giriş kontrolü için /setup " + item.symbol.split("/")[0])
+            if getattr(item, "killzone", None):
+                lines.extend(_killzone_card_lines(item.killzone))
             if item.symbol not in tracking_status:
                 continue
             lines.append(self._setup_tracking_message(item, tracking_status[item.symbol]))
@@ -1830,6 +1870,75 @@ class TelegramCommandService:
         ])
         return "\n".join(lines).rstrip()
 
+    def handle_killzone(self, symbol=None) -> str:
+        from config import Config
+        from killzone_engine import KillZoneEngine, REFERENCES
+        from utils.signal_card import build_selected_strategy_card
+
+        if not Config.KILLZONE_ENABLED:
+            return "ATLAS | KILLZONE\nKillzone genişletmesi kapalı."
+        tz = ZoneInfo("Europe/Istanbul")
+
+        def clock(stamp):
+            return datetime.fromtimestamp(stamp / 1000, tz).strftime("%d.%m %H:%M")
+
+        if symbol is None:
+            context = KillZoneEngine().detect(int(time.time() * 1000))
+            if not context["enabled"]:
+                return "ATLAS | KILLZONE\nSeans saatleri yapılandırmasını kontrol et."
+            return "\n".join([
+                "ATLAS | KILLZONE · TSİ", f"Aktif seans · {context['zone']}",
+                *(f"{row['name']} · {clock(row['start_ms'])}–{clock(row['end_ms'])}"
+                  for row in context["calendar"]),
+            ])
+
+        from atlas_tui import _is_symbol_input
+        if not _is_symbol_input(symbol):
+            return "Kullanım /killzone BTC"
+        outcome = self.runtime.analyze_symbol(symbol, force_refresh=False, track_signal=False)
+        result = outcome.get("result") or {}
+        analysis = result.get("analysis") or {}
+        context = analysis.get("killzone") or {}
+        if not outcome.get("ok") or not context.get("enabled"):
+            return "ATLAS | KILLZONE\nSeans kanıtı alınamadı."
+
+        name = str(result.get("symbol") or symbol).removesuffix(":USDT")
+        lines = [f"ATLAS | KILLZONE — {name}", f"Aktif seans · {context['zone']}"]
+        sessions = {item["name"]: item for item in context.get("sessions", ())}
+        for item in sessions.values():
+            status = "tamamlandı" if item["completed"] else "geçici" if item["active"] else "eksik veri"
+            lines.append(
+                f"{item['name']} · {clock(item['start_ms'])}–{clock(item['end_ms'])} TSİ · {status}"
+                f" · {item['bars']}/{item['expected_bars']} mum"
+            )
+            lines.append(f"High {_format_price(item['high'])} · Low {_format_price(item['low'])}")
+            if item["liquidity"]:
+                lines.append("Likidite · " + " · ".join(f"{row['side']} {row['state']}" for row in item["liquidity"]))
+
+        references = set(REFERENCES.get(context["zone"], ())) | {"PREVIOUS_DAY"}
+        levels = [row for row in context.get("levels", ()) if row["source"] in references]
+        taken = max((row for row in levels if row.get("taken") and row["state"] != "INVALIDATED"),
+                    key=lambda row: row["event_ms"], default=None)
+        if taken:
+            lines.append(f"Alınan likidite · {taken['source']} {taken['side']} · {taken['state']}")
+        targets = [f"{row['source']} {row['side']}" for row in reversed(levels) if row["state"] == "UNTOUCHED"]
+        if targets:
+            lines.append("İzlenen alınmamış seviyeler · " + ", ".join(dict.fromkeys(targets)))
+        lines.append(f"Piyasa yapısı · {(analysis.get('mtf') or {}).get('entry', '—')}")
+        card = build_selected_strategy_card(result)
+        if card.get("killzone"):
+            lines.extend(["", _format_telegram_card(card)])
+        else:
+            from strategies.smc.killzone_models import MODEL_NAMES
+            diagnostics = ((result.get("strategy_lab") or {}).get("diagnostics") or {}).get("killzone_models") or []
+            model = next(iter(diagnostics), None)
+            if model:
+                lines.append(f"Model · {MODEL_NAMES.get(model['model_id'], model['model_id'])}")
+                if model.get("reason"):
+                    lines.append(f"Doğrulama · {model['reason']}")
+            lines.append("Karar · Seçilmiş Killzone giriş planı yok.")
+        return "\n".join(lines)
+
     def handle_liquidity(self, symbol: str) -> str:
         """Show a compact liquidity map for one Gate.io perpetual symbol."""
         from atlas_tui import _is_symbol_input
@@ -1979,6 +2088,7 @@ class TelegramCommandService:
             for reason, count in sorted(preflight.items(), key=lambda pair: -pair[1])[:5]:
                 lines.append(f"{count} kez · {reason}")
             lines.append("Bu retler strateji filtresinden sonra oluşur; havuza girmez.")
+        lines.extend(_killzone_model_counts(telemetry))
         return "\n".join(lines)
 
     def handle_learning(self) -> str:

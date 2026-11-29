@@ -169,10 +169,14 @@ class ConfluenceEngine:
             checks.append("✘ HTF FVG")
 
         # Killzone and session describe the same clock context; award once.
-        if killzone or session:
+        clock_active = any(
+            bool(value.get("active")) and value.get("enabled", True)
+            if isinstance(value, dict) else bool(value)
+            for value in (killzone, session)
+        )
+        if clock_active:
             score += 2
-        checks.append("✔ Kill Zone" if killzone else "✘ Kill Zone")
-        checks.append("✔ Session" if session else "✘ Session")
+            checks.append("✔ Session")
 
         # SMT Divergence
         if smt and smt.get("active") and self._claim_event_id(smt, seen_event_ids):

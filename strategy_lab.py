@@ -6,6 +6,7 @@ not additional strategy candidates or independent trade-decision authorities.
 """
 from __future__ import annotations
 
+import logging
 import math
 from statistics import median
 
@@ -93,6 +94,7 @@ def _risk_validate_candidate(candidate):
             "position_size_limit": float(Config.MAX_POSITION_SIZE),
             "maker_fee_rate": candidate.get("_market_maker_fee_rate"),
             "taker_fee_rate": candidate.get("_market_taker_fee_rate"),
+            "spread_rate": candidate.get("_market_spread_rate"),
         }
         reconciled = RiskEngine().reconcile_final_geometry_payload(risk, entry, stop, targets)
         net_rr = reconciled.get("weighted_net_rr")
@@ -126,7 +128,9 @@ def _risk_validate_candidate(candidate):
         return {"eligible": False, "reason": f"risk validation error: {type(exc).__name__}: {exc}", "weighted_net_rr": None, "risk_plan": None}
 
 
-def _finalize_candidate_geometry(candidate, candle_sets, *, preserve_initial_stop=False):
+def _finalize_candidate_geometry(
+    candidate, candle_sets, *, preserve_initial_stop=False, liquidity_targets=(), target_reference=None,
+):
     """Apply shared swing invalidation and real-liquidity targets after generation.
 
     Returns a rejection reason, or None after mutating the candidate with its
@@ -201,10 +205,13 @@ def _finalize_candidate_geometry(candidate, candle_sets, *, preserve_initial_sto
     if not math.isfinite(risk_distance) or risk_distance <= 0:
         return "INVALID_STRUCTURAL_STOP_DISTANCE"
 
+    reference = entry if target_reference is None else target_reference
     if direction == "LONG":
-        structural_targets = sorted({value for value in swing_highs if value > entry})
+        structural_targets = sorted({value for value in (*swing_highs, *liquidity_targets)
+                                     if value > max(entry, reference)})
     else:
-        structural_targets = sorted({value for value in swing_lows if value < entry}, reverse=True)
+        structural_targets = sorted({value for value in (*swing_lows, *liquidity_targets)
+                                     if value < min(entry, reference)}, reverse=True)
 
     if len(structural_targets) < 3:
         return f"INSUFFICIENT_OPPOSING_SWING_TARGETS:{len(structural_targets)}/3"
@@ -948,6 +955,21 @@ class SevenStrategyLab:
                     filter_result="NOT_REACHED",
                 )
 
+        killzone_models = []
+        alternatives = []
+        if Config.KILLZONE_ENABLED:
+            from strategies.smc.strategy import generate_killzone
+
+            try:
+                alternatives, killzone_models = generate_killzone(smc_result, data)
+            except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
+                logging.getLogger(__name__).warning("Killzone evidence unavailable | %s", type(exc).__name__)
+                alternatives = []
+            for item in alternatives:
+                item["setup_id"] = f"setup-smc-{len(generated) + 1:02d}"
+                item["data_usage"] = _strategy_data_usage("smc", data, smc_result)
+                generated.append(item)
+
         # Stage 2: the only shared eligibility gate. All five strategies
         # arrive here under identical rules. It owns geometry, stop-risk,
         # execution friction, and minimum net-RR checks.
@@ -968,6 +990,8 @@ class SevenStrategyLab:
             )
 
         eligible = []
+        smc_geometries = set()
+        session_events = set()
         for candidate in generated:
             # All five strategies share one structural geometry filter.
             # Raw candidates must have valid entry/stop/three targets after
@@ -1008,6 +1032,13 @@ class SevenStrategyLab:
                 candidate["rejection_reasons"] = ["INVALID_OR_INCONSISTENT_SETUP_GEOMETRY"]
                 _record_common_filter(candidate, "REJECTED", "INVALID_OR_INCONSISTENT_SETUP_GEOMETRY")
                 continue
+            model_id = candidate.get("model_id")
+            poi = candidate.get("killzone_poi")
+            if model_id and (not poi or not poi[0] <= entry <= poi[1]):
+                candidate.update(status="BLOCKED_COMMON_FILTER", rejection_stage="COMMON_FILTER",
+                                 rejection_reasons=["KILLZONE_ENTRY_OUTSIDE_TICK_ALIGNED_POI"])
+                _record_common_filter(candidate, "REJECTED", "KILLZONE_ENTRY_OUTSIDE_TICK_ALIGNED_POI")
+                continue
 
             # Execution eligibility also belongs to this one shared gate.
             # Far LIMIT plans stay valid; an impossible-side LIMIT or stale/far
@@ -1047,9 +1078,15 @@ class SevenStrategyLab:
             _ensure_observed_atr(candidate, data)
             candidate["_market_maker_fee_rate"] = data.get("maker_fee_rate")
             candidate["_market_taker_fee_rate"] = data.get("taker_fee_rate")
+            if model_id:
+                book = (data.get("shared_market_evidence") or {}).get("orderbook") or {}
+                spread = book.get("spread_pct")
+                if book.get("state") == "FRESH" and isinstance(spread, (int, float)) and math.isfinite(spread):
+                    candidate["_market_spread_rate"] = max(float(Config.STOP_SPREAD_BUFFER_RATE), spread / 100)
             validation = _risk_validate_candidate(candidate)
             candidate.pop("_market_maker_fee_rate", None)
             candidate.pop("_market_taker_fee_rate", None)
+            candidate.pop("_market_spread_rate", None)
             candidate["risk_validation"] = {
                 key: value for key, value in validation.items() if key != "risk_plan"
             }
@@ -1072,6 +1109,17 @@ class SevenStrategyLab:
             )
             candidate["estimated_net_rr"] = validation.get("weighted_net_rr")
             candidate["entry_type"] = entry_type
+            geometry = (direction, entry, stop)
+            session_event = (direction, (candidate.get("killzone") or {}).get("level_id"))
+            if model_id and (geometry in smc_geometries or session_event in session_events):
+                candidate.update(status="BLOCKED_COMMON_FILTER", rejection_stage="COMMON_FILTER",
+                                 rejection_reasons=["KILLZONE_DUPLICATE_OPPORTUNITY"])
+                _record_common_filter(candidate, "REJECTED", "KILLZONE_DUPLICATE_OPPORTUNITY")
+                continue
+            if candidate["strategy_id"] == "smc":
+                smc_geometries.add(geometry)
+                if model_id:
+                    session_events.add(session_event)
             candidate["status"] = "FILTERED_SETUP"
             eligible.append(candidate)
             _record_common_filter(candidate, "PASSED")
@@ -1096,6 +1144,17 @@ class SevenStrategyLab:
                 candidate["rejection_stage"] = "SINGLE_DECISION"
                 candidate["rejection_reasons"] = ["Another eligible setup ranked higher"]
 
+        if alternatives:
+            status_rank = {
+                "SELECTED": 4, "FILTERED_NOT_SELECTED": 3, "BLOCKED_ENTRY_PREFLIGHT": 2,
+                "BLOCKED_COMMON_FILTER": 1,
+            }
+            smc_index = next(i for i, item in enumerate(results) if item["strategy_id"] == "smc")
+            results[smc_index] = max(
+                [results[smc_index], *alternatives],
+                key=lambda item: status_rank.get(item["status"], 0),
+            )
+
         status_counts = {}
         rejection_stage_counts = {}
         diagnostic_rows = []
@@ -1115,6 +1174,14 @@ class SevenStrategyLab:
                 "rejection_reasons": list(item.get("rejection_reasons") or []),
                 "selected": item is selected,
             })
+
+        for item in generated:
+            if item.get("model_id"):
+                killzone_models.append({
+                    "model_id": item["model_id"], "status": item["status"],
+                    "reason": next(iter(item.get("rejection_reasons") or ()), None),
+                    "selected": item is selected,
+                })
 
         # Veri kullanım raporu: yalnızca gözlemlenebilirlik. Seçim bittikten
         # sonra, her stratejinin NİHAİ durumu, jeneratör girdi durumu ve ortak
@@ -1165,6 +1232,7 @@ class SevenStrategyLab:
                 "status_counts": status_counts,
                 "rejection_stage_counts": rejection_stage_counts,
                 "strategies": diagnostic_rows,
+                "killzone_models": killzone_models,
             },
             "regime": regime,
             "specialist_evidence": specialist_evidence,

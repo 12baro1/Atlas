@@ -324,3 +324,34 @@ Komisyon, spread ve slippage hâlâ parametreli yürütme varsayımlarıdır; ge
 
 - `shared/market_structure_services.py`: trend structure, displacement, volatility regime, breakout acceptance, statistical deviation and RSI divergence evidence. The SMC package continues to own its SMC-specific submotors; generic structure/displacement evidence is shared.
 - `shared/microstructure_services.py`: timestamped CVD, liquidation-event validation, beta stability and relative-volume calculations. The legacy top-level modules remain compatibility re-exports, while strategy generators import the shared implementations through the lab.
+
+## Killzone seans analizi
+
+New York yerel saatine göre Asia, London, NY AM, London Close, NY Lunch ve NY PM
+seanslarını izleyen isteğe bağlı SMC genişletmesini açmak için `.env` içinde
+`ATLAS_KILLZONE_ENABLED=1` kullan. Varsayılan değer `0`. Beş strateji ve iki
+kanıt uzmanı hafta sonu dahil gün boyunca çalışır. Seans dışında normal
+fırsatlar ve daha önce oluşmuş seans likiditeleri izlenir.
+
+Saatleri 15 dakikalık mum sınırlarına hizalayarak değiştirebilirsin.
+
+```dotenv
+ATLAS_KILLZONE_ENABLED=1
+ATLAS_KILLZONE_WINDOWS=ASIA=20:00-00:00,LONDON=02:00-05:00,NY_AM=07:00-10:00,LONDON_CLOSE=10:00-12:00,NY_LUNCH=12:00-13:30,NY_PM=13:30-16:00
+ATLAS_KILLZONE_SILVER_WINDOWS=SB_LONDON=03:00-04:00,SB_NY_AM=10:00-11:00,SB_NY_PM=14:00-15:00
+```
+
+Telegram'da `/killzone` takvimi, `/killzone BTC` sembolün seans ve likidite
+durumunu Türkiye saatiyle gösterir. `/motorlar` ve `/istatistik`, Killzone'u
+SMC alt modeli olarak raporlar. İşlem takibi mevcut Telegram komutlarıyla
+başlar. Seans analizi mevcut kapalı 15 dakikalık mumları kullanır ve bağımsız
+5 dakikalık veri isteği yapmaz.
+
+Aynı Gate.io mum önbelleğiyle açık/kapalı kıyaslaması almak için:
+
+```bash
+python strategy_backtest.py --symbol BTC/USDT:USDT --compare-killzone-cached 24
+```
+
+Veri akışı, alt modeller ve ölçüm sınırlamaları
+[güncel mimari belgesinde](docs/CURRENT_ARCHITECTURE.md#killzone-session-context).
