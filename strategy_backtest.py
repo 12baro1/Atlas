@@ -228,7 +228,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         entry=entry, stop_loss=stop, targets=targets,
         future_candles=simulation_candles, direction=direction,
         tp_weights=tp_weights, max_holding_bars=simulation_horizon,
-        break_even_target=1,
+        break_even_target=2,
     )
     if outcome.get("result") == "OPEN" or outcome.get("exit_offset") is None:
         return None
