@@ -265,6 +265,46 @@ def test_cycle_reports_selected_admitted_and_expired_as_distinct_counts(tmp_path
         queue.close()
 
 
+def test_cycle_summarizes_latest_publication_per_reanalyzed_symbol(pool, monkeypatch):
+    import time
+
+    clock = [1_800_000_000]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    first = observation(stamp=clock[0] * 1000)
+    assert pool.publish_cycle(1, [first], batch_cursor=1)
+    clock[0] += 1
+    second = observation(stamp=clock[0] * 1000)
+    second["setup"].update(entry_type="MARKET", setup_id="btc-market-recheck",
+                           created_at_ms=clock[0] * 1000)
+    assert pool.publish_cycle(1, [second], batch_cursor=2)
+    assert pool.publish_cycle(1, [], summary={"analyzed": 1, "selected": 1})
+
+    summary = pool.get_stats()["last_cycle_summary"]
+    assert summary["pool_admitted"] == 1
+    assert summary["pool_admitted_ids"] == ["btc-market-recheck"]
+    assert summary["pool_counted"] == 1
+
+    clock[0] += 121
+    report = service().handle_pool_status()
+    assert "Güncel giriş adayı: 0" in report
+    assert "1 seçilen setup · 1 havuza alınan" in report
+    assert "Yayından sonraki havuz çıkışları · MARKET giriş süresi doldu (1)" in report
+
+
+def test_cycle_reports_incomplete_publication_records_for_an_upgrade_mid_scan(pool):
+    import json
+
+    pool.tracking.set_meta("scan_publication_outcomes", json.dumps({
+        "generation": 1, "selected": 4, "admitted": 2, "rejected": {},
+    }))
+    assert pool.publish_cycle(1, [observation(setup=False)], batch_cursor=10)
+    assert pool.publish_cycle(1, [], summary={"analyzed": 10, "selected": 4})
+
+    report = service().handle_pool_status()
+    assert "Havuz kabul kaydı eksik · 0/4 seçim kayda geçmiş" in report
+    assert "4 seçilen setup · 0 havuza alınan" not in report
+
+
 def test_configured_300_symbol_scan_publishes_after_ten_and_refreshes_tracking(tmp_path, pool):
     queue = ScanQueue(tmp_path / "queue")
     try:

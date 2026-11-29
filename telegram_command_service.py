@@ -1357,6 +1357,10 @@ class TelegramCommandService:
             "SETUP_EVIDENCE_EXPIRED": "analiz verisinin süresi doldu",
             "NEWER_POOL_EVIDENCE": "havuzda daha yeni analiz var",
             "POOL_VALIDATION_UNAVAILABLE": "havuz uygunluğu doğrulanamadı",
+            "REPLACED_BY_NEW_ANALYSIS": "yeni analizle değişti",
+            "EVICTED_CAPACITY": "havuz kapasitesi doldu",
+            "MARKET_TP1_ALREADY_HIT": "MARKET TP1 seviyesi görüldü",
+            "MARKET_STOP_ALREADY_HIT": "MARKET stop seviyesi görüldü",
         }
         if batch := stats.get("last_batch_outcomes"):
             lines.append(f"Son yayında {batch['analyzed']} analiz · {batch['selected']} seçilen setup"
@@ -1392,10 +1396,17 @@ class TelegramCommandService:
                 if "pool_admitted" in summary:
                     cycle.append(f"{summary['pool_admitted']} havuza alınan")
                 lines.append("Son tamamlanan tur · " + " · ".join(cycle))
+                if "pool_admitted" not in summary and summary["selected"]:
+                    counted = summary.get("pool_counted", 0)
+                    lines.append(f"Havuz kabul kaydı eksik · {counted}/{summary['selected']} seçim kayda geçmiş")
                 if rejected := summary.get("pool_rejected"):
                     reasons = [f"{publication_reasons.get(reason, reason)} ({count})"
                                for reason, count in sorted(rejected.items(), key=lambda row: -row[1])]
                     lines.append("Yayın retleri · " + " · ".join(reasons))
+                if exits := summary.get("pool_exit_reasons"):
+                    reasons = [f"{publication_reasons.get(reason, reason)} ({count})"
+                               for reason, count in sorted(exits.items(), key=lambda row: -row[1])]
+                    lines.append("Yayından sonraki havuz çıkışları · " + " · ".join(reasons))
                 if top := summary.get("top_rejection"):
                     reason, count = top
                     labels = {
