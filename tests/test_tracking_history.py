@@ -34,14 +34,14 @@ def test_missing_unclosed_duplicate_out_of_order_and_no_exit_before_entry():
     assert evaluate(BTC, "WAITING", raw, START+BAR, [first, conflict])[1]["blocked_at"] == START
 
 
-def test_1m_orders_tp1_before_stop_at_entry():
+def test_1m_orders_tp1_before_original_stop():
     parent = bar(START, 105, 112, 89, 96, 5)
     minutes = [bar(START, 105, 112, 104, 111), bar(START+MINUTE, 111, 111, 89, 96)]
     minutes.extend(bar(START+i*MINUTE, 96, 96, 96, 96) for i in (2, 3, 4))
     history = Mock()
     history.candles.side_effect = lambda symbol, start, width, count: {BAR:[parent], MINUTE:minutes}[width]
     state, p = evaluate(BTC, "ACTIVE", json.dumps(plan()), START+BAR, history=history)
-    assert (state, p["status"], p["tps_hit"], p["trailing_stop"]) == ("CLOSED", "SL", [1], 100.0)
+    assert (state, p["status"], p["tps_hit"], p["trailing_stop"]) == ("CLOSED", "SL", [1], 90.0)
     assert p["resolved_at"] == START+2*MINUTE
     history.ticks.assert_not_called()
 
@@ -158,7 +158,7 @@ def test_partial_verification_survives_missing_later_ticks_and_restart():
     history.ticks.side_effect = EvidenceMissing("işlem geçmişi eksik")
     state, p = evaluate(BTC, "ACTIVE", json.dumps(plan()), START+BAR, history=history)
     assert state == "AMBIGUOUS" and p["tps_hit"] == [1]
-    assert p["status"] == "PENDING" and p["trailing_stop"] == p["entry"]
+    assert p["status"] == "PENDING" and p["trailing_stop"] == p["stop_loss"]
     assert p["verified_until"] == START + MINUTE
     assert p["ambiguity_reason"] == "işlem geçmişi eksik"
 
@@ -302,7 +302,7 @@ def test_background_worker_continues_targets_after_tp1_and_restart(tmp_path, mon
         assert refresh(0, 49999, 50050)[2] == "ACTIVE"
         first_target = refresh(1, 50500, 51100)[3]
         assert first_target["tps_hit"] == [1]
-        assert first_target["trailing_stop"] == first_target["entry"]
+        assert first_target["trailing_stop"] == first_target["stop_loss"]
         pool.stop()
         pool = OpportunityPool(base_path=path, auto_persist=False)
         assert BTC in pool.tracking.open_symbols()

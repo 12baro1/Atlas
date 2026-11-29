@@ -50,7 +50,7 @@ CREATE INDEX IF NOT EXISTS chat_event_pending ON chat_events(chat,delivered,id);
 
 class CandleSimulation(TradeJournal):
     """Reuse journal execution rules with persistence owned by the pool transaction."""
-    _BREAK_EVEN_TARGET = 1
+    _BREAK_EVEN_TARGET = 2
     _INCLUDE_OPENING_TIMESTAMP = True
 
     def __init__(self):
@@ -236,7 +236,7 @@ def apply_bar(plan, candle, width):
     if len(touched) > 1 and width > 1:
         return False
     if touched:
-        entry_stop_touched = (plan["tp1"] in touched
+        entry_stop_touched = (plan["tp2"] in touched
                               and (candle.low <= entry if long else candle.high >= entry))
         if stopped or entry_stop_touched:
             return False

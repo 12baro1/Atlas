@@ -94,7 +94,7 @@ untouched completed levels remain visible outside active windows.
 | SMC model | Evidence used for proposal |
 | --- | --- |
 | Session Reversal | Linked prior-session sweep/reclaim, 15m structure break and displacement |
-| Session Continuation | Accepted breakout, aligned 1H break and a retest that holds the level |
+| Session Continuation | Accepted 15m breakout and a retest that holds the level; 1H is not mandatory |
 | Judas Swing | Early session failed break, subsequent reclaim and reversal impulse |
 | Power of Three / AMD | Pre-event compression, liquidity grab and directional expansion beyond that range |
 | Session Range Breakout | Accepted break of a linked range, structure and directional extension |
@@ -102,8 +102,8 @@ untouched completed levels remain visible outside active windows.
 | Volatility Expansion | Accepted breakout with impulse extending beyond recent candle ranges |
 | ICT Silver Bullet | Configured window, in-window FVG and an untouched session target included in the target ladder |
 
-Every proposal is a conditional LIMIT inside an existing directional FVG
-or OB. The native SMC 4H CHoCH gate applies. OTE is optional. Sweep wicks
+Every proposal is a conditional LIMIT inside a valid directional 5m FVG
+or OB after a 15m session hypothesis and a confirmed 5m local close-break. Native SMC alone retains the 4H CHoCH gate. OTE is optional. Sweep wicks
 or breakout invalidation and the POI edge anchor stops, with outward tick
 rounding and the existing ATR floor. Opposing unconsumed session levels
 and confirmed swings supply targets. Three distinct structural targets
@@ -149,3 +149,10 @@ allocator and cache warmup affect the comparison. Historical order flow,
 funding and SMT peers were unavailable in these cache-only runs. Sample
 coverage does not validate profitability, live timing, or load on a
 1 GB server.
+
+
+### Killzone 15m/5m refinement
+
+When enabled, closed 15m candles determine session levels and hypotheses; only qualified live hypotheses request up to 120 genuine closed Gate.io 5m bars using the bounded cache. A directional 5m local close-break with displacement and FVG/OB is required (a local-break proxy, not pivot CHoCH). Native SMC retains H4 CHoCH; Killzone does not require H4 or H1 alignment. Missing or stale 5m data yields WAIT_5M without blocking other strategies. All candidates use the same common risk filter and one-winner pool. Replay uses closed 5m history when available; execution fills remain simulated on 15m bars. Cached comparison needs genuine 5m history.
+
+New virtual trades and both replay execution paths now move stop to entry only after TP2. Existing positions already protected at entry retain their stop. Prior recorded metrics describe the earlier execution policy and must not be compared as if identical.

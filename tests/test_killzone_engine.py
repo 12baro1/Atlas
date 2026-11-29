@@ -108,6 +108,10 @@ def smc_snapshot():
     context = {"enabled": True, "active": True, "zone": "NY_AM", "as_of_ms": stamp,
                "session_start_ms": stamp - 2 * BAR_MS, "levels": [swept, *targets]}
     data = {"symbol": "BTC/USDT:USDT", "15m": bars, "current_price": 103, "tick_size": 0.1}
+    five = [candle(stamp - 60 * 300_000 + i * 300_000, h=100.3, low=99.7) for i in range(60)]
+    for i, (o, h, low, c) in enumerate([(100,100.3,99.7,100), (100,100.1,97,98), (98,101,97.9,100.8), (100.8,101.3,100.5,101.1), (101.1,102.4,101,102), (102,103.5,101.9,103)]):
+        five[54+i] = candle(five[54+i].time, o=o, h=h, low=low, c=c)
+    data["5m"] = five
     smc = {"analysis": {
         "killzone": context,
         "smc_h4_structure": [{"choch": True, "direction": "BULLISH", "age_bars": 1}],
@@ -118,7 +122,7 @@ def smc_snapshot():
     return data, smc
 
 
-def test_killzone_candidate_reaches_common_filter_with_h4_choch_and_no_5m():
+def test_killzone_candidate_reaches_common_filter_with_5m():
     data, smc = smc_snapshot()
     report = SevenStrategyLab().analyze(data, smc_result=smc)
     assert report["diagnostics"]["strategy_count"] == 5
@@ -128,20 +132,34 @@ def test_killzone_candidate_reaches_common_filter_with_h4_choch_and_no_5m():
     assert selected["model_id"] in {"SESSION_REVERSAL", "AMD"}
     assert selected["stop_loss"] < 97
     assert selected["tp1"] == 113
-    assert selected["supporting_event_ids"] == ["sweep", "fvg"]
+    assert selected["supporting_event_ids"][0] == "sweep"
+    assert selected["killzone"]["entry_timeframe"] == "5m"
     assert len([row for row in report["diagnostics"]["killzone_models"] if row["selected"]]) == 1
     smc_row = next(row for row in report["diagnostics"]["strategies"] if row["strategy_id"] == "smc")
     assert smc_row["status"] == "SELECTED"
 
     smc["analysis"]["smc_h4_structure"] = []
+    independent = SevenStrategyLab().analyze(data, smc_result=smc)
+    assert independent["selected"]["model_id"]
+    data.pop("5m")
     blocked = SevenStrategyLab().analyze(data, smc_result=smc)
     assert blocked["selected"] is None
-    assert any(row["reason"] == "SMC_REQUIRED_CHoCH_MISSING" for row in blocked["diagnostics"]["killzone_models"])
+    assert any(row["reason"] == "KILLZONE_5M_UNAVAILABLE_OR_STALE"
+               for row in blocked["diagnostics"]["killzone_models"])
 
-    smc["analysis"]["smc_h4_structure"] = [{"choch": True, "direction": "BULLISH", "age_bars": 31}]
-    stale = SevenStrategyLab().analyze(data, smc_result=smc)
-    assert stale["selected"] is None
-    assert any(row["reason"] == "SMC_CHoCH_STALE" for row in stale["diagnostics"]["killzone_models"])
+
+def test_five_minute_data_rejects_stale_and_future_bars():
+    from strategies.smc.killzone_models import _five_minute_bars
+    data, smc = smc_snapshot()
+    stamp = smc["analysis"]["killzone"]["as_of_ms"]
+    bars = data.pop("5m")
+    assert _five_minute_bars(data, stamp) == []
+    data["5m"] = bars + [candle(stamp)]
+    assert _five_minute_bars(data, stamp)[-1].time == stamp - 300_000
+    data["5m"] = bars[:-1]
+    assert _five_minute_bars(data, stamp) == []
+    data["5m"] = bars[:20] + bars[21:]
+    assert _five_minute_bars(data, stamp) == []
 
 
 def test_native_smc_remains_available_inside_outside_and_with_flag_disabled(monkeypatch):
@@ -237,3 +255,35 @@ def test_killzone_pool_metadata_survives_sqlite_restart_without_migrating_old_pl
         assert reopened.get_setup(setup.setup_id) is not None
     finally:
         reopened.stop()
+
+
+def test_5m_request_only_when_a_15m_model_exists(monkeypatch):
+    from strategies.smc.strategy import generate_killzone
+    from unittest.mock import Mock
+    import data_engine
+
+    data, smc = smc_snapshot()
+    five = data.pop("5m")
+    data["killzone_live_5m"] = True
+    fetch = Mock(return_value=five)
+    monkeypatch.setattr(data_engine, "fetch_candles", fetch)
+    context = smc["analysis"]["killzone"]
+    context["active"] = False
+    assert generate_killzone(smc, data) == ([], [])
+    fetch.assert_not_called()
+    context["active"] = True
+    plans, diagnostics = generate_killzone(smc, data)
+    fetch.assert_called_once_with(data["symbol"], "5m", 120)
+    assert plans
+    assert all(plan["killzone"]["entry_timeframe"] == "5m" for plan in plans)
+
+
+def test_killzone_replay_only_contains_closed_5m_bars():
+    from timing import replay_candle_window
+    data, _ = smc_snapshot()
+    stamp = data["15m"][-1].time + BAR_MS
+    data["5m"].append(candle(stamp))
+    snapshot = replay_candle_window(data, len(data["15m"])-1)
+    assert snapshot["5m"][-1].time == stamp-300_000
+    assert all(bar.time + 300_000 <= stamp for bar in snapshot["5m"])
+    assert not snapshot.get("killzone_live_5m")
