@@ -28,6 +28,7 @@ TF_CACHE_TTL_SECONDS = {
     "4h": 900,
     "1h": 300,
     "15m": 0,
+    "5m": 120,  # only requested for qualified Killzone hypotheses
 }
 
 # Keep at most sixteen symbols' worth of reusable higher-timeframe series.
@@ -129,7 +130,7 @@ def invalidate_all():
 
 
 def get_market_data(symbol, force_refresh=False, use_websocket=True, *, build_evidence=True):
-    data = {"symbol": symbol, "tick_size": None}
+    data = {"symbol": symbol, "tick_size": None, "killzone_live_5m": True}
     # Trace kimliği analiz başında bir kez üretilir; tüm aşamalar aynı kimliği taşır.
     ensure_trace(data)
     # Gate.io's order_price_round is the authoritative price increment.
