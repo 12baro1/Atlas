@@ -526,6 +526,7 @@ class AtlasRuntime:
 
         source = learning_stats.get("source")
         feed_meta = learning_stats.get("feed_meta") or {}
+        learning_meta = learning_stats.get("meta") or {}
         index = learning_stats.get("index") or {}
         exact = index.get("exact") or {}
         matched_setups = sum(1 for payload in exact.values() if int(payload.get("total", 0)) > 0)
@@ -539,6 +540,7 @@ class AtlasRuntime:
             reliability = sum(float(item.get("reliability") or 0.0) for item in exact.values()) / max(total, 1)
             adjustment = sum(float(item.get("weight") or 1.0) - 1.0 for item in exact.values()) / max(total, 1)
 
+        latest = self.current_signal() or {}
         return {
             "source": source,
             "closed_manual_trades": int(manual_perf.get("total", 0)),
@@ -552,8 +554,14 @@ class AtlasRuntime:
             "reliability": round(reliability, 4),
             "matched_setups": matched_setups,
             "learning_adjustment": round(adjustment, 2),
-            "records_fed": int((learning_stats.get("meta") or {}).get("records_fed", 0)),
-            "buckets": int((learning_stats.get("meta") or {}).get("buckets", 0)),
+            "last_analysis_symbol": latest.get("symbol"),
+            "last_analysis_score_delta": latest.get("learning_adjustment"),
+            "records_fed": int(learning_meta.get("records_fed", 0)),
+            "buckets": int(learning_meta.get("buckets", 0)),
+            "oos_required": bool(Config.LEARNING_OOS_REQUIRED),
+            "oos_records": learning_meta.get("oos_records"),
+            "oos_min_samples": int(Config.LEARNING_OOS_MIN_SAMPLES),
+            "oos_passed_buckets": learning_meta.get("oos_passed_buckets"),
             "open_manual": int(manual_perf.get("open", 0)),
             "not_traded": int(manual_perf.get("not_traded", 0)),
             "feed_meta": feed_meta,

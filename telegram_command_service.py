@@ -1945,18 +1945,28 @@ class TelegramCommandService:
     def handle_learning(self) -> str:
         """Show only the learning engine's input and validation state."""
         learning = self.runtime.learning_panel()
-        meta = learning.get("feed_meta") or {}
+        required = learning.get("oos_required")
+        requirement = "zorunlu" if required is True else "isteğe bağlı" if required is False else "bilinmiyor"
+        oos_records = learning.get("oos_records")
+        oos_minimum = learning.get("oos_min_samples")
+        passed = learning.get("oos_passed_buckets")
+        delta = learning.get("last_analysis_score_delta")
+        symbol = (learning.get("last_analysis_symbol") or "").removesuffix(":USDT")
+        score_detail = f"{symbol} · {delta:+g} puan" if symbol and delta is not None else "veri yok"
+        validation_detail = f"{oos_records} kayıt · Grup başına en az {oos_minimum}" if oos_records is not None else "henüz hesaplanmadı"
         return "\n".join([
             "ATLAS | ÖĞRENME MOTORU",
             "",
             f"Kaynak: {learning.get('source') or 'Henüz veri yok'}",
             f"Öğrenmeye alınan kayıt: {learning.get('records_fed', 0)}",
             f"Kapanan manuel işlem: {learning.get('closed_manual_trades', 0)}",
-            f"Eşleşen setup: {learning.get('matched_setups', 0)}",
+            f"Setup grubu (tam eşleşme): {learning.get('matched_setups', 0)}",
             f"Tarihsel edge: {learning.get('historical_edge', '—')}",
             f"Güvenilirlik: {learning.get('reliability', '—')}",
-            f"Skor düzeltmesi: {float(learning.get('learning_adjustment', 0) or 0):+g} puan",
-            f"Out-of-sample doğrulaması: {'Gerekli' if meta.get('oos_required') else 'Gerekli değil / belirtilmemiş'}",
+            f"Son analizde öğrenme düzeltmesi · {score_detail}",
+            f"Ayrı veriyle doğrulama · {requirement}",
+            f"Doğrulama örneklemi · {validation_detail}",
+            f"Doğrulamayı geçen grup (tüm eşleşme düzeyleri) · {passed if passed is not None else '—'}",
             "",
             "Öğrenme çıktısı tek başına işlem sinyali veya kârlılık garantisi değildir.",
         ])
