@@ -481,7 +481,8 @@ def _killzone_model_counts(telemetry):
     for key, name in MODEL_NAMES.items():
         row = models.get(key) or {}
         lines.append(f"{name} · {row.get('produced', 0)} üretildi · "
-                     f"{row.get('rejected', 0)} elendi · {row.get('selected', 0)} seçildi")
+                     f"{row.get('rejected', 0)} elendi · {row.get('selected', 0)} seçildi · "
+                     f"{row.get('waiting', 0)} 5m bekliyor")
     return lines
 
 
