@@ -275,19 +275,10 @@ def generate_killzone(result, data):
         return [], []
     diagnostics, plans = [], []
     spot = _current_price(data)
-    h4 = data.get("4h") or []
-    structure = [dict(item) for item in analysis.get("smc_h4_structure") or [] if isinstance(item, dict)]
-    last_choch = next((item for item in reversed(structure) if item.get("choch")), None)
-    if last_choch is not None and last_choch.get("age_bars") is None:
-        index = last_choch.get("break_index")
-        if isinstance(index, int) and 0 <= index < len(h4):
-            last_choch["age_bars"] = len(h4) - 1 - index
-    gate_analysis = dict(analysis, smc_h4_structure=structure)
-    for plan in candidates(analysis, data, context):
+    for plan in candidates(analysis, data, context, diagnostics):
         model = plan["model_id"]
-        reason = _mandatory_confluence_reason(gate_analysis, plan["direction"], plan["entry"])
-        if reason is None and last_choch.get("age_bars") is None:
-            reason = "KILLZONE_H4_CHOCH_AGE_UNAVAILABLE"
+        # Killzone uses its own 15m/5m confirmation. Native SMC keeps H4 CHoCH.
+        reason = None
         objectives = plan.pop("objectives")
         if reason is None:
             # Match each model's draw to the appropriate session, then merge it
