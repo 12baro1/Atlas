@@ -708,7 +708,7 @@ class AtlasRuntime:
         # candle cannot establish whether an existing position entered first.
         with pool._lock:
             if pool._validated.get(candidate.setup_id) == candidate:
-                if reason == "MARKET_STOP_ALREADY_HIT":
+                if reason in {"MARKET_STOP_ALREADY_HIT", "MARKET_TP1_ALREADY_HIT"}:
                     pool.invalidate_setup(candidate.setup_id, reason)
                 elif reason in {"MARKET_ENTRY_PRICE_STALE", "MARKET_ENTRY_QUALITY_REJECTED"}:
                     pool._validated[candidate.setup_id].requires_revalidation = True

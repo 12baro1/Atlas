@@ -81,6 +81,18 @@ def test_recent_market_accepts_price_and_wick_on_safe_side():
     assert check_market_plan(market, "BTC/USDT:USDT", "LONG", 100, 99, start, now_ms=now)[0]
 
 
+@pytest.mark.parametrize("side,stop,tp1,high,low", [
+    ("LONG", 99, 102, 102, 99.8),
+    ("SHORT", 101, 98, 100.2, 98),
+])
+def test_market_preflight_rejects_first_target_wick_even_after_retreat(side, stop, tp1, high, low):
+    now = 1_800_000_135_000
+    market = FakeMarket(last=100.0, high=high, low=low, timestamp=now)
+    assert check_market_plan(
+        market, "BTC/USDT:USDT", side, 100, stop, now - 10_000, tp1=tp1, now_ms=now,
+    ) == (False, "MARKET_TP1_ALREADY_HIT")
+
+
 def test_market_preflight_blocks_degraded_tp1_before_showing_it_to_user():
     now = int(time.time() * 1000)
     market = FakeMarket(last=100.25, high=100.3, low=99.8, timestamp=now)
@@ -138,16 +150,18 @@ def test_old_market_is_not_listed_as_new_best_opportunity(tmp_path):
         pool.stop()
 
 
-def test_market_wick_hides_proposal_without_guessing_existing_trade_order(tmp_path, monkeypatch):
+@pytest.mark.parametrize("low,high", [(98.9, 100.2), (99.8, 102.0)])
+def test_market_wick_hides_proposal_without_guessing_existing_trade_order(tmp_path, monkeypatch, low, high):
     pool = opportunity_pool.OpportunityPool(base_path=str(tmp_path / "pool"), auto_persist=False)
     try:
         item = candidate("BTC", entry_type="MARKET")
+        item.tp1, item.tp2, item.tp3 = 102.0, 104.0, 106.0
         publish(pool, item)
         pool.tracking.follow(pool_chat := "chat", [item])
         assert len(pool.tracking.tracked(pool_chat)) == 1
         assert pool.tracking.tracked(pool_chat)[0][2] == "WAITING"
         now = int(time.time() * 1000)
-        market = FakeMarket(last=100.05, low=98.9, timestamp=now)
+        market = FakeMarket(last=100.05, low=low, high=high, timestamp=now)
         monkeypatch.setattr("data_engine.exchange", market)
         runtime = AtlasRuntime.__new__(AtlasRuntime)
         runtime._opportunity_pool = lambda: pool

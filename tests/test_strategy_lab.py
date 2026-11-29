@@ -305,7 +305,7 @@ def test_execution_distance_gate_is_shared_and_preserves_far_limit_plans(monkeyp
 
     market_plan = {
         "direction": "LONG", "entry_type": "MARKET", "entry": 100.0,
-        "stop_loss": 98.0, "tp1": 104.0, "tp2": 106.0, "tp3": 108.0,
+        "stop_loss": 98.0, "tp1": 109.0, "tp2": 112.0, "tp3": 115.0,
         "strength": 80.0, "reasons": ["test"],
     }
     monkeypatch.setattr(strategy_lab, "_trend_pullback", lambda data: dict(market_plan))
@@ -314,14 +314,14 @@ def test_execution_distance_gate_is_shared_and_preserves_far_limit_plans(monkeyp
         "risk_plan": {"final_geometry_reconciled": True, "risk_setup_valid": True,
                       "weighted_net_rr": 2.5, "weighted_rr": 2.7},
     })
-    report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "current_price": 1000.0})
+    report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "current_price": 107.0})
     trend = next(item for item in report["strategies"] if item["strategy_id"] == "trend_pullback")
     assert trend["status"] == "BLOCKED_COMMON_FILTER"
     assert trend["rejection_reasons"] == ["MARKET_ENTRY_TOO_FAR"]
 
     limit_plan = dict(market_plan, entry_type="LIMIT")
     monkeypatch.setattr(strategy_lab, "_trend_pullback", lambda data: dict(limit_plan))
-    report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "current_price": 1000.0})
+    report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "current_price": 107.0})
     trend = next(item for item in report["strategies"] if item["strategy_id"] == "trend_pullback")
     assert trend["status"] == "SELECTED"
     assert trend["entry_type"] == "LIMIT"
@@ -558,7 +558,7 @@ def test_seven_strategy_selector_uses_injected_decision_engine_once(monkeypatch)
     })
 
     lab = strategy_lab.SevenStrategyLab(decision_engine=decision_engine)
-    report = lab.analyze({"symbol": "BTC/USDT:USDT", "current_price": 1000.0})
+    report = lab.analyze({"symbol": "BTC/USDT:USDT", "current_price": 101.0})
 
     assert len(decision_engine.calls) == 1
     assert len(decision_engine.calls[0]) == 1
@@ -730,7 +730,7 @@ def test_raw_geometry_chooses_nearest_confirmed_stop_that_meets_atr_floor(direct
 
     raw["initial_stop_loss"] = 91.0 if direction == "LONG" else 109.0
     assert _finalize_candidate_geometry(raw, [candles], preserve_initial_stop=True) == (
-        "INSUFFICIENT_OPPOSING_SWING_TARGETS:2/3"
+        "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW"
     )
 
 
@@ -769,6 +769,37 @@ def test_common_filter_rejects_targets_that_collapse_to_same_exchange_price(monk
     trend = next(row for row in report["strategies"] if row["strategy_id"] == "trend_pullback")
     assert trend["status"] == "BLOCKED_COMMON_FILTER"
     assert trend["rejection_reasons"] == ["INVALID_OR_INCONSISTENT_SETUP_GEOMETRY"]
+
+
+@pytest.mark.parametrize("side", ["LONG", "SHORT"])
+def test_geometry_does_not_skip_near_target_to_manufacture_acceptable_rr(side):
+    from strategy_lab import _finalize_candidate_geometry, _raw_candidate
+
+    highs = [101, 102, 103, 102, 101, 102, 110, 102, 101, 102, 112, 102, 101, 102, 115, 102, 101]
+    lows = [99.8] * len(highs)
+    lows[2] = 96
+    stop = 99.5
+    if side == "SHORT":
+        highs, lows = [200 - low for low in lows], [200 - high for high in highs]
+        stop = 200 - stop
+    candles = [Candle(100, high, low, 100) for high, low in zip(highs, lows)]
+    raw = _raw_candidate(side, 100, stop, 1, "trend_pullback", 75)
+
+    assert _finalize_candidate_geometry(raw, [candles]) == "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW"
+
+
+@pytest.mark.parametrize("side,spot", [("LONG", 102.0), ("SHORT", 98.0)])
+def test_common_filter_rejects_pending_limit_when_spot_has_reached_first_target(monkeypatch, side, spot):
+    import strategy_lab
+
+    sign = 1 if side == "LONG" else -1
+    raw = strategy_lab._raw_candidate(side, 100.0, 100 - sign, 1.0, "trend_pullback", 75, entry_type="LIMIT")
+    raw.update(stop_loss=100 - sign, tp1=100 + 2 * sign, tp2=100 + 4 * sign, tp3=100 + 6 * sign)
+    monkeypatch.setattr(strategy_lab, "_trend_pullback", lambda data: dict(raw))
+    report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "current_price": spot})
+    trend = next(row for row in report["strategies"] if row["strategy_id"] == "trend_pullback")
+    assert trend["status"] == "BLOCKED_COMMON_FILTER"
+    assert trend["rejection_reasons"] == ["TP1_ALREADY_REACHED"]
 
 
 def test_common_filter_distant_targets_cannot_offset_weak_net_tp1(monkeypatch):

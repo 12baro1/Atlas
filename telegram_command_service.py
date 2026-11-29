@@ -1089,6 +1089,7 @@ class TelegramCommandService:
             if reason.startswith("MARKET_"):
                 detail = {
                     "MARKET_STOP_ALREADY_HIT": "Stop seviyesi daha önce görüldü.",
+                    "MARKET_TP1_ALREADY_HIT": "TP1 seviyesi daha önce görüldü.",
                     "MARKET_ENTRY_PRICE_STALE": "Giriş fiyatı güncel piyasa fiyatından uzaklaştı.",
                     "MARKET_SIGNAL_EXPIRED": "MARKET sinyalinin süresi doldu.",
                     "MARKET_ENTRY_QUALITY_REJECTED": "Güncel fiyatta stop riski veya net TP1 eşiği geçilmedi.",
@@ -1384,6 +1385,8 @@ class TelegramCommandService:
                         "STOP_BELOW_ATR_FLOOR": "stop mesafesi ATR eşiğinin altında",
                         "Common net-RR/stop-cost gate failed": "maliyet sonrası net RR yetersiz",
                         "TP1_NET_RR_BELOW_MINIMUM": "TP1 net RR eşiği geçilmedi",
+                        "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": "en yakın yapısal hedef stop riskine göre yetersiz",
+                        "TP1_ALREADY_REACHED": "girişten önce TP1 seviyesine ulaşıldı",
                     }
                     lines.append(f"En sık ret · {labels.get(reason, reason)} ({count})")
             lines.append("Nedenler: /istatistik | Tarama: /taramadurum | Veri: /veri")
