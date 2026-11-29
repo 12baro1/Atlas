@@ -332,6 +332,7 @@ class OpportunityPool:
             applied = []
             selected = admitted = 0
             rejected = defaultdict(int)
+            by_symbol = {}
             outcomes = {}
             marker, value = "published_generation", generation
             if batch_cursor is not None:
@@ -348,10 +349,13 @@ class OpportunityPool:
                     symbol = row["symbol"]
                     has_setup = bool(row["setup"])
                     selected += has_setup
+                    outcome = {"reason": None} if has_setup else None
+                    by_symbol[symbol] = outcome
                     last = self.tracking.get_meta("cycle:"+symbol)
                     if last and [row["cutoff"],row["observed"]] < json.loads(last):
-                        if has_setup:
-                            rejected["NEWER_POOL_EVIDENCE"] += 1
+                        if outcome is not None:
+                            outcome["reason"] = "NEWER_POOL_EVIDENCE"
+                            rejected[outcome["reason"]] += 1
                         continue
                     for setup_id in self._by_symbol.get(symbol, ()):
                         old = self._validated.get(setup_id)
@@ -366,6 +370,7 @@ class OpportunityPool:
                         reason = ("MARKET_WINDOW_EXPIRED" if self._expired_market_identity(candidate)
                                   else self._opportunity_expiry_reason(candidate, int(time.time() * 1000)))
                         if reason:
+                            outcome["reason"] = reason
                             rejected[reason] += 1
                             applied.append(dict(row, setup=None))
                             continue
@@ -377,13 +382,15 @@ class OpportunityPool:
                         current = self._validated.get(candidate.setup_id)
                         row["new_validation"] = old is None and current is not None
                         if current is not None and self._fresh_validation(current, int(time.time() * 1000)):
+                            outcome["setup_id"] = current.setup_id
                             admitted += 1
                         else:
-                            rejected["POOL_VALIDATION_UNAVAILABLE"] += 1
+                            outcome["reason"] = "POOL_VALIDATION_UNAVAILABLE"
+                            rejected[outcome["reason"]] += 1
                     applied.append(row)
                 if observations:
                     outcomes.update(analyzed=len(observations), selected=selected, admitted=admitted,
-                                    rejected=dict(rejected))
+                                    rejected=dict(rejected), by_symbol=by_symbol)
             return True
 
     def replace_selected(self, candidate):
@@ -1313,6 +1320,19 @@ class OpportunityPool:
                     validated_now += 1
                 else:
                     unverified_evidence += 1
+            cycle_summary = json.loads(self.tracking.get_meta("last_opportunity_cycle_summary", "null"))
+            if cycle_summary and cycle_summary.get("pool_admitted_ids"):
+                admitted_ids = set(cycle_summary["pool_admitted_ids"])
+                archived = {}
+                for row in reversed(self._history):
+                    setup_id = row.get("setup_id")
+                    if setup_id in admitted_ids and setup_id not in self._validated:
+                        archived.setdefault(setup_id, row.get("invalidation_reason"))
+                reasons = defaultdict(int)
+                for reason in archived.values():
+                    if reason:
+                        reasons[reason] += 1
+                cycle_summary["pool_exit_reasons"] = dict(reasons)
             return {
                 "candidates": len(self._candidates),
                 "validated": validated_now,
@@ -1320,7 +1340,7 @@ class OpportunityPool:
                 "last_batch_ms": int(self.tracking.get_meta("last_opportunity_batch_ms", "0")),
                 "last_batch_result": json.loads(self.tracking.get_meta("last_opportunity_batch_result", "null")),
                 "last_batch_outcomes": json.loads(self.tracking.get_meta("last_opportunity_batch_outcomes", "null")),
-                "last_cycle_summary": json.loads(self.tracking.get_meta("last_opportunity_cycle_summary", "null")),
+                "last_cycle_summary": cycle_summary,
                 "market_expired": expired_market,
                 "needs_revalidation": unverified_evidence,
                 "active": len(self._active),

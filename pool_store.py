@@ -244,20 +244,18 @@ class PoolStore:
                 marker, value, decisions, summary, outcomes = publication
                 conn.execute("INSERT OR REPLACE INTO pool_meta VALUES(?,?)", (marker,str(value)))
                 if outcomes:
+                    batch_summary = {key: value for key, value in outcomes.items() if key != "by_symbol"}
                     conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_batch_outcomes',?)",
-                                 (json.dumps(outcomes),))
+                                 (json.dumps(batch_summary),))
                     if marker == "published_scan_batch":
                         previous = conn.execute(
                             "SELECT value FROM pool_meta WHERE key='scan_publication_outcomes'"
                         ).fetchone()
                         totals = json.loads(previous[0]) if previous else {}
                         generation = int(value.split(":")[0])
-                        if totals.get("generation") != generation:
-                            totals = {"generation": generation, "selected": 0, "admitted": 0, "rejected": {}}
-                        for field in ("selected", "admitted"):
-                            totals[field] += outcomes[field]
-                        for reason, count in outcomes["rejected"].items():
-                            totals["rejected"][reason] = totals["rejected"].get(reason, 0) + count
+                        by_symbol = totals.get("by_symbol", {}) if totals.get("generation") == generation else {}
+                        by_symbol.update(outcomes["by_symbol"])
+                        totals = {"generation": generation, "by_symbol": by_symbol}
                         conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('scan_publication_outcomes',?)",
                                      (json.dumps(totals),))
                 if summary is not None:
@@ -265,8 +263,19 @@ class PoolStore:
                         "SELECT value FROM pool_meta WHERE key='scan_publication_outcomes'"
                     ).fetchone()
                     totals = json.loads(progress[0]) if progress else {}
-                    if totals.get("generation") == value and totals["selected"] == summary.get("selected"):
-                        summary = dict(summary, pool_admitted=totals["admitted"], pool_rejected=totals["rejected"])
+                    by_symbol = totals.get("by_symbol", {}) if totals.get("generation") == value else {}
+                    selected = [outcome for outcome in by_symbol.values() if outcome is not None]
+                    summary = dict(summary, pool_counted=len(selected))
+                    if len(selected) == summary.get("selected"):
+                        admitted_ids, rejected = [], {}
+                        for outcome in selected:
+                            reason = outcome["reason"]
+                            if reason:
+                                rejected[reason] = rejected.get(reason, 0) + 1
+                            else:
+                                admitted_ids.append(outcome["setup_id"])
+                        summary.update(pool_admitted=len(admitted_ids), pool_admitted_ids=admitted_ids,
+                                       pool_rejected=rejected)
                     conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_cycle_summary',?)",
                                  (json.dumps(summary),))
                 if decisions or outcomes:
