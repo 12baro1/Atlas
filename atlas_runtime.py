@@ -1265,8 +1265,11 @@ class AtlasRuntime:
                 telemetry["common_filter_rejected"] += max(0, raw - passed)
                 for model in diagnostics.get("killzone_models") or []:
                     counts = telemetry.setdefault("killzone_models", {}).setdefault(
-                        model["model_id"], {"produced": 0, "rejected": 0, "selected": 0}
+                        model["model_id"], {"produced": 0, "rejected": 0, "selected": 0, "waiting": 0}
                     )
+                    if model["status"] == "WAIT_5M":
+                        counts["waiting"] = counts.get("waiting", 0) + 1
+                        continue
                     counts["produced"] += 1
                     counts["selected"] += int(bool(model.get("selected")))
                     counts["rejected"] += int(model["status"].startswith(("REJECTED", "BLOCKED")))
