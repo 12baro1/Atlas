@@ -362,3 +362,8 @@ Veri akışı, alt modeller ve ölçüm sınırlamaları
 When enabled, closed 15m candles determine session levels and hypotheses; only qualified live hypotheses request up to 120 genuine closed Gate.io 5m bars using the bounded cache. A directional 5m local close-break with displacement and FVG/OB is required (a local-break proxy, not pivot CHoCH). Native SMC retains H4 CHoCH; Killzone does not require H4 or H1 alignment. Missing or stale 5m data yields WAIT_5M without blocking other strategies. All candidates use the same common risk filter and one-winner pool. Replay uses closed 5m history when available; execution fills remain simulated on 15m bars. Cached comparison needs genuine 5m history.
 
 Yeni Telegram sanal işlemlerinde ve iki backtest yürütücüsünde koruma stopu TP1 değil TP2 sonrasında girişe taşınır. Eski işlemlerde daha önce girişe taşınmış stop geri açılmaz.
+
+
+### SMC protected stops
+
+Normal SMC uses intact confirmed 15m/4h swings beyond the active POI or an explicitly confirmed sweep; Killzone uses the 5m/15m session event and intact swing structure. `ATLAS_SMC_MIN_STOP_ATR_MULTIPLIER=1.25` and `ATLAS_SMC_STOP_STRUCTURE_BUFFER_ATR=0.30` are configurable defaults; the common 0.75 ATR floor for other strategies is unchanged. The final stop cannot be tightened to improve RR. Changed SMC stop geometry is re-evaluated against real opposing targets, costs, risk and position size; absent structure or inadequate targets are rejected. Open virtual trades keep their recorded stop. These defaults require market backtesting.
