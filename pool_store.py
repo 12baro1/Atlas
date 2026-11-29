@@ -281,12 +281,12 @@ class PoolStore:
             predates_preference = (row["observed"] <= changed_at if requested_at is None
                                    else requested_at < changed_at)
             if muted or predates_preference:
-                return
+                return "TRACKING_MUTED" if muted else "TRACKING_PREFERENCE_CHANGED"
         stamp = (row["cutoff"], row["observed"])
         key = f"watch:{chat}:{symbol}"
         old = conn.execute("SELECT value FROM pool_meta WHERE key=?", (key,)).fetchone()
         if old and stamp < tuple(json.loads(old[0])):
-            return
+            return "NEWER_TRACKING_EVIDENCE"
         if not structure_only:
             conn.execute("INSERT OR REPLACE INTO pool_meta VALUES(?,?)", (key,json.dumps(stamp)))
         setup = row.get("setup")
@@ -303,7 +303,9 @@ class PoolStore:
                 return
         if structure_only:
             conn.execute("INSERT OR REPLACE INTO pool_meta VALUES(?,?)", (key,json.dumps(stamp)))
-        telegram_tracking.transition(conn, chat, symbol, revision, setup, announce=announce, user_requested=user_requested)
+        return telegram_tracking.transition(
+            conn, chat, symbol, revision, setup, announce=announce, user_requested=user_requested,
+        )
 
     def follow_analysis(self, chat, row):
         self.follow_delivered(chat, [row])
@@ -319,7 +321,7 @@ class PoolStore:
                                       (chat,symbol)).fetchone()
                 if not member:
                     continue
-                self._apply_observation(
+                block_reason = self._apply_observation(
                     conn, chat, member[0], row, announce=member[0]>0, requested_at=requested_at, user_requested=True
                 )
                 if not row.get("setup"):
@@ -341,13 +343,14 @@ class PoolStore:
                     revision, = conn.execute("SELECT revision FROM chat_follows WHERE chat=? AND symbol=?",
                                              (chat,symbol)).fetchone()
                     self._apply_observation(conn, chat, revision, newer, announce=True)
-                tracking_status[symbol] = conn.execute(
+                status = conn.execute(
                     "SELECT p.setup_id,p.state,t.muted FROM chat_follows f "
                     "LEFT JOIN chat_plans p USING(chat,symbol,revision) "
                     "LEFT JOIN chat_tracking_preferences t USING(chat,symbol) "
                     "WHERE f.chat=? AND f.symbol=?",
                     (chat, symbol),
                 ).fetchone()
+                tracking_status[symbol] = (*status, block_reason)
         return tracking_status
 
     def displayed_observations(self, setups):
