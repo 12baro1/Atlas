@@ -152,6 +152,7 @@ def _finalize_candidate_geometry(candidate, candle_sets, *, preserve_initial_sto
 
     # Detect pivots independently per timeframe; never concatenate intervals.
     swing_highs, swing_lows = [], []
+    intact_swing_highs, intact_swing_lows = [], []
     valid_structure_sets = 0
     for candle_set in candle_sets or []:
         sample = list(candle_set or [])[-120:]
@@ -159,41 +160,42 @@ def _finalize_candidate_geometry(candidate, candle_sets, *, preserve_initial_sto
         if any(not _valid_ohlc(item) for item in sample):
             continue
         valid_structure_sets += 1
-        for index in range(2, len(sample) - 2):
-            high = _value(sample[index], "high")
-            low = _value(sample[index], "low")
-            if high is None or low is None:
-                continue
-            left_highs = [_value(item, "high") for item in sample[index - 2:index]]
-            right_highs = [_value(item, "high") for item in sample[index + 1:index + 3]]
-            left_lows = [_value(item, "low") for item in sample[index - 2:index]]
-            right_lows = [_value(item, "low") for item in sample[index + 1:index + 3]]
-            if all(value is not None for value in left_highs + right_highs):
-                if high > max(left_highs + right_highs):
-                    swing_highs.append(high)
-            if all(value is not None for value in left_lows + right_lows):
-                if low < min(left_lows + right_lows):
-                    swing_lows.append(low)
+        highs = [_value(item, "high") for item in sample]
+        lows = [_value(item, "low") for item in sample]
+        later_high = max(highs[-2:], default=-math.inf)
+        later_low = min(lows[-2:], default=math.inf)
+        for index in range(len(sample) - 3, 1, -1):
+            high, low = highs[index], lows[index]
+            if high > max(highs[index - 2:index] + highs[index + 1:index + 3]):
+                swing_highs.append(high)
+                if high >= later_high:
+                    intact_swing_highs.append(high)
+            if low < min(lows[index - 2:index] + lows[index + 1:index + 3]):
+                swing_lows.append(low)
+                if low <= later_low:
+                    intact_swing_lows.append(low)
+            later_high = max(later_high, high)
+            later_low = min(later_low, low)
 
     if not valid_structure_sets:
         return "INVALID_OHLC_IN_STRUCTURE_DATA"
 
     buffer = atr * 0.05
     minimum_stop = atr * float(getattr(Config, "MIN_STOP_ATR_MULTIPLIER", 0.75))
-    if direction == "LONG":
-        invalidation = [value - buffer for value in swing_lows if value < entry]
+    invalidation = []
+    if preserve_initial_stop and abs(entry - initial_stop) >= minimum_stop:
+        # A confirmed SMC sweep already supplied its own structural invalidation.
+        structural_stop = initial_stop
+    elif direction == "LONG":
+        invalidation = [value - buffer for value in intact_swing_lows if value < entry]
         stops = [stop for stop in invalidation if stop > 0 and entry - stop >= minimum_stop]
         structural_stop = max(stops, default=None)
     else:
-        invalidation = [value + buffer for value in swing_highs if value > entry]
+        invalidation = [value + buffer for value in intact_swing_highs if value > entry]
         stops = [stop for stop in invalidation if stop - entry >= minimum_stop]
         structural_stop = min(stops, default=None)
-    if not invalidation:
-        return "NO_CONFIRMED_STOP_INVALIDATION"
     if structural_stop is None:
-        return "STOP_BELOW_ATR_FLOOR"
-    if preserve_initial_stop:
-        structural_stop = min(structural_stop, initial_stop) if direction == "LONG" else max(structural_stop, initial_stop)
+        return "STOP_BELOW_ATR_FLOOR" if invalidation else "NO_CONFIRMED_STOP_INVALIDATION"
 
     risk_distance = entry - structural_stop if direction == "LONG" else structural_stop - entry
     if not math.isfinite(risk_distance) or risk_distance <= 0:

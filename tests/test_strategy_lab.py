@@ -170,9 +170,15 @@ def test_plan_uses_real_swing_invalidation_and_three_opposing_liquidity_levels()
     short_highs = [201, 202, 203, 205, 203, 202, 204, 205, 208, 206, 205, 207, 208, 211, 209, 208, 207]
     short_lows = [199, 198, 199, 190, 197, 198, 196, 195, 185, 194, 195, 193, 192, 180, 193, 194, 195]
     short_candles = [Candle(200, high, low, 199) for high, low in zip(short_highs, short_lows)]
+    # The two closer highs were pierced. The remaining stop makes 190 too close.
+    assert _valid_plan("SHORT", 200, 202, 1, short_candles, "trend_pullback", 70) is None
+
+    short_lows[3] = 186
+    short_candles = [Candle(200, high, low, 199) for high, low in zip(short_highs, short_lows)]
     short_plan = _valid_plan("SHORT", 200, 202, 1, short_candles, "trend_pullback", 70)
 
     assert short_plan is not None
+    assert short_plan["stop_loss"] == pytest.approx(211.05)
     assert short_plan["tp3"] < short_plan["tp2"] < short_plan["tp1"] < 200 < short_plan["stop_loss"]
     assert short_plan["stop_model"] == "CONFIRMED_SWING_INVALIDATION_ATR_BUFFER"
     assert short_plan["target_model"] == "CONFIRMED_OPPOSING_SWING_LIQUIDITY"
@@ -726,6 +732,29 @@ def test_raw_geometry_chooses_nearest_confirmed_stop_that_meets_atr_floor(direct
     assert _finalize_candidate_geometry(raw, [candles], preserve_initial_stop=True) == (
         "INSUFFICIENT_OPPOSING_SWING_TARGETS:2/3"
     )
+
+
+@pytest.mark.parametrize("direction", ["LONG", "SHORT"])
+@pytest.mark.parametrize("breached", [False, True])
+def test_raw_geometry_excludes_pivots_crossed_by_a_later_wick(direction, breached):
+    from strategy_lab import _finalize_candidate_geometry, _raw_candidate
+
+    highs = [102, 103, 110, 103, 102, 103, 112, 103, 102, 103, 114, 103, 102]
+    lows = [99.8] * len(highs)
+    lows[2], lows[8] = 97.0, 99.0
+    if breached:
+        lows[-1] = 98.5  # A wick breaks the near pivot while the close recovers.
+    expected_stop = 96.95 if breached else 98.95
+    initial_stop = 99.5
+    if direction == "SHORT":
+        highs, lows = [200 - low for low in lows], [200 - high for high in highs]
+        expected_stop = 200 - expected_stop
+        initial_stop = 200 - initial_stop
+    candles = [Candle(100, high, low, 100) for high, low in zip(highs, lows)]
+    raw = _raw_candidate(direction, 100, initial_stop, 1, "trend_pullback", 75)
+
+    assert _finalize_candidate_geometry(raw, [candles]) is None
+    assert raw["stop_loss"] == pytest.approx(expected_stop)
 
 
 def test_common_filter_rejects_targets_that_collapse_to_same_exchange_price(monkeypatch):
