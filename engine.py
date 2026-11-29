@@ -528,7 +528,8 @@ class AtlasEngine:
         selected = strategy_report.get("selected")
         if isinstance(selected, dict):
             selected_risk = dict(selected.get("risk_plan") or {})
-            selected_entry = dict(execution_state.get("entry") or {})
+            model = selected.get("model_id")
+            selected_entry = {} if model else dict(execution_state.get("entry") or {})
             selected_entry.update({
                 "valid": True,
                 "direction": selected["direction"],
@@ -548,7 +549,18 @@ class AtlasEngine:
                     "market_context": list(selected.get("market_context") or [strategy_report.get("regime", {}).get("label", "UNKNOWN")]),
                 },
             })
-            if selected.get("strategy_id") != "smc":
+            if model:
+                low, high = selected["killzone_poi"]
+                selected_entry.update(
+                    poi_zone={"low": low, "high": high}, model_id=model,
+                    poi_source=selected["killzone"]["poi_source"], requires_pullback=True,
+                )
+                execution_state["confirmation"] = {
+                    "confirmed": True, "direction": selected["direction"],
+                    "reason": selected["killzone"]["confirmation"],
+                    "execution_advisory": "LIMIT_ENTRY_WAITING",
+                }
+            elif selected.get("strategy_id") != "smc":
                 selected_entry.pop("poi_zone", None)
             selected_risk.update({
                 "entry": selected["entry"], "stop_loss": selected["stop_loss"],

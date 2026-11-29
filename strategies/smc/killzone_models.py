@@ -166,6 +166,7 @@ def candidates(analysis, data, context):
                                  "model": MODEL_NAMES[model],
                                  "liquidity": f"{level['source']} {level['side']}",
                                  "liquidity_state": level["state"], "level_id": level["level_id"],
-                                 "confirmation": f"15m {source} · {method}", "session_start_ms": context["session_start_ms"]},
+                                 "confirmation": f"15m {source} · {method}", "poi_source": source,
+                                 "session_start_ms": context["session_start_ms"]},
                 }
                 break
