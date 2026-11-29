@@ -255,3 +255,35 @@ def test_killzone_pool_metadata_survives_sqlite_restart_without_migrating_old_pl
         assert reopened.get_setup(setup.setup_id) is not None
     finally:
         reopened.stop()
+
+
+def test_5m_request_only_when_a_15m_model_exists(monkeypatch):
+    from strategies.smc.strategy import generate_killzone
+    from unittest.mock import Mock
+    import data_engine
+
+    data, smc = smc_snapshot()
+    five = data.pop("5m")
+    data["killzone_live_5m"] = True
+    fetch = Mock(return_value=five)
+    monkeypatch.setattr(data_engine, "fetch_candles", fetch)
+    context = smc["analysis"]["killzone"]
+    context["active"] = False
+    assert generate_killzone(smc, data) == ([], [])
+    fetch.assert_not_called()
+    context["active"] = True
+    plans, diagnostics = generate_killzone(smc, data)
+    fetch.assert_called_once_with(data["symbol"], "5m", 120)
+    assert plans
+    assert all(plan["killzone"]["entry_timeframe"] == "5m" for plan in plans)
+
+
+def test_killzone_replay_only_contains_closed_5m_bars():
+    from timing import replay_candle_window
+    data, _ = smc_snapshot()
+    stamp = data["15m"][-1].time + BAR_MS
+    data["5m"].append(candle(stamp))
+    snapshot = replay_candle_window(data, len(data["15m"])-1)
+    assert snapshot["5m"][-1].time == stamp-300_000
+    assert all(bar.time + 300_000 <= stamp for bar in snapshot["5m"])
+    assert not snapshot.get("killzone_live_5m")
