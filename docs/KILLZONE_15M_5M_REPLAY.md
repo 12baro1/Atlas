@@ -81,8 +81,8 @@ stopla birlikte bu denetimi geçemedi.
 
 Her iki ayarda da iki seçimin biri NY Lunch sırasında, diğeri seans
 dışında geldi. Yalnızca seans dışındaki BNB işlemi gerçekleşti. IS'te
-bir işlem, OOS'ta sıfır işlem oluştu. Walk-forward test dilimlerinin
-hiçbirinde işlem gerçekleşmedi. Örneklem kârlılık çıkarımı için yetersiz.
+bir işlem, OOS'ta sıfır işlem oluştu. Walk-forward testinde aynı BNB
+işlemi ilk dilimde gerçekleşti. Örneklem kârlılık çıkarımı için yetersiz.
 
 Beş paralel sembol sürecinde sembol başına medyan CPU analiz süresi
 kapalıyken 423–722 ms, açıkken 398–713 ms oldu. En yüksek süreç RSS
