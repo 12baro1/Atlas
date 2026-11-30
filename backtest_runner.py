@@ -29,19 +29,23 @@ def _num(value, digits=4):
         return None
     if not math.isfinite(number):
         return None
-    return round(number, digits)
+    return number if digits is None else round(number, digits)
+
+
+def _price(value):
+    return _num(value, digits=None)
 
 
 def _tps(targets):
     """targets: dict ya da [tp1, tp2, tp3] liste. (tp1, tp2, tp3) döndürür."""
     if isinstance(targets, dict):
         return (
-            _num(targets.get("tp1")),
-            _num(targets.get("tp2")),
-            _num(targets.get("tp3")),
+            _price(targets.get("tp1")),
+            _price(targets.get("tp2")),
+            _price(targets.get("tp3")),
         )
     if isinstance(targets, (list, tuple)):
-        values = [_num(t) for t in targets]
+        values = [_price(t) for t in targets]
         while len(values) < 3:
             values.append(None)
         return values[0], values[1], values[2]
@@ -51,8 +55,8 @@ def _tps(targets):
 def simulate_trade(entry, stop_loss, targets, future_candles, direction="LONG", round_trip_cost_rate=0.002, max_holding_bars=None):
     """Simulate one full exit; optionally close at the shared max-holding horizon."""
     direction = (direction or "LONG").upper()
-    entry = _num(entry)
-    stop = _num(stop_loss)
+    entry = _price(entry)
+    stop = _price(stop_loss)
     tp1, tp2, tp3 = _tps(targets)
     levels = [(level_no, target) for level_no, target in enumerate((tp1, tp2, tp3), start=1) if target is not None]
     if entry is None or stop is None or not future_candles or not levels:
@@ -66,14 +70,14 @@ def simulate_trade(entry, stop_loss, targets, future_candles, direction="LONG", 
     simulation_bars = bars[:horizon] if horizon is not None else bars
     for offset, candle in enumerate(simulation_bars):
         low, high = candle.low, candle.high
-        opened = _num(getattr(candle, "open", None))
+        opened = _price(getattr(candle, "open", None))
         if is_long:
             if low <= stop:
                 gap = opened is not None and opened <= stop
                 exit_price = opened if gap else stop
                 realized_r = (exit_price - entry) / risk_distance
                 gap_distance = max(0.0, stop - exit_price) if gap else 0.0
-                return {"result": "LOSS", "tp": 0, "net_rr": _num(realized_r), "exit_reason": "STOP", "exit_offset": offset, "exit_price": exit_price, "stop_gap": gap, "stop_gap_distance": _num(gap_distance), "stop_gap_r": _num(gap_distance / risk_distance)}
+                return {"result": "LOSS", "tp": 0, "net_rr": _num(realized_r), "exit_reason": "STOP", "exit_offset": offset, "exit_price": exit_price, "stop_gap": gap, "stop_gap_distance": _price(gap_distance), "stop_gap_r": _num(gap_distance / risk_distance)}
             for level_no, target in levels:
                 if high >= target:
                     rr = abs(target - entry) / risk_distance
@@ -84,14 +88,14 @@ def simulate_trade(entry, stop_loss, targets, future_candles, direction="LONG", 
                 exit_price = opened if gap else stop
                 realized_r = (entry - exit_price) / risk_distance
                 gap_distance = max(0.0, exit_price - stop) if gap else 0.0
-                return {"result": "LOSS", "tp": 0, "net_rr": _num(realized_r), "exit_reason": "STOP", "exit_offset": offset, "exit_price": exit_price, "stop_gap": gap, "stop_gap_distance": _num(gap_distance), "stop_gap_r": _num(gap_distance / risk_distance)}
+                return {"result": "LOSS", "tp": 0, "net_rr": _num(realized_r), "exit_reason": "STOP", "exit_offset": offset, "exit_price": exit_price, "stop_gap": gap, "stop_gap_distance": _price(gap_distance), "stop_gap_r": _num(gap_distance / risk_distance)}
             for level_no, target in levels:
                 if low <= target:
                     rr = abs(entry - target) / risk_distance
                     return {"result": "WIN", "tp": level_no, "net_rr": _num(rr), "exit_reason": f"TP{level_no}", "exit_offset": offset, "exit_price": target, "stop_gap": False, "stop_gap_distance": 0.0, "stop_gap_r": 0.0}
     if horizon is not None and len(simulation_bars) >= horizon:
         last = simulation_bars[-1]
-        exit_price = _num(last.close)
+        exit_price = _price(last.close)
         if exit_price is not None:
             realized_r = (exit_price - entry) / risk_distance if is_long else (entry - exit_price) / risk_distance
             return {"result": "WIN" if realized_r > 0 else "LOSS", "tp": 0, "net_rr": _num(realized_r), "exit_reason": "TIME_EXIT", "exit_offset": len(simulation_bars) - 1, "exit_price": exit_price, "stop_gap": False, "stop_gap_distance": 0.0, "stop_gap_r": 0.0}
@@ -127,8 +131,8 @@ def simulate_trade_partial(
     fiyatı kullanılır.
     """
     direction = (direction or "LONG").upper()
-    entry = _num(entry)
-    stop = _num(stop_loss)
+    entry = _price(entry)
+    stop = _price(stop_loss)
     tp1, tp2, tp3 = _tps(targets)
     levels = [(i, tp) for i, tp in enumerate([tp1, tp2, tp3], start=1) if tp is not None]
     if entry is None or stop is None or not future_candles or not levels:
@@ -177,11 +181,12 @@ def simulate_trade_partial(
     tp_by_level = dict(levels)
     hit_levels = set()
     reached_order = []
+    position_reductions = []
 
     for candle_offset, candle in enumerate(simulation_candles):
-        low = _num(candle.low)
-        high = _num(candle.high)
-        opened = _num(getattr(candle, "open", None))
+        low = _price(candle.low)
+        high = _price(candle.high)
+        opened = _price(getattr(candle, "open", None))
         if low is None or high is None:
             continue
 
@@ -243,6 +248,7 @@ def simulate_trade_partial(
             exit_notional += weight * tp_price
             hit_levels.add(level_no)
             reached_order.append(level_no)
+            position_reductions.append((candle_offset, weight))
 
             stop_moved_this_target = level_no == break_even_target
             if stop_moved_this_target:
@@ -287,7 +293,7 @@ def simulate_trade_partial(
         if horizon is None or len(simulation_candles) < horizon:
             return {"result": "OPEN", "tp": 0, "net_rr": 0.0}
         last_candle = simulation_candles[-1]
-        last_close = _num(getattr(last_candle, "close", None))
+        last_close = _price(getattr(last_candle, "close", None))
         if last_close is None:
             return {"result": "OPEN", "tp": 0, "net_rr": 0.0}
         remaining = 1.0 - closed_frac
@@ -305,12 +311,13 @@ def simulate_trade_partial(
         "tp": reached_tp,
         "net_rr": _num(realized_rr, 4),
         "levels": list(reached_order),
+        "position_reductions": position_reductions,
         "exit_reason": exit_reason,
         "exit_offset": exit_offset,
-        "exit_price": _num(exit_price),
-        "average_exit": _num(exit_notional / max(closed_frac, 1e-12)),
+        "exit_price": _price(exit_price),
+        "average_exit": _price(exit_notional / max(closed_frac, 1e-12)),
         "stop_gap": stop_gap,
-        "stop_gap_distance": _num(stop_gap_distance),
+        "stop_gap_distance": _price(stop_gap_distance),
         "stop_gap_r": _num(stop_gap_r),
     }
 
@@ -325,7 +332,7 @@ def market_fallback_check(opened, planned_entry, stop, tp1, direction, risk=None
         return False, 0.0, "invalid_geometry"
     distance = abs(opened - planned_entry)
     distance_pct = distance / opened if opened > 0 else float("inf")
-    atr = _num((risk or {}).get("atr"))
+    atr = _price((risk or {}).get("atr"))
     distance_atr = distance / atr if atr and atr > 0 else None
     max_pct = float(getattr(Config, "MAX_MARKET_ENTRY_DISTANCE_PERCENT", 0.003))
     max_atr = float(getattr(Config, "MAX_MARKET_ENTRY_DISTANCE_ATR", 0.35))
@@ -361,17 +368,17 @@ def rebase_remaining_targets(risk, direction, candle, tp_weights=None,
     if not isinstance(current_weights, dict):
         current_weights = tp_weights if isinstance(tp_weights, dict) else {}
     targets = [
-        (index, _num(risk.get(f"tp{index}")), current_weights.get(f"tp{index}", 1.0))
+        (index, _price(risk.get(f"tp{index}")), current_weights.get(f"tp{index}", 1.0))
         for index in range(1, 4)
-        if _num(risk.get(f"tp{index}")) is not None
+        if _price(risk.get(f"tp{index}")) is not None
     ]
     if not targets:
         return False, "no_structural_targets"
-    close = _num(getattr(candle, "close", None))
-    high = _num(getattr(candle, "high", None))
-    low = _num(getattr(candle, "low", None))
-    entry = _num(risk.get("entry"))
-    stop = _num(risk.get("stop_loss"))
+    close = _price(getattr(candle, "close", None))
+    high = _price(getattr(candle, "high", None))
+    low = _price(getattr(candle, "low", None))
+    entry = _price(risk.get("entry"))
+    stop = _price(risk.get("stop_loss"))
     if None in (close, high, low, entry, stop):
         return False, "incomplete_levels"
     remaining = []
@@ -798,11 +805,11 @@ class BacktestRunner:
         if direction not in {"LONG", "SHORT"}:
             return None
         zone = entry.get("poi_zone") if isinstance(entry.get("poi_zone"), dict) else {}
-        low = _num(zone.get("low"), digits=8)
-        high = _num(zone.get("high"), digits=8)
+        low = _price(zone.get("low"))
+        high = _price(zone.get("high"))
         candidate_id = str(entry.get("setup_candidate_id") or "").strip()
         source = str(entry.get("poi_source") or "").upper()
-        stop = _num(risk.get("stop_loss"), digits=8)
+        stop = _price(risk.get("stop_loss"))
         if candidate_id and low is not None and high is not None:
             return (direction, candidate_id, source, low, high)
         if low is not None and high is not None:
@@ -885,12 +892,12 @@ class BacktestRunner:
         market_fallback_used = False
         if entry_type == "MARKET":
             fill_index = entry_index
-            entry_price = _num(candles[fill_index].open)
+            entry_price = _price(candles[fill_index].open)
             if entry_price is None:
                 self.invalid_candidates += 1
                 return None
         else:
-            limit_price = _num(planned_entry)
+            limit_price = _price(planned_entry)
             if limit_price is None:
                 self.invalid_candidates += 1
                 return None
@@ -903,7 +910,7 @@ class BacktestRunner:
                 signal_candle = candles[signal_index]
                 target_hit_before_order = any(
                     (signal_candle.high >= target if is_long else signal_candle.low <= target)
-                    for target in (_num(risk.get("tp1")), _num(risk.get("tp2")), _num(risk.get("tp3")))
+                    for target in (_price(risk.get("tp1")), _price(risk.get("tp2")), _price(risk.get("tp3")))
                     if target is not None
                 )
                 if target_hit_before_order:
@@ -921,7 +928,7 @@ class BacktestRunner:
             expiry_index = min(len(candles), entry_index + self.limit_expiry_bars)
             for candidate_index in range(entry_index, expiry_index):
                 candle = candles[candidate_index]
-                opened = _num(candle.open)
+                opened = _price(candle.open)
                 if opened is None:
                     continue
                 gap_fill = (opened <= limit_price) if is_long else (opened >= limit_price)
@@ -930,7 +937,7 @@ class BacktestRunner:
                 # candle range: the open is known before any later target touch.
                 if not touched:
                     fallback_ok, fallback_net_rr, fallback_reason = self._market_fallback_check(
-                        opened, limit_price, _num(stop), _num(risk.get("tp1")), signal_dir, risk
+                        opened, limit_price, _price(stop), _price(risk.get("tp1")), signal_dir, risk
                     )
                     if fallback_ok:
                         entry_price = opened
@@ -946,7 +953,7 @@ class BacktestRunner:
 
                 target_already_hit = any(
                     (candle.high >= target if is_long else candle.low <= target)
-                    for target in (_num(risk.get("tp1")), _num(risk.get("tp2")), _num(risk.get("tp3")))
+                    for target in (_price(risk.get("tp1")), _price(risk.get("tp2")), _price(risk.get("tp3")))
                     if target is not None
                 )
                 if target_already_hit and not touched:
@@ -991,11 +998,11 @@ class BacktestRunner:
                 self.unfilled_limit_direction_counts[signal_dir] = self.unfilled_limit_direction_counts.get(signal_dir, 0) + 1
                 return None
 
-        stop = _num(stop)
+        stop = _price(stop)
         if stop is None:
             self.invalid_candidates += 1
             return None
-        tps = [_num(risk.get("tp1")), _num(risk.get("tp2")), _num(risk.get("tp3"))]
+        tps = [_price(risk.get("tp1")), _price(risk.get("tp2")), _price(risk.get("tp3"))]
         valid_tps = [target for target in tps if target is not None]
         if signal_dir == "LONG":
             if stop >= entry_price or any(target <= entry_price for target in valid_tps):
@@ -1090,7 +1097,7 @@ class BacktestRunner:
         else:
             cost_parts = realized_trade_cost(
                 entry_price=entry_price,
-                exit_price=_num(outcome.get("exit_price")) or entry_price,
+                exit_price=_price(outcome.get("exit_price")) or entry_price,
                 entry_type=entry_type,
                 exit_reason=outcome.get("exit_reason"),
                 targets=tps,
@@ -1117,6 +1124,8 @@ class BacktestRunner:
             int(candles[exit_index].time) + 15 * 60 * 1000 if exit_index is not None and exit_index < len(candles) else int(candles[fill_index].time),
             candles=candles[fill_index:exit_index + 1] if exit_index is not None and exit_index < len(candles) else [candles[fill_index]],
             funding_records=funding_records or (), timeframe_ms=15 * 60 * 1000,
+            position_reductions=[(int(candles[outcome_start_index + offset].time) + 900_000, weight)
+                                 for offset, weight in outcome.get("position_reductions", ())],
         )
         funding_pnl_r = funding_result["funding_pnl_r"]
         funding_cost_r = funding_result["funding_cost_r"]
@@ -1189,15 +1198,15 @@ class BacktestRunner:
                 or analysis.get("entry_source")
                 or "UNKNOWN"
             ) if isinstance(analysis.get("entry") or {}, dict) else "UNKNOWN",
-            "planned_entry": _num(planned_entry),
+            "planned_entry": _price(planned_entry),
             "direction": signal_dir,
             "entry": entry_price,
             "stop_loss": stop,
-            "initial_risk_distance": _num(risk_distance),
+            "initial_risk_distance": _price(risk_distance),
             "tps": tps,
-            "exit_price": _num(outcome.get("exit_price")),
+            "exit_price": _price(outcome.get("exit_price")),
             "stop_gap": bool(outcome.get("stop_gap", False)),
-            "stop_gap_distance": _num(outcome.get("stop_gap_distance", 0.0)),
+            "stop_gap_distance": _price(outcome.get("stop_gap_distance", 0.0)),
             "stop_gap_r": _num(outcome.get("stop_gap_r", 0.0)),
             "mtf_context": {
                 key: (analysis.get("mtf") or {}).get(key)

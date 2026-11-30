@@ -276,6 +276,8 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         direction, entry, risk, entry_time_ms, exit_time_ms,
         candles=future_candles[:full_exit_index + 1],
         funding_records=funding_events, timeframe_ms=TF_PERIOD_MS[execution_timeframe],
+        position_reductions=[(_closed_at(simulation_candles[offset], execution_timeframe), weight)
+                             for offset, weight in outcome.get("position_reductions", ())],
     )
     funding_pnl = funding["funding_pnl_r"]
     cost_r = trading_cost_r + funding["funding_cost_r"]
@@ -286,8 +288,8 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         "funding_pnl_r": round(funding_pnl, 8), "funding_cost_r": funding["funding_cost_r"],
         "funding_events_charged": funding["charged_events"],
         "cost_r": round(cost_r, 8), "net_r": round(net_r, 8),
-        "entry": round(entry, 10), "entry_type": entry_type,
-        "stop_loss": round(stop, 10), "average_exit": outcome.get("average_exit"),
+        "entry": entry, "entry_type": entry_type,
+        "stop_loss": stop, "average_exit": outcome.get("average_exit"),
         "target_rebased_after_pre_fill_touch": bool(plan_state.get("target_rebased_after_pre_fill_touch")),
         "exit_reason": outcome.get("exit_reason"),
         "fill_time_ms": entry_time_ms, "fill_offset": fill_index,
@@ -295,7 +297,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         "bars_until_exit": full_exit_index + 1, "closed_at_ms": exit_time_ms,
         "cost_model_id": (
             f"shared_fill_partial{weight_label}_maker{maker_fee:.6f}_taker{taker_fee:.6f}_"
-            f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v4_be_tp2"
+            f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v5_open_size_be_tp2"
             + ("_published_limit" if verified_limit else "")
         ),
     }

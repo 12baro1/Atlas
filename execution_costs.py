@@ -164,12 +164,13 @@ def realized_trade_cost(entry_price, exit_price, entry_type, exit_reason,
 
 
 def adverse_funding_cost_r(direction, entry_price, risk_distance, entry_time_ms, exit_time_ms,
-                           candles=(), funding_records=(), timeframe_ms=900_000):
+                           candles=(), funding_records=(), timeframe_ms=900_000, position_reductions=()):
     """Return conservative adverse funding cash flow in initial-risk R units.
 
     Positive funding is paid by longs; negative funding is paid by shorts.
     Funding credits are ignored. Settlement mark uses the close of the candle
     containing the settlement timestamp, matching the strategy replay model.
+    Reductions apply only once their candle closed strictly before settlement.
     """
     side = str(direction or "").upper()
     entry = _price(entry_price)
@@ -204,7 +205,9 @@ def adverse_funding_cost_r(direction, entry_price, risk_distance, entry_time_ms,
             if candle_start <= timestamp <= candle_start + duration and math.isfinite(candle_close) and candle_close > 0:
                 mark = candle_close
                 break
-        cashflow_r = (-1.0 if side == "LONG" else 1.0) * rate * mark / risk
+        remaining = max(0.0, 1.0 - sum(weight for closed_at, weight in position_reductions
+                                       if closed_at < timestamp))
+        cashflow_r = (-1.0 if side == "LONG" else 1.0) * rate * mark / risk * remaining
         if cashflow_r < 0:
             funding_pnl_r += cashflow_r
             charged_events += 1
