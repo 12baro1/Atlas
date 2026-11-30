@@ -52,6 +52,11 @@ def generate(data, regime):
         direction = "SHORT"
     else:
         return None
+    regime_label = str((regime or {}).get("label") or "").upper()
+    trend = str((regime or {}).get("trend") or "").upper()
+    opposing_trend = "BEARISH" if direction == "LONG" else "BULLISH"
+    if regime_label == "TREND" and trend == opposing_trend:
+        return None
     entry = _current_price(data)
     vwap = _vwap(candles[-20:])
     if entry is None or vwap is None:
@@ -66,9 +71,7 @@ def generate(data, regime):
             return None
     extremity = max(0.0, 42.0 - rsi) if direction == "LONG" else max(0.0, rsi - 58.0)
     strength = min(88.0, 65.0 + min(extremity * 0.5, 12.0) + min(abs(close - prev_close) / atr * 4.0, 8.0))
-    # Regime is supporting context: the native Bollinger re-entry and RSI
-    # reversal remain mandatory, while trending markets reduce conviction.
-    regime_label = str((regime or {}).get("label") or "").upper()
+    # A trend-aligned pullback still needs the full re-entry confirmation.
     if regime_label not in {"RANGE", "TRANSITION"}:
         strength = max(0.0, strength - 12.0)
     elif regime_label == "TRANSITION" and float((regime or {}).get("adx") or 0.0) > 20.0:
@@ -79,7 +82,7 @@ def generate(data, regime):
     if plan:
         rejection_wick = quality["lower_wick_ratio"] if direction == "LONG" else quality["upper_wick_ratio"]
         plan["reasons"] = [
-            "15m Bollinger outside-close re-entry in a classified range regime",
+            f"15m Bollinger outside-close re-entry, 4H regime {regime_label or 'UNKNOWN'}",
             f"RSI14={rsi:.1f} turning from {previous_rsi:.1f}",
             f"VWAP deviation={vwap_distance_atr:.2f} ATR with mean-side confirmation",
             f"Rejection wick={rejection_wick:.2f}; close-location={quality['close_location']:.2f}",

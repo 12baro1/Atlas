@@ -1,8 +1,8 @@
 """Historical replay for the five independent Atlas setup strategies.
 
-Signals are evaluated only on closed candles. Market candidates enter at the
-next 15m open; limits fill only on touch, with gap-through fills treated as
-marketable limits. Intrabar stop/target ambiguity is resolved stop-first.
+Signals are evaluated only on closed candles. The strategy replay uses the
+first future open for MARKET and a verified price touch for LIMIT. The
+legacy simulation contract remains available for comparing prior reports.
 """
 from __future__ import annotations
 
@@ -86,8 +86,8 @@ def _directional_r(direction, entry, exit_price, risk):
 def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee=0.0005,
                        spread_rate=0.0002, slippage_rate=0.0003, max_bars=32,
                        limit_expiry_bars=8, funding_events=(), signal_candle=None,
-                       execution_timeframe="15m"):
-    """Replay a selected plan through the same fill/exit/cost contract as SMC backtest."""
+                       execution_timeframe="15m", verified_limit=False, execution_diagnostics=None):
+    """Replay with published LIMIT levels when verified execution is requested."""
     direction = str(candidate.get("direction") or "").upper()
     if direction not in {"LONG", "SHORT"} or not future_candles:
         return None
@@ -115,7 +115,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         "tp1": candidate.get("tp1"), "tp2": candidate.get("tp2"), "tp3": candidate.get("tp3"),
         "target_rebased_weights": dict(tp_weights) if isinstance(tp_weights, dict) else {},
     }
-    if planned_type == "LIMIT" and signal_candle is not None:
+    if planned_type == "LIMIT" and not verified_limit and signal_candle is not None:
         signal_target_hit = any(
             (float(signal_candle.high) >= target if direction == "LONG" else float(signal_candle.low) <= target)
             for target in targets
@@ -136,9 +136,26 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         fill_index = None
         for candidate_index, candidate_candle in enumerate(future_candles[:max(1, int(limit_expiry_bars))]):
             candidate_open = float(candidate_candle.open)
-            marketable = (direction == "LONG" and candidate_open <= planned_entry) or (direction == "SHORT" and candidate_open >= planned_entry)
-            touched = (float(candidate_candle.low) <= planned_entry) if direction == "LONG" else (float(candidate_candle.high) >= planned_entry)
-            if marketable:
+            low, high = float(candidate_candle.low), float(candidate_candle.high)
+            marketable = candidate_open <= planned_entry if direction == "LONG" else candidate_open >= planned_entry
+            touched = low <= planned_entry if direction == "LONG" else high >= planned_entry
+            at_open = candidate_open == planned_entry
+            if verified_limit:
+                if marketable and not at_open:
+                    # The open was already through the published level. A
+                    # coarser candle alone cannot prove the entry order.
+                    if execution_diagnostics is not None:
+                        execution_diagnostics["reason"] = "LIMIT_LEVEL_SKIPPED"
+                    return None
+                if not low <= planned_entry <= high:
+                    continue
+                exit_touched = (low <= stop or high >= targets[0] if direction == "LONG"
+                                else high >= stop or low <= targets[0])
+                if not at_open and exit_touched:
+                    if execution_diagnostics is not None:
+                        execution_diagnostics["reason"] = "LIMIT_ENTRY_EXIT_ORDER_UNVERIFIED"
+                    return None
+            if marketable and not verified_limit:
                 fill_index = candidate_index
                 fill_candle = candidate_candle
                 fill_open = candidate_open
@@ -155,7 +172,11 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                 entry = planned_entry
                 entry_type = "LIMIT"
                 fill_stop_hit = (float(fill_candle.low) <= stop) if direction == "LONG" else (float(fill_candle.high) >= stop)
-                if fill_stop_hit:
+                if verified_limit and at_open:
+                    simulation_start_offset = candidate_index
+                    simulation_candles = future_candles[candidate_index:candidate_index + max_bars]
+                    simulation_horizon = max_bars
+                elif fill_stop_hit:
                     simulation_start_offset = candidate_index
                     simulation_candles = future_candles[candidate_index:candidate_index + 1]
                     simulation_horizon = 1
@@ -164,6 +185,8 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                     simulation_candles = future_candles[candidate_index + 1:candidate_index + max_bars]
                     simulation_horizon = max(1, max_bars - 1)
                 break
+            if verified_limit:
+                continue
             fallback_ok, _, _ = market_fallback_check(
                 candidate_open, planned_entry, stop, targets[0], direction,
                 {"atr": candidate.get("atr")}, maker_fee_rate=maker_fee,
@@ -225,7 +248,6 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     if risk <= 0 or not simulation_candles:
         return None
 
-    tp_weights = candidate.get("partial_exit_weights") or _configured_partial_tp_weights()
     outcome = simulate_trade_partial(
         entry=entry, stop_loss=stop, targets=targets,
         future_candles=simulation_candles, direction=direction,
@@ -274,6 +296,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         "cost_model_id": (
             f"shared_fill_partial{weight_label}_maker{maker_fee:.6f}_taker{taker_fee:.6f}_"
             f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v4_be_tp2"
+            + ("_published_limit" if verified_limit else "")
         ),
     }
 
@@ -301,7 +324,7 @@ def _summarize(rows):
     }
 
 
-def _replay_selected(candidate, history, index, *, max_bars, limit_expiry_bars, **costs):
+def _replay_selected(candidate, history, index, *, max_bars, limit_expiry_bars, verified_limit=True, **costs):
     """Simulate from the first future bar, keeping time budgets equal across TFs."""
     bars = history["15m"]
     if micro := history.get("5m"):
@@ -313,12 +336,14 @@ def _replay_selected(candidate, history, index, *, max_bars, limit_expiry_bars, 
             return None
         return simulate_candidate(candidate, future, max_bars=max_bars * 3,
                                   limit_expiry_bars=limit_expiry_bars * 3,
-                                  signal_candle=bars[index], execution_timeframe="5m", **costs)
+                                  signal_candle=bars[index], execution_timeframe="5m",
+                                  verified_limit=verified_limit, **costs)
     if candidate.get("model_id"):
         return None
     future = bars[index + 1:index + 1 + max_bars + limit_expiry_bars]
     return simulate_candidate(candidate, future, max_bars=max_bars,
-                              limit_expiry_bars=limit_expiry_bars, signal_candle=bars[index], **costs)
+                              limit_expiry_bars=limit_expiry_bars, signal_candle=bars[index],
+                              verified_limit=verified_limit, **costs)
 
 
 
@@ -465,6 +490,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
     all_outcomes = defaultdict(list)
     pipeline_metrics = {strategy_id: _empty_pipeline_metrics() for strategy_id in STRATEGY_IDS}
     active_until = -1
+    unresolved_execution = defaultdict(int)
     calls = 0
     for index in range(300, len(candles) - 1, max(1, int(step))):
         decision_ms = _closed_at(candles[index], "15m")
@@ -493,8 +519,9 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         if not isinstance(candidate, dict) or decision_ms <= active_until:
             continue
         strategy_id = candidate["strategy_id"]
+        execution_diagnostics = {}
         outcome = _replay_selected(
-            candidate, history, index,
+            candidate, history, index, execution_diagnostics=execution_diagnostics,
             maker_fee=maker_fee, taker_fee=taker_fee,
             spread_rate=spread_rate, slippage_rate=slippage_rate,
             max_bars=max_holding_bars,
@@ -502,6 +529,8 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             funding_events=history.get("funding_records") or [],
         )
         if outcome is None:
+            if reason := execution_diagnostics.get("reason"):
+                unresolved_execution[reason] += 1
             continue
         fill_time = int(outcome["fill_time_ms"])
         split = "is" if fill_time < is_cutoff else "oos"
@@ -568,6 +597,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
                 "as unbiased standalone strategy profitability."
             ),
         },
+        "unresolved_execution": dict(unresolved_execution),
         "performance_records": journal.performance_snapshot(
             symbol=symbol,
             source_revision=revision,
@@ -646,6 +676,7 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
                                         selected=0, rejected={}) for model in MODEL_NAMES}
             regimes = defaultdict(int)
             errors, busy_until = 0, -1
+            unresolved_execution = defaultdict(int)
             request_before = request_metrics().count
             rss_before = rss()
             for index in indices:
@@ -684,8 +715,11 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
                 session_counts[zone] += 1
                 if decision_ms <= busy_until:
                     continue
-                trade = _replay_selected(selected, history, index,
+                execution_diagnostics = {}
+                trade = _replay_selected(selected, history, index, execution_diagnostics=execution_diagnostics,
                                          max_bars=max_holding_bars, limit_expiry_bars=limit_expiry_bars)
+                if reason := execution_diagnostics.get("reason"):
+                    unresolved_execution[reason] += 1
                 if trade:
                     busy_until = int(trade["closed_at_ms"])
                     trades.append(dict(trade, session=zone, model=model, split=split, regime=regime))
@@ -711,6 +745,7 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
                     for model, counts in model_funnel.items()
                 },
                 "analysis_by_regime": dict(regimes),
+                "unresolved_execution": dict(unresolved_execution),
                 "outside_session": {"setups": session_counts["OFF_SESSION"],
                                     **_summarize([item for item in trades if item["session"] == "OFF_SESSION"])},
                 "walk_forward": _walk_forward_summary(trades, start, end),

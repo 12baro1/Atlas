@@ -240,11 +240,22 @@ def test_mean_reversion_specialist_disagreement_does_not_block_setup():
     }
 
 
-def test_mean_reversion_non_range_is_advisory():
+def test_mean_reversion_blocks_only_the_opposite_established_trend():
     data = _mean_reversion_data()
-    candidate = mean_reversion_generate(data, {"label": "TREND"})
-    assert candidate is not None
-    assert candidate["status"] == "RAW_SETUP"
+    candidate = mean_reversion_generate(data, {"label": "TREND", "trend": "BULLISH"})
+    assert candidate is not None and candidate["direction"] == "LONG"
+    assert mean_reversion_generate(data, {"label": "TREND", "trend": "BEARISH"}) is None
+    assert mean_reversion_generate(data, {"label": "TRANSITION", "trend": "BEARISH"}) is not None
+
+    mirrored = []
+    for bar in data["15m"]:
+        mirrored.append(Candle(bar.time, 200 - bar.open, 200 - bar.low, 200 - bar.high,
+                               200 - bar.close, bar.volume))
+    short_data = dict(data, **{"15m": mirrored})
+    short_data["current_price"] = mirrored[-1].close
+    short = mean_reversion_generate(short_data, {"label": "TREND", "trend": "BEARISH"})
+    assert short is not None and short["direction"] == "SHORT"
+    assert mean_reversion_generate(short_data, {"label": "TREND", "trend": "BULLISH"}) is None
 
 
 # ---------------------------------------------------------------------------

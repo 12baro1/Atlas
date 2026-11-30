@@ -454,8 +454,8 @@ def _setup_diagnostic(strategy_id, data, regime, smc_result=None):
             checks.append("CONDITION_NOT_MET: 20-candle close breakout, median-or-lower bandwidth compression, >=1.15x median relative volume and decisive breakout candle anatomy were not all present.")
     elif strategy_id == "mean_reversion":
         checks.append(history("15m", 25))
-        if regime.get("label") not in {"RANGE", "TRANSITION"} or (regime.get("label") == "TRANSITION" and float(regime.get("adx") or 0.0) > 20.0):
-            checks.append(f"REGIME_MISMATCH: mean reversion requires RANGE or low-ADX TRANSITION (ADX<=20); current regime is {regime.get('label')} with ADX={regime.get('adx')}.")
+        if regime.get("label") == "TREND" and regime.get("trend") in {"BULLISH", "BEARISH"}:
+            checks.append(f"REGIME_CONTEXT: mean reversion cannot enter against the established 4H {regime['trend']} trend.")
         if len(candles("15m")) >= 25 and _atr(candles("15m")) and _bollinger(_series(candles("15m"))) and _rsi(_series(candles("15m"))) is not None:
             checks.append("CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.")
     elif strategy_id == "liquidation_cascade":
@@ -996,6 +996,12 @@ class SevenStrategyLab:
                 decision=None,
             )
 
+        book = (data.get("shared_market_evidence") or {}).get("orderbook") or {}
+        spread = book.get("spread_pct") if isinstance(book, dict) else None
+        observed_spread_rate = None
+        if isinstance(spread, (int, float)) and math.isfinite(spread) and spread >= 0 and book.get("state") == "FRESH":
+            observed_spread_rate = max(float(Config.STOP_SPREAD_BUFFER_RATE), spread / 100)
+
         eligible = []
         smc_geometries = set()
         session_events = set()
@@ -1086,11 +1092,7 @@ class SevenStrategyLab:
             _ensure_observed_atr(candidate, data)
             candidate["_market_maker_fee_rate"] = data.get("maker_fee_rate")
             candidate["_market_taker_fee_rate"] = data.get("taker_fee_rate")
-            if model_id:
-                book = (data.get("shared_market_evidence") or {}).get("orderbook") or {}
-                spread = book.get("spread_pct")
-                if book.get("state") == "FRESH" and isinstance(spread, (int, float)) and math.isfinite(spread):
-                    candidate["_market_spread_rate"] = max(float(Config.STOP_SPREAD_BUFFER_RATE), spread / 100)
+            candidate["_market_spread_rate"] = observed_spread_rate
             validation = _risk_validate_candidate(candidate)
             candidate.pop("_market_maker_fee_rate", None)
             candidate.pop("_market_taker_fee_rate", None)
