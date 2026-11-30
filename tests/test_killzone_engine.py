@@ -134,7 +134,7 @@ def test_killzone_candidate_uses_5m_without_h4_choch():
     assert report["diagnostics"]["specialist_count"] == 2
     selected = report["selected"]
     assert selected["strategy_id"] == "smc"
-    assert selected["model_id"] in {"SESSION_REVERSAL", "AMD"}
+    assert selected["model_id"] in {"SESSION_REVERSAL", "AMD", "JUDAS_SWING"}
     assert selected["stop_loss"] < 97
     assert selected["tp1"] == 113
     assert selected["supporting_event_ids"][0] == "sweep"
@@ -196,8 +196,8 @@ def test_specialized_models_require_their_own_sequences():
     assert {"JUDAS_SWING", "AMD"} <= reversal
     slow = [*bars[:-2], candle(bars[-2].time, h=101, low=97, c=100.2),
             candle(bars[-1].time, h=101, low=99, c=100.4)]
-    slow_reclaim = {item[0] for item in _model_matches(ctx, dict(event, state="RECLAIMED"),
-                                                      slow, 18, "LONG", 1, analysis)}
+    reclaimed = dict(event, state="RECLAIMED", excursion_ms=slow[-2].time)
+    slow_reclaim = {item[0] for item in _model_matches(ctx, reclaimed, slow, 19, "LONG", 1, analysis)}
     assert "LIQUIDITY_SWEEP_RECLAIM" in slow_reclaim and "AMD" not in slow_reclaim
 
     ctx.update(silver="SB_TEST", silver_start_ms=bars[-2].time, silver_end_ms=bars[-1].time + BAR_MS)
@@ -384,7 +384,7 @@ def test_killzone_retries_another_confirmed_5m_zone(monkeypatch, rejection):
     data, smc = smc_snapshot()
     match = killzone_models._model_matches
     monkeypatch.setattr(killzone_models, "_model_matches",
-                        lambda *args: [item for item in match(*args) if item[0] == "SESSION_REVERSAL"])
+                        lambda *args, **kw: [item for item in match(*args, **kw) if item[0] == "SESSION_REVERSAL"])
     monkeypatch.setattr(killzone_models, "_poi_candidates", lambda *args: iter([
         ("FVG", 27, 102.7, 102.9, "latest-fvg"),
         ("OB", 26, 101.1, 101.5, "older-ob"),
@@ -423,3 +423,124 @@ def test_eth_short_gap_touch_does_not_validate_the_session_retest():
     for bar in (touch, returns_to_level_only, close_inside_zone):
         assert not _retests_poi(bar, -1, 1810.3, 1781.73, 1796.53, level_tolerance=3)
     assert _retests_poi(valid_rejection, -1, 1810.3, 1781.73, 1796.53, level_tolerance=3)
+
+
+def test_new_sweep_gets_fresh_event_and_its_own_wick():
+    rows = [
+        (0, 100, 102, 90, 100, 1),
+        (BAR_MS, 100, 102, 99, 100, 1),
+        (2 * BAR_MS, 100, 102, 97, 100, 1),
+    ]
+    state, event_at, historical_wick, excursion, active_wick = _liquidity_state(98, "LOW", rows, 0, True)
+    assert (state, event_at, historical_wick, excursion, active_wick) == (
+        "SWEPT", 3 * BAR_MS, 90, 2 * BAR_MS, 97,
+    )
+
+
+def test_judas_checks_sweep_time_and_silver_checks_its_own_window():
+    data, smc = smc_snapshot()
+    analysis, bars = smc["analysis"], data["15m"]
+    context = analysis["killzone"]
+    sweep = dict(context["levels"][0], excursion_ms=bars[-2].time)
+
+    def models():
+        return {x[0] for x in _model_matches(context, sweep, bars, 18, "LONG", 1, analysis)}
+
+    context["session_start_ms"] = bars[-2].time - 4 * BAR_MS
+    assert "JUDAS_SWING" not in models()
+    context["session_start_ms"] += BAR_MS
+    assert "JUDAS_SWING" in models()
+
+    context.update(silver="SB_TEST", silver_start_ms=bars[-1].time, silver_end_ms=bars[-1].time + BAR_MS)
+    assert "SILVER_BULLET" not in models()
+    context["silver_start_ms"] -= BAR_MS
+    assert "SILVER_BULLET" in models()
+
+
+def test_session_range_breakout_uses_latest_related_range_and_expansion_uses_the_body():
+    data, smc = smc_snapshot()
+    analysis, bars = smc["analysis"], data["15m"]
+    context = analysis["killzone"]
+    level = dict(context["levels"][0], state="BREAKOUT", price=100.6)
+
+    def models(series, *, latest=True):
+        return {x[0] for x in _model_matches(context, level, series, 18, "LONG", 1, analysis,
+                                              latest_reference=latest)}
+
+    assert {"SESSION_RANGE_BREAKOUT", "VOLATILITY_EXPANSION"} <= models(bars)
+    assert "SESSION_RANGE_BREAKOUT" not in models(bars, latest=False)
+    weak_body = [*bars[:-1], candle(bars[-1].time, o=102.9, h=103.5, low=100.5, c=103)]
+    assert "SESSION_RANGE_BREAKOUT" in models(weak_body)
+    assert "VOLATILITY_EXPANSION" not in models(weak_body)
+
+
+@pytest.mark.parametrize("model", ["SESSION_REVERSAL", "JUDAS_SWING", "AMD", "SILVER_BULLET"])
+def test_reversal_models_require_the_sweep_in_closed_5m_data(model):
+    from strategies.smc.killzone_models import confirm_opportunity, five_minute_context, scan_opportunities
+
+    data, smc = smc_snapshot()
+    analysis = smc["analysis"]
+    context = analysis["killzone"]
+    context.update(silver="SB_TEST", silver_start_ms=data["15m"][-2].time, silver_end_ms=context["as_of_ms"])
+    opportunity = next(item for item in scan_opportunities(analysis, data, context) if item["model_id"] == model)
+    micro, _ = five_minute_context(data, context["as_of_ms"])
+    assert confirm_opportunity(opportunity, micro, context, data)[0]
+
+    bars, *rest = micro
+    without_sweep = [*bars]
+    without_sweep[-6] = candle(bars[-6].time, h=100.5, low=99.8, c=100.3)
+    assert confirm_opportunity(opportunity, (without_sweep, *rest), context, data) == (
+        [], "KILLZONE_5M_SWEEP_MISSING",
+    )
+
+    # Keep the 15m hypothesis but replace the 5m break with one preceding the sweep.
+    atr, pivots, events, zones = rest
+    earlier = [dict(events[-1], break_index=len(bars) - 7)]
+    assert confirm_opportunity(opportunity, (bars, atr, pivots, earlier, zones), context, data) == (
+        [], "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING",
+    )
+
+
+@pytest.mark.parametrize("model", ["SESSION_CONTINUATION", "SESSION_RANGE_BREAKOUT", "VOLATILITY_EXPANSION"])
+def test_breakout_models_discard_structure_from_before_acceptance_failed(model):
+    from strategies.smc.killzone_models import confirm_opportunity, five_minute_context, scan_opportunities
+
+    data, smc = smc_snapshot()
+    analysis = smc["analysis"]
+    context = analysis["killzone"]
+    context["levels"][0].update(state="BREAKOUT", side="HIGH", price=101.2)
+    opportunity = next(item for item in scan_opportunities(analysis, data, context) if item["model_id"] == model)
+    micro, _ = five_minute_context(data, context["as_of_ms"])
+    bars, *rest = micro
+    if model != "SESSION_CONTINUATION":
+        assert confirm_opportunity(opportunity, micro, context, data)[0]
+    interrupted = [*bars]
+    interrupted[-2] = candle(bars[-2].time, o=102.7, c=100.5)
+    assert confirm_opportunity(opportunity, (interrupted, *rest), context, data) == (
+        [], "KILLZONE_5M_BREAKOUT_NOT_ACCEPTED",
+    )
+    interrupted[-3] = candle(bars[-3].time, o=102.7, c=100.5)
+    interrupted[-2] = bars[-2]
+    assert confirm_opportunity(opportunity, (interrupted, *rest), context, data) == (
+        [], "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING",
+    )
+
+
+def test_multibar_reclaim_requires_a_later_rejection_from_the_entry_zone():
+    from strategies.smc.killzone_models import confirm_opportunity, five_minute_context, scan_opportunities
+
+    data, smc = smc_snapshot()
+    analysis = smc["analysis"]
+    context = analysis["killzone"]
+    level = context["levels"][0]
+    level.update(state="RECLAIMED", event_ms=context["as_of_ms"], excursion_ms=data["15m"][-2].time)
+    opportunity = next(item for item in scan_opportunities(analysis, data, context)
+                       if item["model_id"] == "LIQUIDITY_SWEEP_RECLAIM")
+    micro, _ = five_minute_context(data, context["as_of_ms"])
+    assert confirm_opportunity(opportunity, micro, context, data)[0]
+    bars, *rest = micro
+    no_retest = [*bars[:-2], *(candle(bar.time, o=102.7, h=103.2, low=102.1, c=103)
+                                for bar in bars[-2:])]
+    assert confirm_opportunity(opportunity, (no_retest, *rest), context, data) == (
+        [], "KILLZONE_5M_RETEST_UNCONFIRMED",
+    )

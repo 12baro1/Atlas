@@ -108,10 +108,26 @@ untouched completed levels remain visible outside active windows.
 Each proposal is a conditional LIMIT inside a valid directional 5M FVG or
 OB. The model sees 5M bars closed by the last closed 15M bar. It uses a
 directional swing break and 5M displacement. Continuation can use BOS.
-Its retest must overlap the confirmed 5M entry zone, revisit the broken
-session level within 0.25 5M ATR, and close beyond the zone in the breakout
-direction. The retest candle must close after both the break and the zone
-formation. The 1H and 4H structure and OTE contribute as advisory evidence. Native
+Breakout models use two successive 5M closes on the breakout side.
+An invalidating close resets the eligible 5M structure. Reversal models
+require an observed 5M sweep, reclaim and a directional structural break
+in that order. Displacement must occur near that structural break. A
+fresh 15M excursion has its own start and wick. Liquidity diagnostics
+also retain the historical extreme.
+
+| Killzone model | Required model evidence |
+| --- | --- |
+| Session Reversal | A relevant session level, reclaim and a directional structural break |
+| Session Continuation | Accepted breakout, retest within 0.25 5M ATR of the broken level and rejection beyond the established POI |
+| Judas Swing | A false move within the first session hour, measured from the initial sweep |
+| AMD | Compression before the sweep and a directional 15M candle closing beyond the accumulation range |
+| Session Range Breakout | Accepted breakout of the latest completed related session range |
+| Liquidity Sweep & Reclaim | A multi-bar reclaim and a subsequent 5M rejection from the established POI |
+| Volatility Expansion | A large directional body and expanded 15M range on the same breakout-side candle |
+| ICT Silver Bullet | Excursion, 5M structure break and FVG formation inside its own window, with eligible session liquidity as a target |
+
+Continuation and Sweep & Reclaim tests use a closed retest candle after
+both the break and POI formation. The 1H and 4H structure and OTE contribute as advisory evidence. Native
 SMC continues to require its existing 4H CHoCH and directional POI.
 Sweep wicks, accepted breakout levels, 5M pivots and POI edges anchor
 stops. Tick rounding and both observed ATRs protect the stop floor.
