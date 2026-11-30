@@ -46,3 +46,15 @@ def test_funding_uses_strict_entry_and_inclusive_exit_time_bounds():
     )
     assert result["charged_events"] == 2
     assert result["funding_cost_r"] == 0.0205
+
+
+def test_partial_exit_in_an_unclosed_settlement_candle_is_not_assumed():
+    result = adverse_funding_cost_r(
+        "LONG", 100, 10, 100, 1_000,
+        timeframe_ms=200,
+        funding_records=[{"timestamp": 500, "value": 0.001}, {"timestamp": 800, "value": 0.001}],
+        position_reductions=[(500, 0.5)],
+    )
+    # Exposure is still uncertain at the first boundary and halved at the second.
+    assert result["funding_cost_r"] == 0.015
+    assert result["charged_events"] == 2

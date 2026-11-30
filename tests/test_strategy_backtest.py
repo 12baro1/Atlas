@@ -529,3 +529,31 @@ def test_legacy_replay_keeps_rebased_exit_weights():
     )
     assert result["target_rebased_after_pre_fill_touch"] is True
     assert result["gross_r"] == 0.0
+
+
+def test_execution_keeps_subcent_prices_and_candle_ranges_unrounded():
+    plan = {"direction": "LONG", "entry_type": "LIMIT", "entry": 0.07342, "stop_loss": 0.07337,
+            "tp1": 0.07350, "tp2": 0.07354, "tp3": 0.07359,
+            "partial_exit_weights": {"tp1": 1.0, "tp2": 0.0, "tp3": 0.0}}
+    bars = [Bar(0.07342, 0.07346, 0.07338, 0.07345),
+            Bar(0.07345, 0.07350, 0.07343, 0.07350, time=1_700_000_300_000)]
+    result = simulate_candidate(plan, bars, verified_limit=True, execution_timeframe="5m",
+                                maker_fee=0, taker_fee=0, spread_rate=0, slippage_rate=0)
+    assert result["exit_reason"] == "TP1"
+    assert result["entry"] == 0.07342
+    assert result["stop_loss"] == 0.07337
+    assert result["gross_r"] == 1.6
+
+
+def test_funding_uses_the_remaining_size_after_a_confirmed_partial_exit():
+    stamp = 1_700_000_000_000
+    plan = candidate()
+    plan["partial_exit_weights"] = {"tp1": 0.5, "tp2": 0.3, "tp3": 0.2}
+    bars = [Bar(100, 103, 99, 103, time=stamp),
+            Bar(103, 103, 99, 100, time=stamp + 300_000),
+            Bar(100, 101, 97.8, 98, time=stamp + 600_000)]
+    result = simulate_candidate(plan, bars, execution_timeframe="5m",
+                                maker_fee=0, taker_fee=0, spread_rate=0, slippage_rate=0,
+                                funding_events=[{"timestamp": stamp + 450_000, "value": 0.001}])
+    assert result["exit_reason"] == "TRAILING_STOP"
+    assert result["funding_cost_r"] == 0.025
