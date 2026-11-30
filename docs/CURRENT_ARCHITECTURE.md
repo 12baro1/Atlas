@@ -108,7 +108,10 @@ untouched completed levels remain visible outside active windows.
 Each proposal is a conditional LIMIT inside a valid directional 5M FVG or
 OB. The model sees 5M bars closed by the last closed 15M bar. It uses a
 directional swing break and 5M displacement. Continuation can use BOS.
-The 1H and 4H structure and OTE contribute as advisory evidence. Native
+Its retest must overlap the confirmed 5M entry zone, revisit the broken
+session level within 0.25 5M ATR, and close beyond the zone in the breakout
+direction. The retest candle must close after both the break and the zone
+formation. The 1H and 4H structure and OTE contribute as advisory evidence. Native
 SMC continues to require its existing 4H CHoCH and directional POI.
 Sweep wicks, accepted breakout levels, 5M pivots and POI edges anchor
 stops. Tick rounding and both observed ATRs protect the stop floor.
