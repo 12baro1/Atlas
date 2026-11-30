@@ -853,3 +853,22 @@ def test_market_preflight_rejects_top_candidate_before_final_choice(monkeypatch)
     blocked = next(row for row in result["diagnostics"]["strategies"] if row["strategy_id"] == "trend_pullback")
     assert blocked["status"] == "BLOCKED_ENTRY_PREFLIGHT"
     assert blocked["rejection_reasons"] == ["MARKET_1M_HISTORY_GAP"]
+
+
+@pytest.mark.parametrize("evidence_state,passes", [("FRESH", False), ("STALE", True)])
+def test_shared_risk_uses_fresh_observed_spread_for_native_strategies(monkeypatch, evidence_state, passes):
+    import strategy_lab
+
+    raw = strategy_lab._raw_candidate("LONG", 100.0, 98.0, 1.0, "trend_pullback", 75.0)
+    raw.update(stop_loss=98.0, tp1=104.0, tp2=108.0, tp3=112.0)
+    monkeypatch.setattr(strategy_lab, "_trend_pullback", lambda data: dict(raw))
+
+    report = SevenStrategyLab().analyze({
+        "symbol": "BTC/USDT:USDT",
+        "current_price": 100.0,
+        "shared_market_evidence": {"orderbook": {"state": evidence_state, "spread_pct": 2.0}},
+    })
+    trend = next(row for row in report["strategies"] if row["strategy_id"] == "trend_pullback")
+    assert (trend["status"] == "SELECTED") is passes
+    if not passes:
+        assert "cost" in trend["rejection_reasons"][0].lower()

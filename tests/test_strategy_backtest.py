@@ -475,4 +475,57 @@ def test_killzone_replay_starts_at_next_5m_open_and_never_falls_back_to_15m(monk
     args, kwargs = simulator.call_args
     assert args[1][0].time == start + 900_000
     assert kwargs == {"max_bars": 12, "limit_expiry_bars": 6, "signal_candle": decision_bar,
-                      "execution_timeframe": "5m"}
+                      "execution_timeframe": "5m", "verified_limit": True}
+
+
+def test_verified_limit_does_not_convert_a_nearby_open_to_market():
+    plan = candidate(entry_type="LIMIT")
+    plan.update(tp1=106, tp2=108, tp3=110, atr=1)
+    bars = [Bar(100.1, 110.1, 100.05, 109.9)]
+    assert simulate_candidate(plan, bars)["entry_type"] == "MARKET_FALLBACK"
+    assert simulate_candidate(plan, bars, verified_limit=True) is None
+
+
+def test_verified_limit_marks_gap_and_same_bar_entry_exit_as_unresolved():
+    plan = candidate(entry_type="LIMIT")
+    for bar, reason in (
+        (Bar(99, 99.5, 97.5, 98), "LIMIT_LEVEL_SKIPPED"),
+        (Bar(100.4, 103, 99.5, 102.5), "LIMIT_ENTRY_EXIT_ORDER_UNVERIFIED"),
+        (Bar(100.4, 100.8, 97.5, 98.5), "LIMIT_ENTRY_EXIT_ORDER_UNVERIFIED"),
+    ):
+        diagnostics = {}
+        assert simulate_candidate(plan, [bar], verified_limit=True, execution_diagnostics=diagnostics) is None
+        assert diagnostics["reason"] == reason
+
+
+def test_verified_limit_uses_published_targets_even_if_touched_before_entry():
+    plan = candidate(entry_type="LIMIT")
+    bars = [
+        Bar(104.1, 105.5, 103.5, 105.0),
+        Bar(101, 101.5, 99.5, 101, time=1_700_000_900_000),
+        Bar(101, 102.6, 100.5, 102.5, time=1_700_001_800_000),
+        Bar(101, 101.8, 97.5, 98, time=1_700_002_700_000),
+    ]
+    result = simulate_candidate(
+        plan, bars, verified_limit=True,
+        maker_fee=0, taker_fee=0, spread_rate=0, slippage_rate=0,
+    )
+    assert result["entry"] == 100
+    assert result["fill_offset"] == 1
+    assert result["entry_type"] == "LIMIT"
+    assert result["target_rebased_after_pre_fill_touch"] is False
+    assert result["exit_reason"] == "TRAILING_STOP"
+    assert result["gross_r"] == 0.125
+
+
+def test_legacy_replay_keeps_rebased_exit_weights():
+    plan = candidate(entry_type="LIMIT")
+    plan.update(tp1=105, tp2=106, tp3=112, partial_exit_weights={"tp1": 0.6, "tp2": 0.1, "tp3": 0.3})
+    bars = [Bar(101, 101.5, 99.5, 101), Bar(102, 106.1, 101, 105),
+            Bar(101, 102, 97.5, 98)]
+    result = simulate_candidate(
+        plan, bars, signal_candle=Bar(102, 105.5, 101, 104),
+        maker_fee=0, taker_fee=0, spread_rate=0, slippage_rate=0,
+    )
+    assert result["target_rebased_after_pre_fill_touch"] is True
+    assert result["gross_r"] == 0.0
