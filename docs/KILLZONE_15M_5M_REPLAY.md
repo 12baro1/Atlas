@@ -115,3 +115,26 @@ anlarında görülebileceği için seçim sayısı benzersiz işlem sayısını
 göstermez. ETH Session Continuation işlemi örneklem içi dönemde
 gerçekleşti ve −1,0866R ile kapandı. Örneklem dışında işlem gerçekleşmedi.
 Gerçekleşen tek Killzone işlemiyle model kârlılığı değerlendirilemez.
+
+## Session Continuation retest düzeltmesi
+
+17 Kasım 2026 saat 16.00 UTC kararında ETH SHORT için kırılan NY PM
+seviyesi 1.810,30'du. Saat 15.55'te açılan 5M mum, 1.781,73–1.796,53
+FVG aralığına ulaştı. Mumun en yükseği 1.786,69 ve kapanışı 1.784,51
+olduğu için kırılan seviye tekrar test edilmedi ve mum FVG altında
+kapanmadı. Önceki koşul bu teması retest sayıyordu. Fiyat sonraki
+mumlarda 1.796,53 LIMIT girişine, saat 23.05 UTC'de açılan mumda
+1.821,72 stop seviyesine ulaştı.
+
+Session Continuation için retest artık 5M kırılımı ve giriş bölgesi
+oluştuktan sonra gerçekleşir. Kapanmış mum giriş bölgesiyle kesişmeli,
+kırılan seans seviyesine 0,25 5M ATR içinde dönmeli ve bölgenin dışında
+kırılım yönünde kapanmalıdır. Sweep & Reclaim de retest için bölge
+oluştuktan sonraki kapanmış mumları kullanır.
+
+Aynı 180 karar anında 240 fırsat tespit edildi. 5M doğrulaması 29'dan
+24'e indi ve seçilen Killzone planlarının sayısı 8 kaldı. Dört Session
+Range Breakout, üç Judas Swing ve bir AMD seçildi. Hatalı ETH
+Continuation elendi. Aynı karar anında seçilen AMD planı LIMIT girişine
+ulaşmadı. Bu tekrarda Killzone işlemi gerçekleşmedi. Önceki koşulda
+işlem gören normal BNB planının −1,2724R sonucu tekrarlandı.

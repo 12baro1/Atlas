@@ -285,17 +285,37 @@ def test_5m_confirmation_excludes_future_ohlc():
     assert amended[0] == original[0] and amended[3] == original[3]
 
 
-def test_breakout_continuation_can_confirm_with_bos_and_no_higher_choch():
+def test_breakout_continuation_can_confirm_with_bos_and_no_higher_choch(monkeypatch):
     data, smc = smc_snapshot()
     smc["analysis"]["smc_h4_structure"] = []
     context = smc["analysis"]["killzone"]
     event = context["levels"][0]
-    event.update(state="BREAKOUT", side="HIGH", price=100.6)
+    event.update(state="BREAKOUT", side="HIGH", price=101.2)
+    # A shallow touch of the gap leaves the session level untested.
+    report = SevenStrategyLab().analyze(data, smc_result=smc)
+    assert any(row["reason"] == "KILLZONE_5M_RETEST_UNCONFIRMED"
+               for row in report["diagnostics"]["killzone_models"]
+               if row["model_id"] == "SESSION_CONTINUATION")
+
+    # This closed candle revisits the breakout within 5m ATR tolerance,
+    # overlaps the existing gap and rejects it in the breakout direction.
+    recross = data["5m"][-2]
+    data["5m"][-2] = candle(recross.time, o=102.7, h=103.2, low=101.1, c=103)
     report = SevenStrategyLab().analyze(data, smc_result=smc)
     continuation = [row for row in report["diagnostics"]["killzone_models"]
                     if row["model_id"] == "SESSION_CONTINUATION"]
     assert any(row["verified"] for row in continuation)
     assert "5m BOS" in report["selected"]["killzone"]["confirmation"]
+
+    from strategies.smc import killzone_models
+    # A zone formed after the retest cannot use it as confirmation.
+    monkeypatch.setattr(killzone_models, "_poi_candidates", lambda *args: iter([
+        ("FVG", len(data["5m"]) - 1, 101, 102, "new-gap"),
+    ]))
+    report = SevenStrategyLab().analyze(data, smc_result=smc)
+    assert any(row["reason"] == "KILLZONE_5M_RETEST_UNCONFIRMED"
+               for row in report["diagnostics"]["killzone_models"]
+               if row["model_id"] == "SESSION_CONTINUATION")
 
 
 def test_live_5m_fetch_uses_one_cached_request_per_candle(monkeypatch):
@@ -389,3 +409,17 @@ def test_killzone_retries_another_confirmed_5m_zone(monkeypatch, rejection):
     assert selected["estimated_net_rr"] >= Config.MINIMUM_NET_RR
     rows = [row for row in report["diagnostics"]["killzone_models"] if row["model_id"] == "SESSION_REVERSAL"]
     assert len(rows) == 1 and rows[0]["selected"]
+
+
+def test_eth_short_gap_touch_does_not_validate_the_session_retest():
+    from strategies.smc.killzone_models import _retests_poi
+
+    # The 2026-11-17 15:55 UTC candle touched the gap but neither reached
+    # the broken level nor closed below the gap.
+    touch = candle(0, o=1757.27, h=1786.69, low=1755.56, c=1784.51)
+    returns_to_level_only = candle(0, o=1805, h=1810.3, low=1798, c=1800)
+    close_inside_zone = candle(0, o=1808, h=1810.3, low=1785, c=1790)
+    valid_rejection = candle(0, o=1808, h=1810.3, low=1775, c=1780)
+    for bar in (touch, returns_to_level_only, close_inside_zone):
+        assert not _retests_poi(bar, -1, 1810.3, 1781.73, 1796.53, level_tolerance=3)
+    assert _retests_poi(valid_rejection, -1, 1810.3, 1781.73, 1796.53, level_tolerance=3)

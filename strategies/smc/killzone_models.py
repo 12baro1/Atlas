@@ -229,6 +229,17 @@ def target_structure(data, micro_bars, cutoff):
     return candle_sets, tails
 
 
+def _retests_poi(bar, sign, level, low, high, *, level_tolerance=None):
+    if bar.low > high or bar.high < low or sign * (bar.close - level) <= 0:
+        return False
+    if level_tolerance is None:
+        return True
+    # Continuation needs a test of the broken session level and a close
+    # beyond the POI in the breakout direction.
+    extreme, exit_edge = (bar.low, high) if sign > 0 else (bar.high, low)
+    return sign * (extreme - level) <= level_tolerance and sign * (bar.close - exit_edge) > 0
+
+
 def confirm_opportunity(opportunity, micro, context, data):
     """Return distinct 5m LIMIT entries, newest first, or a confirmation blocker."""
     bars, atr, pivots, events, zones = micro
@@ -269,6 +280,7 @@ def confirm_opportunity(opportunity, micro, context, data):
     pois = sorted(_poi_candidates(zones, direction, max(since, break_index - 1), len(bars) - 1),
                   key=lambda item: (item[1], item[0] == "FVG"), reverse=True)
     plans, seen = [], set()
+    failed_retest = False
     stop_atr = max(atr, _atr(data["15m"]) or atr)
     for source, formed, low, high, poi_event in pois:
         if model == "SILVER_BULLET" and (source != "FVG"
@@ -281,11 +293,12 @@ def confirm_opportunity(opportunity, micro, context, data):
             continue
         if opportunity["breakout"] and sign * (bars[-1].close - level["price"]) <= 0:
             return [], "KILLZONE_5M_BREAKOUT_ACCEPTANCE_LOST"
-        if model in _RETEST_MODELS and not any(
-            (bar.low <= high if sign > 0 else bar.high >= low)
-            and sign * (bar.close - level["price"]) > 0 for bar in bars[break_index + 1:]
-        ):
-            continue
+        if model in _RETEST_MODELS:
+            tolerance = 0.25 * atr if model == "SESSION_CONTINUATION" else None
+            if not any(_retests_poi(bar, sign, level["price"], low, high, level_tolerance=tolerance)
+                       for bar in bars[max(formed, break_index) + 1:]):
+                failed_retest = True
+                continue
         stop_details = structural_stop(direction, entry, low if sign > 0 else high, stop_atr,
                                        bars, data["15m"], confirmed_anchor=anchor)
         if not stop_details:
@@ -317,4 +330,6 @@ def confirm_opportunity(opportunity, micro, context, data):
                          "confirmation": f"15m {level['state']} · 5m {confirmed}, displacement, {source}",
                          "poi_source": source, "session_start_ms": context["session_start_ms"]},
         })
-    return plans, None if plans else "KILLZONE_5M_FRESH_ENTRY_POI_MISSING"
+    if plans:
+        return plans, None
+    return [], ("KILLZONE_5M_RETEST_UNCONFIRMED" if failed_retest else "KILLZONE_5M_FRESH_ENTRY_POI_MISSING")
