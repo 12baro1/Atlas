@@ -93,3 +93,25 @@ Canlı 5M istek gecikmesi bu süre ölçümünün dışındadır.
 
 `strategy_backtest.py --compare-killzone-cached` JSON çıktısı, sembol
 bazında seans, rejim, IS/OOS, walk-forward ve çalışma ölçümlerini verir.
+
+## Hedef ve giriş seçimi düzeltmesinin etkisi
+
+Aynı beş sembol ve 180 karar anı dört koşulda karşılaştırıldı. Üç yapısal
+hedef, TP1 için minimum 1,25R, ortak 2,0R net RR ve korumalı stop kuralları
+her koşulda aynı kaldı. Dört koşulda da 240 model fırsatı ve 29 kapalı 5M
+giriş doğrulaması kaydedildi.
+
+| Koşul | TP1 yetersiz kalan model fırsatı | Killzone planı seçilen karar | Gerçekleşen Killzone işlemi | Killzone net R |
+| --- | ---: | ---: | ---: | ---: |
+| PR #288 | 29 | 0 | 0 | — |
+| Yalnızca dokunulmuş ve süpürülmüş hedefleri ayıkla | 22 | 2 | 1 | −1,0866 |
+| Yalnızca alternatif 5M girişlerini dene | 16 | 2 | 0 | — |
+| İki düzeltme birlikte | 3 | 8 | 1 | −1,0866 |
+
+Birlikte çalışan sürüm Judas Swing'i üç, Session Range Breakout'u dört
+ve Session Continuation'ı bir karar anında seçti. Altı model fırsatında
+ortak net RR veya işlem maliyeti reddi kaydedildi. Aynı plan ardışık karar
+anlarında görülebileceği için seçim sayısı benzersiz işlem sayısını
+göstermez. ETH Session Continuation işlemi örneklem içi dönemde
+gerçekleşti ve −1,0866R ile kapandı. Örneklem dışında işlem gerçekleşmedi.
+Gerçekleşen tek Killzone işlemiyle model kârlılığı değerlendirilemez.
