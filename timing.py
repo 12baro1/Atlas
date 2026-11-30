@@ -48,6 +48,7 @@ def replay_candle_window(history, index):
         tf: closed_htf_candles(primary[:index + 1] if tf == "15m" else history.get(tf), close_ms, tf)
         for tf in TF_PERIOD_MS
     }
+    window["5m"] = window["5m"][-96:]
     window["snapshot_timestamp_ms"] = close_ms
     for key in ("smt_universe", "sector_peer_universe"):
         window[key] = {

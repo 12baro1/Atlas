@@ -34,7 +34,6 @@ from sector_universe import configured_sector_peers
 
 
 TIMEFRAME_DURATION_MS = {
-    "5m": 5 * 60 * 1000,
     "15m": 15 * 60 * 1000,
     "1h": 60 * 60 * 1000,
     "4h": 4 * 60 * 60 * 1000,
@@ -42,7 +41,6 @@ TIMEFRAME_DURATION_MS = {
     "1w": 7 * 24 * 60 * 60 * 1000,
 }
 BACKTEST_WARMUP_CANDLES = {
-    "5m": 96,
     "15m": 300,
     "1h": 1000,
     "4h": 1000,
@@ -66,7 +64,7 @@ def _load_cached_candles(symbol, timeframe, since_ms, now_ms):
     path = _cache_path(symbol, timeframe)
     if not os.path.exists(path):
         return None
-    duration_ms = TIMEFRAME_DURATION_MS.get(timeframe)
+    duration_ms = 300_000 if timeframe == "5m" else TIMEFRAME_DURATION_MS.get(timeframe)
     if duration_ms is None:
         return None
     try:
@@ -264,8 +262,25 @@ def _fetch_history(symbol, timeframe, since_ms, limit=1000):
         ordered.append(candle)
     return ordered
 
+def load_killzone_history(symbol, start_ms, end_ms, use_cache=True):
+    """Optional genuine Gate.io 5m history; never substitute live/synthetic data."""
+    start = max(0, int(start_ms) - 120 * 300_000)
+    cached = _load_cached_candles(symbol, "5m", start, end_ms) if use_cache else None
+    if cached and cached[0].time <= start + 600_000 and cached[-1].time + 300_000 >= end_ms - 600_000:
+        return cached
+    try:
+        bars = [bar for bar in _fetch_history(symbol, "5m", start, 1000)
+                if bar.time + 300_000 <= end_ms]
+        if use_cache and bars:
+            _save_cached_candles(symbol, "5m", bars)
+        return bars
+    except RuntimeError as exc:
+        logging.warning("Killzone 5m historical coverage unavailable: %s", exc)
+        return cached or []
+
+
 def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
-                    use_cache=True, include_killzone_5m=False):
+                    use_cache=True):
     """Load evaluation history, clamped to the market's actual listing date.
 
     Gerçek Gate.io OHLCV verisi CCXT üzerinden indirilir ve yerel cache'e
@@ -277,10 +292,7 @@ def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
         raise ValueError("Backtest days must be greater than zero")
     now = time.time() * 1000 if now_ms is None else float(now_ms)
     data = {"symbol": symbol}
-    timeframes = dict(TIMEFRAMES)
-    if include_killzone_5m:
-        timeframes["5m"] = 1000
-    for tf, limit in timeframes.items():
+    for tf, limit in TIMEFRAMES.items():
         history_days = _history_days_for_timeframe(days, tf)
         requested_since = now - int(history_days * 86_400_000)
         since = max(requested_since, listing_time_ms) if listing_time_ms else requested_since
@@ -327,6 +339,8 @@ def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
             len(candles),
             history_days,
         )
+    if Config.KILLZONE_ENABLED and data.get("15m"):
+        data["5m"] = load_killzone_history(symbol, data["15m"][0].time, now, use_cache)
     return data
 
 

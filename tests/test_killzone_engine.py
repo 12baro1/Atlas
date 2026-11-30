@@ -99,6 +99,7 @@ def test_liquidity_crossing_has_distinct_states(closes, state):
 def smc_snapshot():
     stamp = ms("2026-11-28T07:30")
     bars = [candle(stamp - 20 * BAR_MS + i * BAR_MS, h=100.3, low=99.7) for i in range(20)]
+    bars[-11] = candle(bars[-11].time, h=100.3, low=95)
     bars[-2] = candle(bars[-2].time, h=101, low=97, c=100.8)
     bars[-1] = candle(bars[-1].time, o=100.8, h=103.5, low=100.5, c=103)
     swept = {"state": "SWEPT", "event_ms": stamp - BAR_MS, "side": "LOW", "price": 98,

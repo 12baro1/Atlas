@@ -15,7 +15,7 @@ import math
 import time
 from collections import defaultdict
 
-from timing import replay_candle_window
+from timing import TF_PERIOD_MS, replay_candle_window
 from backtest import (
     TIMEFRAME_DURATION_MS,
     _disable_backtest_live_features,
@@ -39,7 +39,7 @@ ENTRY_TIMEFRAME_MS = TIMEFRAME_DURATION_MS["15m"]
 
 
 def _closed_at(candle, timeframe):
-    return int(candle.time) + TIMEFRAME_DURATION_MS[timeframe]
+    return int(candle.time) + TF_PERIOD_MS[timeframe]
 
 
 def _snapshot_at(history, index):
@@ -253,7 +253,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     funding = adverse_funding_cost_r(
         direction, entry, risk, entry_time_ms, exit_time_ms,
         candles=future_candles[:full_exit_index + 1],
-        funding_records=funding_events, timeframe_ms=TIMEFRAME_DURATION_MS[execution_timeframe],
+        funding_records=funding_events, timeframe_ms=TF_PERIOD_MS[execution_timeframe],
     )
     funding_pnl = funding["funding_pnl_r"]
     cost_r = trading_cost_r + funding["funding_cost_r"]
@@ -418,7 +418,6 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
                                 spread_rate=0.0002, slippage_rate=0.0003,
                                 persist_outcomes=False):
     _disable_backtest_live_features()
-    from config import Config
     now_ms = int(time.time() * 1000)
     try:
         listing_time_ms = _market_listing_time_ms(symbol)
@@ -428,8 +427,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             "%s listing tarihi doğrulanamadı; istenen geçmişin tamamı zorunlu: %s",
             symbol, exc,
         )
-    options = {"include_killzone_5m": True} if Config.KILLZONE_ENABLED else {}
-    history = load_historical(symbol, days=days, now_ms=now_ms, listing_time_ms=listing_time_ms, **options)
+    history = load_historical(symbol, days=days, now_ms=now_ms, listing_time_ms=listing_time_ms)
     _validate_backtest_history(history, symbol)
     _validate_backtest_coverage(
         history, symbol, days, now_ms, listing_time_ms=listing_time_ms
@@ -608,7 +606,7 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
     try:
         if cache_dir is not None:
             backtest.CACHE_DIR = cache_dir
-        history = {tf: backtest._load_cached_candles(symbol, tf, 0, now_ms) or [] for tf in TIMEFRAME_DURATION_MS}
+        history = {tf: backtest._load_cached_candles(symbol, tf, 0, now_ms) or [] for tf in TF_PERIOD_MS}
     finally:
         backtest.CACHE_DIR = previous_cache
     history["symbol"] = symbol

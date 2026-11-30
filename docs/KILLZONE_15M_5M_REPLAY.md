@@ -24,8 +24,9 @@ işlem ve giriş onayı içermez.
 | Volatility Expansion | 0 | 4 |
 | ICT Silver Bullet | 0 | 0 |
 
-## Yeni akış
+## Güncel main ile yeni akış
 
+Korumalı SMC stopunu içeren `729a78b` ile birleştirilen sürüm ölçüldü.
 Gate.io USDT perpetual BTC, ETH, BNB, SOL ve DOGE verileri kullanıldı.
 16–29 Kasım 2026 UTC aralığında her sembol için 36 karar kapanışı, her
 ayar için toplam **180 karar anı** değerlendirildi. Örneklemde 41 TREND,
@@ -46,32 +47,49 @@ sırasında canlı API isteği yapılmadı.
 | Session Continuation | 180 | 38 | 5 | 5 | 0 | 0 | — | — | — |
 | Judas Swing | 180 | 14 | 5 | 5 | 0 | 0 | — | — | — |
 | Power of Three / AMD | 180 | 3 | 3 | 3 | 0 | 0 | — | — | — |
-| Session Range Breakout | 180 | 32 | 5 | 5 | 1 | 1 | 100% | — | +0,3136 |
+| Session Range Breakout | 180 | 32 | 5 | 5 | 0 | 0 | — | — | — |
 | Liquidity Sweep & Reclaim | 180 | 35 | 0 | 0 | 0 | 0 | — | — | — |
 | Volatility Expansion | 180 | 9 | 6 | 6 | 0 | 0 | — | — | — |
 | ICT Silver Bullet | 180 | 75 | 0 | 0 | 0 | 0 | — | — | — |
 
 Ham setup, uygulanabilir 5M giriş, stop ve doğrulama kanıtı bulunan
 plandır. Hedef ve ortak risk kontrolleri bu aşamadan sonra uygulanır.
-Kazanç olup zarar gerçekleşmediğinde Profit Factor için payda sıfırdır.
+Bu örneklemde hiçbir Killzone işlemi gerçekleşmediği için model winrate,
+Profit Factor ve Net R sütunları boş gösterilir.
 
-| Model | 5M yön kırılımı yok | 5M giriş bölgesi yok | İlk yapısal hedef zayıf | Net RR veya stop maliyeti |
-| --- | ---: | ---: | ---: | ---: |
-| Session Reversal | 25 | 4 | 5 | 0 |
-| Session Continuation | 26 | 7 | 5 | 0 |
-| Judas Swing | 8 | 1 | 5 | 0 |
-| Power of Three / AMD | 0 | 0 | 3 | 0 |
-| Session Range Breakout | 25 | 2 | 2 | 2 |
-| Liquidity Sweep & Reclaim | 31 | 4 | 0 | 0 |
-| Volatility Expansion | 3 | 0 | 3 | 3 |
-| ICT Silver Bullet | 63 | 12 | 0 | 0 |
+| Model | 5M yön kırılımı yok | 5M giriş bölgesi yok | İlk yapısal hedef zayıf |
+| --- | ---: | ---: | ---: |
+| Session Reversal | 25 | 4 | 5 |
+| Session Continuation | 26 | 7 | 5 |
+| Judas Swing | 8 | 1 | 5 |
+| Power of Three / AMD | 0 | 0 | 3 |
+| Session Range Breakout | 25 | 2 | 5 |
+| Liquidity Sweep & Reclaim | 31 | 4 | 0 |
+| Volatility Expansion | 3 | 0 | 6 |
+| ICT Silver Bullet | 63 | 12 | 0 |
 
-Killzone kapalıyken üç setup seçildi, iki BNB işlemi gerçekleşti ve net
-sonuç −2,7156R oldu. Açıkken aynı BNB sonuçlarına bir BTC Session Range
-Breakout işlemi eklendi. Dört setup seçildi, üç işlem gerçekleşti ve net
-sonuç −2,4020R oldu. BTC işlemi IS'te ve ikinci walk-forward test diliminde
-yer aldı. Her iki ayarda OOS işlemi sıfır. Bu örneklem model kârlılığı
-veya sonraki işlemlerin isabeti hakkında çıkarım yapmak için yetersiz.
+240 model fırsatından 181'inde 5M yön kırılımı, 30'unda taze 5M giriş
+bölgesi eksikti. 5M'yi doğrulayan 29 planın tamamı ilk geçerli yapısal
+hedefin korumalı stop mesafesine göre yetersiz kalması nedeniyle elendi.
+Önceki denemede görülen BTC Session Range Breakout, güncel korumalı
+stopla birlikte bu denetimi geçemedi.
+
+| Ayar | Setup | İşlem | Winrate | Profit Factor | Net R | Maksimum düşüş |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Killzone kapalı | 2 | 1 | %0 | 0 | −1,2724 | 1,2724R |
+| Killzone açık | 2 | 1 | %0 | 0 | −1,2724 | 1,2724R |
+
+Her iki ayarda da iki seçimin biri NY Lunch sırasında, diğeri seans
+dışında geldi. Yalnızca seans dışındaki BNB işlemi gerçekleşti. IS'te
+bir işlem, OOS'ta sıfır işlem oluştu. Walk-forward test dilimlerinin
+hiçbirinde işlem gerçekleşmedi. Örneklem kârlılık çıkarımı için yetersiz.
+
+Beş paralel sembol sürecinde sembol başına medyan CPU analiz süresi
+kapalıyken 423–722 ms, açıkken 398–713 ms oldu. En yüksek süreç RSS
+ölçümü sırasıyla yaklaşık 121 ve 122 MiB idi. İki ayar aynı süreçte
+sırayla çalıştığı için bu değerler süreç tepe ölçümleridir. Tarihçe
+önbellekten okundu ve iki ayarda da sıfır canlı API isteği yapıldı.
+Canlı 5M istek gecikmesi bu süre ölçümünün dışındadır.
 
 `strategy_backtest.py --compare-killzone-cached` JSON çıktısı, sembol
 bazında seans, rejim, IS/OOS, walk-forward ve çalışma ölçümlerini verir.

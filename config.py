@@ -109,6 +109,9 @@ class Config:
     ATR_PERIOD = 14
     # Stops remain anchored beyond POI/OTE invalidation. A too-tight structure is rejected, never silently widened.
     MIN_STOP_ATR_MULTIPLIER = float(_env_or_rc("ATLAS_MIN_STOP_ATR_MULTIPLIER", "0.75"))
+    # SMC-only policy; other strategies retain their shared floor.
+    SMC_MIN_STOP_ATR_MULTIPLIER = float(_env_or_rc("ATLAS_SMC_MIN_STOP_ATR_MULTIPLIER", "1.25"))
+    SMC_STOP_STRUCTURE_BUFFER_ATR = float(_env_or_rc("ATLAS_SMC_STOP_STRUCTURE_BUFFER_ATR", "0.30"))
     # Require structural stop distance to exceed estimated round-trip friction.
     MIN_STOP_COST_MULTIPLIER = float(_env_or_rc("ATLAS_MIN_STOP_COST_MULTIPLIER", "2.0"))
     # A stop whose modeled round-trip execution friction exceeds this share of 1R is not executable.
@@ -443,6 +446,8 @@ class Config:
         cls.MIN_STOP_ATR_MULTIPLIER = float(
             _env_or_rc("ATLAS_MIN_STOP_ATR_MULTIPLIER", str(cls.MIN_STOP_ATR_MULTIPLIER))
         )
+        cls.SMC_MIN_STOP_ATR_MULTIPLIER = float(_env_or_rc("ATLAS_SMC_MIN_STOP_ATR_MULTIPLIER", str(cls.SMC_MIN_STOP_ATR_MULTIPLIER)))
+        cls.SMC_STOP_STRUCTURE_BUFFER_ATR = float(_env_or_rc("ATLAS_SMC_STOP_STRUCTURE_BUFFER_ATR", str(cls.SMC_STOP_STRUCTURE_BUFFER_ATR)))
         cls.MINIMUM_NET_RR = float(_env_or_rc("ATLAS_MINIMUM_NET_RR", str(cls.MINIMUM_NET_RR)))
         cls.MIN_SETUP_NET_RR = cls.MINIMUM_NET_RR
         cls.QUALITY_MIN_NET_RR = cls.MINIMUM_NET_RR

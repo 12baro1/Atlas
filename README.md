@@ -359,3 +359,12 @@ Veri akışı, alt modeller ve ölçüm sınırlamaları
 [güncel mimari belgesinde](docs/CURRENT_ARCHITECTURE.md#killzone-session-context).
 
 [15M ve 5M replay sonuçları](docs/KILLZONE_15M_5M_REPLAY.md)
+
+### SMC yapısal stopu
+
+Normal SMC, POI dışındaki geçerli 15M ve 4H swing seviyelerini veya
+doğrulanmış sweep iğnesini korur. Killzone için aynı stop politikası,
+5M ve 15M seans yapısına uygulanır. Varsayılan ayarlar
+`ATLAS_SMC_MIN_STOP_ATR_MULTIPLIER=1.25` ve
+`ATLAS_SMC_STOP_STRUCTURE_BUFFER_ATR=0.30`. Yapısal stop değişirse
+hedefler ve net risk/getiri ortak filtrede yeniden değerlendirilir.

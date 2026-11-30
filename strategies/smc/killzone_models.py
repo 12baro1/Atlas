@@ -2,13 +2,13 @@
 import math
 from statistics import median
 
-from config import Config
 from killzone_engine import BAR_MS, REFERENCES
 from timing import TF_PERIOD_MS, closed_htf_candles
 from core.market_structure_engine import MarketStructureEngine
 from fvg_engine import FVGEngine
 from orderblock_engine import OrderBlockEngine
 from mitigation_engine import MitigationEngine
+from strategies.smc.stop_geometry import structural_stop
 from shared.analysis_services import _atr, _current_price
 
 MODEL_NAMES = {
@@ -139,6 +139,7 @@ def scan_opportunities(analysis, data, context):
             if not context["active"] and model != "SILVER_BULLET":
                 continue
             yield dict(model_id=model, direction=direction, level=level, objectives=objectives,
+                       event_wick=bars[event_index].low if sign > 0 else bars[event_index].high,
                        event_start=bars[event_index].time, anchor=anchor, method=method, breakout=breakout)
 
 
@@ -174,7 +175,11 @@ def _micro_structure(bars):
 def five_minute_context(data, cutoff):
     """Use supplied historic evidence or invoke the lazy live loader at most once."""
     supplied = data.get("5m")
-    if supplied is None and callable(loader := data.get("killzone_5m_loader")):
+    loader = data.get("killzone_5m_loader")
+    if supplied is None and not callable(loader) and data.get("killzone_live_5m") and data.get("symbol"):
+        from data_engine import fetch_killzone_5m
+        loader = lambda: fetch_killzone_5m(data["symbol"])
+    if supplied is None and callable(loader):
         try:
             supplied = loader()
         except Exception:
@@ -189,6 +194,10 @@ def five_minute_context(data, cutoff):
             break
     if len(bars) < 24:
         return None, "KILLZONE_5M_GAP"
+    if any(not all(math.isfinite(value) for value in (bar.open, bar.high, bar.low, bar.close))
+           or not (0 < bar.low <= min(bar.open, bar.close) <= max(bar.open, bar.close) <= bar.high)
+           for bar in bars):
+        return None, "KILLZONE_5M_INVALID_OHLC"
     atr = _atr(bars)
     if not atr:
         return None, "KILLZONE_5M_ATR_UNAVAILABLE"
@@ -233,7 +242,8 @@ def confirm_opportunity(opportunity, micro, context, data):
     stop_pivot = next((point for point in reversed(pivots)
                        if point.kind == ("LOW" if sign > 0 else "HIGH")
                        and since <= point.index <= break_index), None)
-    anchor = opportunity["anchor"]
+    event_anchors = (opportunity["anchor"], opportunity["event_wick"])
+    anchor = min(event_anchors) if sign > 0 else max(event_anchors)
     if stop_pivot is not None:
         anchor = min(anchor, stop_pivot.price) if sign > 0 else max(anchor, stop_pivot.price)
     pois = sorted(_poi_candidates(zones, direction, max(since, break_index - 1), len(bars) - 1),
@@ -254,13 +264,14 @@ def confirm_opportunity(opportunity, micro, context, data):
             and sign * (bar.close - level["price"]) > 0 for bar in bars[break_index + 1:]
         ):
             continue
-        edge = min(low, anchor) if sign > 0 else max(high, anchor)
-        clearance = atr * float(Config.STOP_STRUCTURE_BUFFER_ATR)
-        atr15 = _atr(data["15m"]) or atr
-        minimum = max(atr, atr15) * float(Config.MIN_STOP_ATR_MULTIPLIER) * (1.0 + 1e-9)
-        stop = entry - sign * max(abs(entry - edge) + clearance, minimum)
-        if stop <= 0 or any((bar.low <= stop if sign > 0 else bar.high >= stop)
-                           for bar in bars[max(formed, break_index) + 1:]):
+        stop_atr = max(atr, _atr(data["15m"]) or atr)
+        stop_details = structural_stop(direction, entry, low if sign > 0 else high, stop_atr,
+                                       bars, data["15m"], confirmed_anchor=anchor)
+        if not stop_details:
+            continue
+        stop = stop_details["stop_loss"]
+        if any((bar.low <= stop if sign > 0 else bar.high >= stop)
+               for bar in bars[max(formed, break_index) + 1:]):
             continue
         htf = [key for key in ("smc_1h_structure", "smc_h4_structure") if _recent_break(data.get(key), direction)]
         ote = data.get("smc_ote") or {}
@@ -272,7 +283,7 @@ def confirm_opportunity(opportunity, micro, context, data):
         confirmed = "CHoCH" if latest["choch"] else "BOS"
         return {
             "model_id": model, "direction": direction, "entry_type": "LIMIT",
-            "entry": entry, "stop_loss": stop, "atr": max(atr, atr15), "objectives": opportunity["objectives"],
+            "entry": entry, **stop_details, "atr": stop_atr, "objectives": opportunity["objectives"],
             "killzone_poi": (low, high), "higher_timeframe_alignment": len(htf), "ote_aligned": ote_aligned,
             "supporting_event_ids": list(dict.fromkeys(filter(None, (level["event_id"], latest["event_id"], poi_event)))),
             "killzone": {"session": context["zone"] if context["active"] else context["silver"],
