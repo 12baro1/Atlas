@@ -111,9 +111,13 @@ directional swing break and 5M displacement. Continuation can use BOS.
 The 1H and 4H structure and OTE contribute as advisory evidence. Native
 SMC continues to require its existing 4H CHoCH and directional POI.
 Sweep wicks, accepted breakout levels, 5M pivots and POI edges anchor
-stops. Tick rounding and both observed ATRs protect the stop floor. Opposing unconsumed session levels
-and confirmed swings supply targets. Three distinct structural targets
-and the common net 2.0R threshold are required. Fresh observed spread
+stops. Tick rounding and both observed ATRs protect the stop floor.
+Opposing session levels and confirmed swing levels supply targets when
+price has yet to touch them. Closed lower-timeframe wicks can consume
+a target before the higher-timeframe candle closes. Valid 5M entry
+zones are tried in freshness order through the same geometry and risk
+checks. Three distinct structural targets, a minimum 1.25R to the first
+target, and the common net 2.0R threshold are required. Fresh observed spread
 feeds the common costing model when available. The native SMC plan and
 additional proposals pass the same common eligibility gate. Duplicate
 opportunities sharing a session level and direction yield one eligible

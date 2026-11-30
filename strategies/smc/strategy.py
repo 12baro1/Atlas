@@ -312,9 +312,9 @@ def generate_killzone(result, data):
     """Propose additional SMC candidates without replacing the native SMC adapter."""
     from config import Config
     from strategies.smc.killzone_models import (
-        BAR_MS, MODEL_NAMES, confirm_opportunity, five_minute_context, scan_opportunities,
+        BAR_MS, MODEL_NAMES, confirm_opportunity, five_minute_context, scan_opportunities, target_structure,
     )
-    from strategy_lab import _finalize_candidate_geometry, _structure_candle_sets
+    from strategy_lab import _finalize_candidate_geometry
     from shared.analysis_services import _current_price
 
     analysis = (result or {}).get("analysis") or {}
@@ -330,29 +330,31 @@ def generate_killzone(result, data):
     micro, data_reason = five_minute_context(data, cutoff)
     confirmation_data = dict(data, smc_1h_structure=analysis.get("smc_1h_structure"),
                              smc_h4_structure=analysis.get("smc_h4_structure"), smc_ote=analysis.get("smc_ote"))
+    structure, tails = target_structure(data, micro[0], cutoff) if micro else ([], [])
     for opportunity in opportunities:
         model = opportunity["model_id"]
-        plan, reason = confirm_opportunity(opportunity, micro, context, confirmation_data) if micro else (None, data_reason)
-        if plan is None:
+        entries, reason = confirm_opportunity(opportunity, micro, context, confirmation_data) if micro else ([], data_reason)
+        if not entries:
             diagnostics.append({"model_id": model, "status": "UNCONFIRMED_5M", "reason": reason,
                                 "raw": False, "verified": False, "selected": False})
             continue
-        objectives = plan.pop("objectives")
-        if reason is None:
-            # Match each model's draw to the appropriate session, then merge it
-            # with the existing opposing swings and apply the shared first-target floor.
-            reference = plan["killzone"]["liquidity"].rsplit(" ", 1)[0]
-            if model in {"SESSION_REVERSAL", "JUDAS_SWING"}:
-                preferred = [item for item in objectives if item["source"] in {reference, "PREVIOUS_DAY"}]
-            elif model in {"SESSION_CONTINUATION", "SESSION_RANGE_BREAKOUT"}:
-                preferred = [item for item in objectives if item["source"] != reference]
-            else:
-                preferred = objectives
+
+        objectives = opportunity["objectives"]
+        reference = opportunity["level"]["source"]
+        if model in {"SESSION_REVERSAL", "JUDAS_SWING"}:
+            preferred = [item for item in objectives if item["source"] in {reference, "PREVIOUS_DAY"}]
+        elif model in {"SESSION_CONTINUATION", "SESSION_RANGE_BREAKOUT"}:
+            preferred = [item for item in objectives if item["source"] != reference]
+        else:
+            preferred = objectives
+        target_prices = [item["price"] for item in preferred]
+        accepted, geometry_reason = [], None
+        for plan in entries:
             reason = _finalize_candidate_geometry(
-                plan, _structure_candle_sets(data), preserve_initial_stop=True,
-                liquidity_targets=[item["price"] for item in preferred], target_reference=spot,
+                plan, structure, preserve_initial_stop=True, liquidity_targets=target_prices,
+                target_reference=spot, target_tails=tails,
             )
-            if reason is None:
+            if not reason:
                 plan["stop_model"] = "SMC_PROTECTED_STRUCTURE"
                 targets = [plan[key] for key in ("tp1", "tp2", "tp3")]
                 objective = next((item for item in preferred
@@ -363,18 +365,22 @@ def generate_killzone(result, data):
                     plan["killzone"]["target"] = f"{objective['source']} {objective['side']}"
                 else:
                     plan["killzone"]["target"] = "Yapısal swing hedefleri"
-        if reason:
-            diagnostics.append({"model_id": model, "status": "REJECTED_GEOMETRY", "reason": reason,
+            if reason:
+                geometry_reason = geometry_reason or reason
+                continue
+            plan.update(
+                strategy_id="smc", strategy=STRATEGY_NAMES["smc"], status="RAW_SETUP",
+                strength=65.0 + min(5.0, len(plan["supporting_event_ids"]) * 2.5)
+                + plan["higher_timeframe_alignment"] + int(plan["ote_aligned"]),
+                reasons=[MODEL_NAMES[model], plan["killzone"]["confirmation"]],
+                partial_exit_weights=_configured_partial_tp_weights(), experimental=True,
+            )
+            accepted.append(plan)
+        if accepted:
+            plans.extend(accepted)
+        else:
+            diagnostics.append({"model_id": model, "status": "REJECTED_GEOMETRY", "reason": geometry_reason,
                                 "raw": True, "verified": True, "selected": False})
-            continue
-        plan.update(
-            strategy_id="smc", strategy=STRATEGY_NAMES["smc"], status="RAW_SETUP",
-            strength=65.0 + min(5.0, len(plan["supporting_event_ids"]) * 2.5)
-            + plan["higher_timeframe_alignment"] + int(plan["ote_aligned"]),
-            reasons=[MODEL_NAMES[model], plan["killzone"]["confirmation"]],
-            partial_exit_weights=_configured_partial_tp_weights(), experimental=True,
-        )
-        plans.append(plan)
     priority = {name: index for index, name in enumerate((
         "SILVER_BULLET", "JUDAS_SWING", "AMD", "VOLATILITY_EXPANSION",
         "SESSION_CONTINUATION", "SESSION_RANGE_BREAKOUT", "LIQUIDITY_SWEEP_RECLAIM", "SESSION_REVERSAL",
