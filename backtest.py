@@ -34,6 +34,7 @@ from sector_universe import configured_sector_peers
 
 
 TIMEFRAME_DURATION_MS = {
+    "5m": 5 * 60 * 1000,
     "15m": 15 * 60 * 1000,
     "1h": 60 * 60 * 1000,
     "4h": 4 * 60 * 60 * 1000,
@@ -41,6 +42,7 @@ TIMEFRAME_DURATION_MS = {
     "1w": 7 * 24 * 60 * 60 * 1000,
 }
 BACKTEST_WARMUP_CANDLES = {
+    "5m": 96,
     "15m": 300,
     "1h": 1000,
     "4h": 1000,
@@ -263,7 +265,7 @@ def _fetch_history(symbol, timeframe, since_ms, limit=1000):
     return ordered
 
 def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
-                    use_cache=True):
+                    use_cache=True, include_killzone_5m=False):
     """Load evaluation history, clamped to the market's actual listing date.
 
     Gerçek Gate.io OHLCV verisi CCXT üzerinden indirilir ve yerel cache'e
@@ -275,7 +277,10 @@ def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
         raise ValueError("Backtest days must be greater than zero")
     now = time.time() * 1000 if now_ms is None else float(now_ms)
     data = {"symbol": symbol}
-    for tf, limit in TIMEFRAMES.items():
+    timeframes = dict(TIMEFRAMES)
+    if include_killzone_5m:
+        timeframes["5m"] = 1000
+    for tf, limit in timeframes.items():
         history_days = _history_days_for_timeframe(days, tf)
         requested_since = now - int(history_days * 86_400_000)
         since = max(requested_since, listing_time_ms) if listing_time_ms else requested_since

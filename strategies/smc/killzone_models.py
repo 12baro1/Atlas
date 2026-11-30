@@ -4,6 +4,11 @@ from statistics import median
 
 from config import Config
 from killzone_engine import BAR_MS, REFERENCES
+from timing import TF_PERIOD_MS, closed_htf_candles
+from core.market_structure_engine import MarketStructureEngine
+from fvg_engine import FVGEngine
+from orderblock_engine import OrderBlockEngine
+from mitigation_engine import MitigationEngine
 from shared.analysis_services import _atr, _current_price
 
 MODEL_NAMES = {
@@ -17,16 +22,20 @@ MODEL_NAMES = {
     "SILVER_BULLET": "ICT Silver Bullet",
 }
 _REVERSAL = {"SWEPT", "RECLAIMED"}
+FIVE_MS = TF_PERIOD_MS["5m"]
+_RETEST_MODELS = {"SESSION_CONTINUATION", "LIQUIDITY_SWEEP_RECLAIM"}
 
 
 def _recent_break(structure, direction, minimum_index=None):
     expected = "BULLISH" if direction == "LONG" else "BEARISH"
-    for point in reversed(structure or []):
-        if point.get("choch") or point.get("bos"):
-            index = point.get("break_index")
-            return (point.get("direction") == expected
-                    and (minimum_index is None or isinstance(index, int) and index >= minimum_index))
-    return False
+    events = [point for point in structure or [] if point.get("choch") or point.get("bos")]
+    if not events:
+        return False
+    point = max(events, key=lambda item: item.get("break_index") if isinstance(item.get("break_index"), int) else -1)
+    index = point.get("break_index")
+    return point.get("direction") == expected and (
+        minimum_index is None or isinstance(index, int) and index >= minimum_index
+    )
 
 
 def _poi_candidates(analysis, direction, event_index, last_index):
@@ -60,7 +69,6 @@ def _model_matches(context, level, bars, event_index, direction, atr, analysis):
     relevant = source in REFERENCES.get(zone, ()) or source == "PREVIOUS_DAY"
     first = event.time + BAR_MS - context["session_start_ms"]
     local_break = _recent_break(analysis.get("smc_15m_structure"), direction, event_index)
-    aligned_h1 = _recent_break(analysis.get("smc_1h_structure"), direction)
     since = bars[event_index:]
     impulse = next((item for item in reversed(since)
                     if sign * (item.close - item.open) >= 0.6 * atr), None)
@@ -69,44 +77,45 @@ def _model_matches(context, level, bars, event_index, direction, atr, analysis):
     ref_price = level["price"]
     tol = 0.25 * atr
     prior = bars[max(0, event_index - 8):event_index]
-    if len(prior) < 6 or not local_break:
+    if len(prior) < 6:
         return []
+    reversal_direction = local_break or sign * (latest_close - event.open) > 0
     compressed = (max(bar.high for bar in prior) - min(bar.low for bar in prior) <= 2.4 * atr)
     prior_range = median(bar.high - bar.low for bar in prior)
     models = []
     if not is_breakout:
-        if relevant and impulse is not None and sign * (latest_close - ref_price) > 0.25 * atr:
+        if relevant and reversal_direction and sign * (latest_close - ref_price) > 0.25 * atr:
             models.append(("SESSION_REVERSAL", extreme, "MIDPOINT"))
-        if relevant and 0 < first <= 60 * 60_000 and level["state"] == "RECLAIMED" and impulse is not None:
+        if relevant and reversal_direction and 0 < first <= 60 * 60_000 and level["state"] == "RECLAIMED":
             models.append(("JUDAS_SWING", extreme, "DISTAL"))
-        if compressed and impulse is not None and dispersion > atr and sign * (
+        if compressed and dispersion > atr and sign * (
             latest_close - (max(bar.high for bar in prior) if sign > 0 else min(bar.low for bar in prior))
         ) > 0:
             models.append(("AMD", extreme, "MIDPOINT"))
-        if level["state"] == "RECLAIMED" and impulse is None and sign * (latest_close - ref_price) > 0:
+        if (level["state"] == "RECLAIMED" and reversal_direction and impulse is None
+                and sign * (latest_close - ref_price) > 0):
             # A slower multi-bar reclaim has its own retest-based entry.
             models.append(("LIQUIDITY_SWEEP_RECLAIM", extreme, "RETEST"))
     else:
-        if aligned_h1 and any((bar.low <= ref_price + tol if sign > 0 else bar.high >= ref_price - tol)
+        if any((bar.low <= ref_price + tol if sign > 0 else bar.high >= ref_price - tol)
                               and sign * (bar.close - ref_price) > 0 for bar in since[1:]):
             models.append(("SESSION_CONTINUATION", ref_price, "RETEST"))
-        if relevant and impulse is not None and sign * (latest_close - ref_price) >= 0.5 * atr:
+        if relevant and sign * (latest_close - ref_price) >= 0.5 * atr:
             models.append(("SESSION_RANGE_BREAKOUT", ref_price, "DISTAL"))
         if (impulse is not None and prior_range > 0 and dispersion >= 1.2 * atr
                 and impulse.high - impulse.low >= 1.8 * prior_range):
             models.append(("VOLATILITY_EXPANSION", event.open, "MIDPOINT"))
-    if context.get("silver") and impulse is not None and sign * (latest_close - ref_price) > 0:
+    if context.get("silver") and sign * (latest_close - ref_price) > 0:
         models.append(("SILVER_BULLET", ref_price if is_breakout else extreme, "MIDPOINT"))
     return models
 
 
-def candidates(analysis, data, context):
-    """Return POI/stop hypotheses and target evidence, using closed bars only."""
-    as_of = context["as_of_ms"]
+def scan_opportunities(analysis, data, context):
+    """Find model-specific 15m hypotheses before requesting any lower data."""
+    cutoff = context["as_of_ms"] // BAR_MS * BAR_MS
     bars = data.get("15m") or []
-    if len(bars) < 20 or bars[-1].time + BAR_MS != as_of // BAR_MS * BAR_MS:
+    if len(bars) < 20 or bars[-1].time + BAR_MS != cutoff:
         return
-    # The engine validates candles upstream. Refuse partial slices and replay gaps.
     if any(b.time - a.time != BAR_MS for a, b in zip(bars[-20:], bars[-19:])):
         return
     atr, spot = _atr(bars), _current_price(data)
@@ -114,59 +123,162 @@ def candidates(analysis, data, context):
         return
     levels = context.get("levels") or []
     for level in levels:
-        is_breakout = level["state"] == "BREAKOUT"
-        if not is_breakout and level["state"] not in _REVERSAL:
+        breakout = level["state"] == "BREAKOUT"
+        if not breakout and level["state"] not in _REVERSAL:
             continue
-        elapsed = bars[-1].time + BAR_MS - level["event_ms"]
+        elapsed = cutoff - level["event_ms"]
         if not 0 <= elapsed <= 4 * BAR_MS or level["event_ms"] <= context["session_start_ms"]:
             continue
         event_index = len(bars) - 1 - elapsed // BAR_MS
-        direction = "LONG" if (level["side"] == "HIGH") == is_breakout else "SHORT"
+        direction = "LONG" if (level["side"] == "HIGH") == breakout else "SHORT"
         sign = 1 if direction == "LONG" else -1
         objectives = [target for target in levels if target["state"] == "UNTOUCHED"
                       and target["side"] == ("HIGH" if sign > 0 else "LOW")
                       and sign * (target["price"] - spot) > 0]
-        models = _model_matches(context, level, bars, event_index, direction, atr, analysis)
-        if not context.get("active"):
-            models = [item for item in models if item[0] == "SILVER_BULLET"]
-        if not models:
-            continue
-        pois = sorted(_poi_candidates(analysis, direction, event_index - 1, len(bars) - 1),
-                      key=lambda item: (item[0] == "FVG", item[1]), reverse=True)
-        for model, anchor, method in models:
-            if model == "SILVER_BULLET" and not objectives:
+        for model, anchor, method in _model_matches(context, level, bars, event_index, direction, atr, analysis):
+            if not context["active"] and model != "SILVER_BULLET":
                 continue
-            for source, formed, low, high, poi_event in pois:
-                if model == "SILVER_BULLET" and (source != "FVG" or formed < event_index
-                        or not context["silver_start_ms"] <= bars[formed].time < context["silver_end_ms"]):
-                    continue
-                entry = ((low + high) / 2 if method == "MIDPOINT" else
-                         low if sign > 0 else high)
-                if method == "RETEST":
-                    entry = min(high, max(low, level["price"]))
-                if sign * (spot - entry) <= 0:
-                    continue
-                structural_edge = min(low, anchor) if sign > 0 else max(high, anchor)
-                clearance = atr * float(Config.STOP_STRUCTURE_BUFFER_ATR)
-                minimum = atr * float(Config.MIN_STOP_ATR_MULTIPLIER) * (1.0 + 1e-9)
-                stop = entry - sign * max(abs(entry - structural_edge) + clearance, minimum)
-                if not (0 < stop and sign * (entry - stop) > 0):
-                    continue
-                if model in {"JUDAS_SWING", "AMD"} and level["state"] == "RECLAIMED":
-                    # The fake move is invalid if its wick has already been re-breached.
-                    if any(sign * ((bar.low if sign > 0 else bar.high) - anchor) < 0
-                           for bar in bars[event_index + 1:]):
-                        continue
-                yield {
-                    "model_id": model, "direction": direction, "entry_type": "LIMIT",
-                    "entry": entry, "stop_loss": stop, "atr": atr, "objectives": objectives,
-                    "killzone_poi": (low, high),
-                    "supporting_event_ids": list(dict.fromkeys(filter(None, (level["event_id"], poi_event)))),
-                    "killzone": {"session": context["zone"] if context.get("active") else context["silver"],
-                                 "model": MODEL_NAMES[model],
-                                 "liquidity": f"{level['source']} {level['side']}",
-                                 "liquidity_state": level["state"], "level_id": level["level_id"],
-                                 "confirmation": f"15m {source} · {method}", "poi_source": source,
-                                 "session_start_ms": context["session_start_ms"]},
-                }
-                break
+            yield dict(model_id=model, direction=direction, level=level, objectives=objectives,
+                       event_start=bars[event_index].time, anchor=anchor, method=method, breakout=breakout)
+
+
+def _micro_structure(bars):
+    """Confirm pivots before allowing a candle close to break them."""
+    pivots = MarketStructureEngine().find_pivots(bars, left=2, right=2)
+    pending = iter(pivots)
+    point = next(pending, None)
+    levels, latest_direction, events = {}, None, []
+    for index in range(1, len(bars)):
+        while point is not None and point.confirmation_index < index:
+            levels[point.kind] = point
+            point = next(pending, None)
+        previous, close = bars[index - 1].close, bars[index].close
+        for side, direction in (("HIGH", "BULLISH"), ("LOW", "BEARISH")):
+            anchor = levels.get(side)
+            if anchor is None:
+                continue
+            crossed = previous <= anchor.price < close if side == "HIGH" else previous >= anchor.price > close
+            if not crossed:
+                continue
+            events.append(dict(
+                index=anchor.index, break_index=index, direction=direction, bos=True,
+                label="HH" if side == "HIGH" else "LL",
+                choch=latest_direction is not None and latest_direction != direction,
+                event_id=f"5m:structure:{bars[index].time}:{direction}:{anchor.price:.12g}",
+            ))
+            latest_direction = direction
+            del levels[side]
+    return pivots, events
+
+
+def five_minute_context(data, cutoff):
+    """Use supplied historic evidence or invoke the lazy live loader at most once."""
+    supplied = data.get("5m")
+    if supplied is None and callable(loader := data.get("killzone_5m_loader")):
+        try:
+            supplied = loader()
+        except Exception:
+            return None, "KILLZONE_5M_FETCH_FAILED"
+    bars = closed_htf_candles(supplied, cutoff, "5m")[-96:]
+    if len(bars) < 24 or bars[-1].time + FIVE_MS != cutoff:
+        return None, "KILLZONE_5M_MISSING_OR_STALE"
+    # Restrict evidence to a contiguous suffix, never bridge missing candles.
+    for index in range(len(bars) - 1, 0, -1):
+        if bars[index].time - bars[index - 1].time != FIVE_MS:
+            bars = bars[index:]
+            break
+    if len(bars) < 24:
+        return None, "KILLZONE_5M_GAP"
+    atr = _atr(bars)
+    if not atr:
+        return None, "KILLZONE_5M_ATR_UNAVAILABLE"
+    pivots, events = _micro_structure(bars)
+    zones = {"smc_fvg": FVGEngine().detect(bars),
+             "smc_orderblocks": MitigationEngine().detect(bars, OrderBlockEngine().detect(bars, events))}
+    return (bars, atr, pivots, events, zones), None
+
+
+def confirm_opportunity(opportunity, micro, context, data):
+    """Turn a 15m hypothesis into an actionable 5m LIMIT or return its blocker."""
+    bars, atr, pivots, events, zones = micro
+    direction = opportunity["direction"]
+    model = opportunity["model_id"]
+    level, method = opportunity["level"], opportunity["method"]
+    sign = 1 if direction == "LONG" else -1
+    expected = "BULLISH" if sign > 0 else "BEARISH"
+    since = next((index for index, bar in enumerate(bars) if bar.time >= opportunity["event_start"]), None)
+    if since is None or bars[0].time > opportunity["event_start"]:
+        return None, "KILLZONE_5M_EVENT_HISTORY_MISSING"
+    latest = next((item for item in reversed(events) if item["break_index"] >= since), None)
+    if not latest or latest["direction"] != expected:
+        return None, "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING"
+
+    # A reversal can use a CHoCH, or the first opposing swing break after
+    # a reclaimed 15m sweep. Continuation accepts a same-direction BOS.
+    break_index = latest["break_index"]
+    if not opportunity["breakout"]:
+        restored = sign * (bars[-1].close - level["price"]) > 0
+        if not restored:
+            return None, "KILLZONE_5M_RECLAIM_LOST"
+    impulse = next((bar for bar in bars[max(since, break_index - 2):]
+                    if sign * (bar.close - bar.open) >= 0.6 * atr), None)
+    if impulse is None:
+        return None, "KILLZONE_5M_DISPLACEMENT_MISSING"
+    spot = _current_price(data)
+    if spot is None:
+        return None, "KILLZONE_PRICE_UNAVAILABLE"
+    if model == "SILVER_BULLET" and not opportunity["objectives"]:
+        return None, "SILVER_BULLET_NO_SESSION_DRAW"
+
+    stop_pivot = next((point for point in reversed(pivots)
+                       if point.kind == ("LOW" if sign > 0 else "HIGH")
+                       and since <= point.index <= break_index), None)
+    anchor = opportunity["anchor"]
+    if stop_pivot is not None:
+        anchor = min(anchor, stop_pivot.price) if sign > 0 else max(anchor, stop_pivot.price)
+    pois = sorted(_poi_candidates(zones, direction, max(since, break_index - 1), len(bars) - 1),
+                  key=lambda item: (item[1], item[0] == "FVG"), reverse=True)
+    for source, formed, low, high, poi_event in pois:
+        if model == "SILVER_BULLET" and (source != "FVG"
+                or not context["silver_start_ms"] <= bars[formed].time < context["silver_end_ms"]):
+            continue
+        entry = (low + high) / 2 if method == "MIDPOINT" else low if sign > 0 else high
+        if method == "RETEST":
+            entry = min(high, max(low, level["price"]))
+        if sign * (spot - entry) <= 0:
+            continue
+        if opportunity["breakout"] and sign * (bars[-1].close - level["price"]) <= 0:
+            return None, "KILLZONE_5M_BREAKOUT_ACCEPTANCE_LOST"
+        if model in _RETEST_MODELS and not any(
+            (bar.low <= high if sign > 0 else bar.high >= low)
+            and sign * (bar.close - level["price"]) > 0 for bar in bars[break_index + 1:]
+        ):
+            continue
+        edge = min(low, anchor) if sign > 0 else max(high, anchor)
+        clearance = atr * float(Config.STOP_STRUCTURE_BUFFER_ATR)
+        atr15 = _atr(data["15m"]) or atr
+        minimum = max(atr, atr15) * float(Config.MIN_STOP_ATR_MULTIPLIER) * (1.0 + 1e-9)
+        stop = entry - sign * max(abs(entry - edge) + clearance, minimum)
+        if stop <= 0 or any((bar.low <= stop if sign > 0 else bar.high >= stop)
+                           for bar in bars[max(formed, break_index) + 1:]):
+            continue
+        htf = [key for key in ("smc_1h_structure", "smc_h4_structure") if _recent_break(data.get(key), direction)]
+        ote = data.get("smc_ote") or {}
+        try:
+            ote_low, ote_high = sorted((float(ote["fib62"]), float(ote["fib79"])))
+            ote_aligned = 0 < ote_low <= entry <= ote_high and math.isfinite(ote_high)
+        except (TypeError, ValueError, KeyError, OverflowError):
+            ote_aligned = False
+        confirmed = "CHoCH" if latest["choch"] else "BOS"
+        return {
+            "model_id": model, "direction": direction, "entry_type": "LIMIT",
+            "entry": entry, "stop_loss": stop, "atr": max(atr, atr15), "objectives": opportunity["objectives"],
+            "killzone_poi": (low, high), "higher_timeframe_alignment": len(htf), "ote_aligned": ote_aligned,
+            "supporting_event_ids": list(dict.fromkeys(filter(None, (level["event_id"], latest["event_id"], poi_event)))),
+            "killzone": {"session": context["zone"] if context["active"] else context["silver"],
+                         "model": MODEL_NAMES[model], "liquidity": f"{level['source']} {level['side']}",
+                         "liquidity_state": level["state"], "level_id": level["level_id"],
+                         "confirmation": f"15m {level['state']} · 5m {confirmed}, displacement, {source}",
+                         "poi_source": source, "session_start_ms": context["session_start_ms"]},
+        }, None
+    return None, "KILLZONE_5M_FRESH_ENTRY_POI_MISSING"

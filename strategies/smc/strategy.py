@@ -265,7 +265,9 @@ def generate(result, data=None):
 def generate_killzone(result, data):
     """Propose additional SMC candidates without replacing the native SMC adapter."""
     from config import Config
-    from strategies.smc.killzone_models import MODEL_NAMES, candidates
+    from strategies.smc.killzone_models import (
+        BAR_MS, MODEL_NAMES, confirm_opportunity, five_minute_context, scan_opportunities,
+    )
     from strategy_lab import _finalize_candidate_geometry, _structure_candle_sets
     from shared.analysis_services import _current_price
 
@@ -275,19 +277,20 @@ def generate_killzone(result, data):
         return [], []
     diagnostics, plans = [], []
     spot = _current_price(data)
-    h4 = data.get("4h") or []
-    structure = [dict(item) for item in analysis.get("smc_h4_structure") or [] if isinstance(item, dict)]
-    last_choch = next((item for item in reversed(structure) if item.get("choch")), None)
-    if last_choch is not None and last_choch.get("age_bars") is None:
-        index = last_choch.get("break_index")
-        if isinstance(index, int) and 0 <= index < len(h4):
-            last_choch["age_bars"] = len(h4) - 1 - index
-    gate_analysis = dict(analysis, smc_h4_structure=structure)
-    for plan in candidates(analysis, data, context):
-        model = plan["model_id"]
-        reason = _mandatory_confluence_reason(gate_analysis, plan["direction"], plan["entry"])
-        if reason is None and last_choch.get("age_bars") is None:
-            reason = "KILLZONE_H4_CHOCH_AGE_UNAVAILABLE"
+    opportunities = list(scan_opportunities(analysis, data, context))
+    if not opportunities:
+        return [], []
+    cutoff = context["as_of_ms"] // BAR_MS * BAR_MS
+    micro, data_reason = five_minute_context(data, cutoff)
+    confirmation_data = dict(data, smc_1h_structure=analysis.get("smc_1h_structure"),
+                             smc_h4_structure=analysis.get("smc_h4_structure"), smc_ote=analysis.get("smc_ote"))
+    for opportunity in opportunities:
+        model = opportunity["model_id"]
+        plan, reason = confirm_opportunity(opportunity, micro, context, confirmation_data) if micro else (None, data_reason)
+        if plan is None:
+            diagnostics.append({"model_id": model, "status": "UNCONFIRMED_5M", "reason": reason,
+                                "raw": False, "verified": False, "selected": False})
+            continue
         objectives = plan.pop("objectives")
         if reason is None:
             # Match each model's draw to the appropriate session, then merge it
@@ -315,11 +318,12 @@ def generate_killzone(result, data):
                     plan["killzone"]["target"] = "Yapısal swing hedefleri"
         if reason:
             diagnostics.append({"model_id": model, "status": "REJECTED_GEOMETRY", "reason": reason,
-                                "selected": False})
+                                "raw": True, "verified": True, "selected": False})
             continue
         plan.update(
             strategy_id="smc", strategy=STRATEGY_NAMES["smc"], status="RAW_SETUP",
-            strength=65.0 + min(5.0, len(plan["supporting_event_ids"]) * 2.5),
+            strength=65.0 + min(5.0, len(plan["supporting_event_ids"]) * 2.5)
+            + plan["higher_timeframe_alignment"] + int(plan["ote_aligned"]),
             reasons=[MODEL_NAMES[model], plan["killzone"]["confirmation"]],
             partial_exit_weights=_configured_partial_tp_weights(), experimental=True,
         )

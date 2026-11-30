@@ -69,8 +69,11 @@ this software migration.
 
 `KillZoneEngine.detect` learns nothing from the clock alone. The optional
 engine combines the `America/New_York` calendar with closed 15m Gate.io
-candles available at the decision timestamp. It reuses the existing candle
-request. `SessionFilter` reads the same clock context and confluence applies
+candles available at the decision timestamp. It reuses the existing 15M candle
+request. A model-specific 15M opportunity can request Gate.io 5M candles once
+per analysis through the lazy data loader. The cache retains up to 24 series
+of 96 closed bars and refreshes at 5M boundaries. The optional request has a
+3-second timeout and one attempt. A missing feed leaves native analysis available. `SessionFilter` reads the same clock context and confluence applies
 the active clock at most once. The five native strategies keep their
 eligibility rules. Inactive sessions, weekends, missing session candles
 and a disabled flag introduce no entry gate or confidence penalty.
@@ -93,8 +96,8 @@ untouched completed levels remain visible outside active windows.
 
 | SMC model | Evidence used for proposal |
 | --- | --- |
-| Session Reversal | Linked prior-session sweep/reclaim, 15m structure break and displacement |
-| Session Continuation | Accepted breakout, aligned 1H break and a retest that holds the level |
+| Session Reversal | Linked 15M sweep and reclaim with directional 5M break and displacement |
+| Session Continuation | Accepted 15M breakout and 5M BOS with a retest that holds the level |
 | Judas Swing | Early session failed break, subsequent reclaim and reversal impulse |
 | Power of Three / AMD | Pre-event compression, liquidity grab and directional expansion beyond that range |
 | Session Range Breakout | Accepted break of a linked range, structure and directional extension |
@@ -102,24 +105,32 @@ untouched completed levels remain visible outside active windows.
 | Volatility Expansion | Accepted breakout with impulse extending beyond recent candle ranges |
 | ICT Silver Bullet | Configured window, in-window FVG and an untouched session target included in the target ladder |
 
-Every proposal is a conditional LIMIT inside an existing directional FVG
-or OB. The native SMC 4H CHoCH gate applies. OTE is optional. Sweep wicks
-or breakout invalidation and the POI edge anchor stops, with outward tick
-rounding and the existing ATR floor. Opposing unconsumed session levels
+Each proposal is a conditional LIMIT inside a valid directional 5M FVG or
+OB. The model sees 5M bars closed by the last closed 15M bar. It uses a
+directional swing break and 5M displacement. Continuation can use BOS.
+The 1H and 4H structure and OTE contribute as advisory evidence. Native
+SMC continues to require its existing 4H CHoCH and directional POI.
+Sweep wicks, accepted breakout levels, 5M pivots and POI edges anchor
+stops. Tick rounding and both observed ATRs protect the stop floor. Opposing unconsumed session levels
 and confirmed swings supply targets. Three distinct structural targets
 and the common net 2.0R threshold are required. Fresh observed spread
 feeds the common costing model when available. The native SMC plan and
 additional proposals pass the same common eligibility gate. Duplicate
 opportunities sharing a session level and direction yield one eligible
 representative. All proposals retain strategy ID `smc` and carry separate
-`model_id` metadata. The existing selector still chooses one winner.
+`model_id` metadata. The central selector gives eligible Killzone proposals
+priority and falls back to the native candidates when no eligible Killzone
+plan exists. The scanner can publish a selected Killzone plan before a batch
+fills. The default pool ranking shows eligible Killzone plans first.
 
 The scan workers, two-minute MARKET and two-hour LIMIT evidence lifetimes,
 and explicit chat tracking workflow remain in use. The standard journal
-keeps its TP2 break-even rule. Telegram virtual tracking and replay keep
-their existing TP1 break-even rule. No automatic exchange orders are sent.
+and Telegram virtual tracking move the stop to entry after TP2. Replay
+uses the same rule. Already recorded protective stops remain in force. No automatic exchange orders are sent.
 
-### Measured replay
+### Previous 15M-only replay (PR #285)
+
+[Current synchronized 15M/5M report](KILLZONE_15M_5M_REPLAY.md)
 
 The cached comparison uses the same closed bars, timestamps, initial
 warmup, fill rules, fees, spread and slippage in both modes. It uses

@@ -373,7 +373,7 @@ class ScanService:
             rows = self.queue.staged_batch(generation, cursor, SCAN_PUBLICATION_BATCH_SIZE)
             observations = [row for _, row in rows if row is not None]
             if not rows or (len(rows) < SCAN_PUBLICATION_BATCH_SIZE and not complete
-                            and not self._has_fresh_market_setup(observations)):
+                            and not self._has_priority_setup(observations)):
                 if complete:
                     members = self.queue.generation_symbols(generation)
                     # A shorter ranking can be a partial ticker response.
@@ -401,11 +401,13 @@ class ScanService:
         }
 
     @staticmethod
-    def _has_fresh_market_setup(observations):
-        """Publish actionable MARKET plans before the next slow symbol analysis."""
+    def _has_priority_setup(observations):
+        """Publish fresh MARKET or selected Killzone setups before the next scan."""
         now = int(time.time() * 1000)
         for row in observations:
             setup = row.get("setup") or {}
+            if setup.get("strategy_id") == "smc" and setup.get("model_id"):
+                return True
             if setup.get("entry_type") == "MARKET" and setup.get("created_at_ms"):
                 age = now - setup["created_at_ms"]
                 if 0 <= age <= MAX_MARKET_SIGNAL_AGE_MS:

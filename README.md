@@ -344,14 +344,18 @@ ATLAS_KILLZONE_SILVER_WINDOWS=SB_LONDON=03:00-04:00,SB_NY_AM=10:00-11:00,SB_NY_P
 Telegram'da `/killzone` takvimi, `/killzone BTC` sembolün seans ve likidite
 durumunu Türkiye saatiyle gösterir. `/motorlar` ve `/istatistik`, Killzone'u
 SMC alt modeli olarak raporlar. İşlem takibi mevcut Telegram komutlarıyla
-başlar. Seans analizi mevcut kapalı 15 dakikalık mumları kullanır ve bağımsız
-5 dakikalık veri isteği yapmaz.
+başlar. Seans ve likidite analizi kapalı 15M mumları kullanır. Model koşulu
+bulunursa Atlas Gate.io'dan kapalı 5M mumları alır ve giriş yapısını doğrular.
+Geçerli Killzone planı ortak filtreden geçtikten sonra seçimde ve havuzda
+öncelik alır. Telegram takibi stopu TP2 sonrasında girişe taşır.
 
-Aynı Gate.io mum önbelleğiyle açık/kapalı kıyaslaması almak için:
+Gate.io 5M ve 15M önbelleğiyle açık ve kapalı ayarları karşılaştır:
 
 ```bash
-python strategy_backtest.py --symbol BTC/USDT:USDT --compare-killzone-cached 24
+python strategy_backtest.py --symbol BTC/USDT:USDT --compare-killzone-cached 36
 ```
 
 Veri akışı, alt modeller ve ölçüm sınırlamaları
 [güncel mimari belgesinde](docs/CURRENT_ARCHITECTURE.md#killzone-session-context).
+
+[15M ve 5M replay sonuçları](docs/KILLZONE_15M_5M_REPLAY.md)

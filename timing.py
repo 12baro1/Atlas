@@ -1,6 +1,7 @@
 """Shared look-ahead-safe higher-timeframe candle boundaries."""
 
 TF_PERIOD_MS = {
+    "5m": 5 * 60 * 1000,
     "15m": 15 * 60 * 1000,
     "1h": 60 * 60 * 1000,
     "4h": 4 * 60 * 60 * 1000,

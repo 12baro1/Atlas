@@ -41,6 +41,7 @@ class DecisionEngine:
             strength = finite(item.get("strength"))
             regime_fit = finite(item.get("regime_fit"))
             return (
+                int(item.get("strategy_id") == "smc" and bool(item.get("model_id"))),
                 round(strength * regime_fit, 4),
                 round(net_rr, 6),
                 str(item.get("strategy_id") or ""),
