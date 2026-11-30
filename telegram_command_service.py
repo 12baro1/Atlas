@@ -480,9 +480,8 @@ def _killzone_model_counts(telemetry):
     lines = ["", "KILLZONE · SMC ALT MODELLERİ"]
     for key, name in MODEL_NAMES.items():
         row = models.get(key) or {}
-        lines.append(f"{name} · {row.get('produced', 0)} üretildi · "
-                     f"{row.get('rejected', 0)} elendi · {row.get('selected', 0)} seçildi · "
-                     f"{row.get('waiting', 0)} 5m bekliyor")
+        lines.append(f"{name} · {row.get('opportunities', 0)} fırsat · {row.get('produced', 0)} 5M doğrulandı · "
+                     f"{row.get('rejected', 0)} elendi · {row.get('selected', 0)} seçildi")
     return lines
 
 

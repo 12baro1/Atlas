@@ -869,6 +869,9 @@ class AtlasRuntime:
                     }
                 data = dict(data)
                 data["15m"] = closed_15m
+                if Config.KILLZONE_ENABLED:
+                    from data_engine import fetch_killzone_5m
+                    data["killzone_5m_loader"] = lambda: fetch_killzone_5m(symbol)
                 try:
                     self._remember_h4(symbol, data.get("4h") or data.get("4H") or [], now_ms)
                 except (ValueError, TypeError, AttributeError) as exc:
@@ -1265,14 +1268,12 @@ class AtlasRuntime:
                 telemetry["common_filter_rejected"] += max(0, raw - passed)
                 for model in diagnostics.get("killzone_models") or []:
                     counts = telemetry.setdefault("killzone_models", {}).setdefault(
-                        model["model_id"], {"produced": 0, "rejected": 0, "selected": 0, "waiting": 0}
+                        model["model_id"], {"opportunities": 0, "produced": 0, "rejected": 0, "selected": 0}
                     )
-                    if model["status"] == "WAIT_5M":
-                        counts["waiting"] = counts.get("waiting", 0) + 1
-                        continue
-                    counts["produced"] += 1
+                    counts["opportunities"] += 1
+                    counts["produced"] += int(bool(model.get("raw")))
                     counts["selected"] += int(bool(model.get("selected")))
-                    counts["rejected"] += int(model["status"].startswith(("REJECTED", "BLOCKED")))
+                    counts["rejected"] += int(model["status"].startswith(("UNCONFIRMED", "REJECTED", "BLOCKED")))
                 for specialist_id in SPECIALIST_IDS:
                     evidence = (lab.get("specialist_evidence") or {}).get(specialist_id)
                     if not isinstance(evidence, dict):

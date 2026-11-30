@@ -23,21 +23,24 @@ TIMEFRAMES = {
 # Üst TF'ler yavaş değişir; her taramada yeniden çekmek yerine TTL önbellek.
 # 15m larç hızlı değiştiği için çok kısa TTL'li ya da önbelleksiz tutulur.
 TF_CACHE_TTL_SECONDS = {
+    "5m": 300,
     "1w": 3600,
     "1d": 3600,
     "4h": 900,
     "1h": 300,
     "15m": 0,
-    "5m": 120,  # only requested for qualified Killzone hypotheses
 }
 
 # Keep at most sixteen symbols' worth of reusable higher-timeframe series.
 MAX_CANDLE_CACHE_ENTRIES = 64
 _cache = OrderedDict()
 _cache_lock = threading.Lock()
+_killzone_cache = OrderedDict()
+_killzone_fetch_lock = threading.Lock()
+_killzone_exchange = GateFuturesExchange(timeout=3, max_retries=1)
 
 
-def _fetch(symbol, timeframe, limit):
+def _fetch(symbol, timeframe, limit, *, provider=None):
     """Fetch validated, fully closed candles only.
 
     GATEIO commonly includes the currently forming candle as the final
@@ -45,10 +48,11 @@ def _fetch(symbol, timeframe, limit):
     inconsistent signals. Invalid, duplicate, or out-of-order rows are
     discarded; the last candle is retained only after its timeframe closes.
     """
-    raw = exchange.fetch_ohlcv(symbol, timeframe, limit=limit) or []
+    provider = provider or exchange
+    raw = provider.fetch_ohlcv(symbol, timeframe, limit=limit) or []
     try:
-        timeframe_ms = int(exchange.parse_timeframe(timeframe) * 1000)
-        now_ms = int(exchange.milliseconds())
+        timeframe_ms = int(provider.parse_timeframe(timeframe) * 1000)
+        now_ms = int(provider.milliseconds())
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return []
     if min(timeframe_ms, now_ms) <= 0:
@@ -102,29 +106,40 @@ def fetch_candles(symbol, timeframe, limit, force_refresh=False):
     # birbirinin önbellek kaydını kirletip warmup eksikliği yaratmasın.
     key = (symbol, timeframe, limit)
     period = _bar_period(timeframe)
+    cache = _killzone_cache if timeframe == "5m" else _cache
+    max_entries = 24 if timeframe == "5m" else MAX_CANDLE_CACHE_ENTRIES
 
     if not force_refresh:
         with _cache_lock:
-            cached = _cache.get(key)
+            cached = cache.get(key)
             if cached is not None and now - cached[1] <= ttl and cached[2] == period:
-                _cache.move_to_end(key)
+                cache.move_to_end(key)
                 return cached[0]
 
-    candles = _fetch(symbol, timeframe, limit)
+    candles = (_fetch(symbol, timeframe, limit, provider=_killzone_exchange)
+               if timeframe == "5m" else _fetch(symbol, timeframe, limit))
     with _cache_lock:
-        cached = _cache.get(key)
+        cached = cache.get(key)
         if cached is None or now >= cached[1]:
-            _cache[key] = (candles, now, period)
-            _cache.move_to_end(key)
-            if len(_cache) > MAX_CANDLE_CACHE_ENTRIES:
-                _cache.popitem(last=False)
+            cache[key] = (candles, now, period)
+            cache.move_to_end(key)
+            if len(cache) > max_entries:
+                cache.popitem(last=False)
     return candles
+
+
+def fetch_killzone_5m(symbol):
+    """The Killzone verifier calls this only after finding a 15m opportunity."""
+    # Share the same result across overlapping analyses of the same symbol.
+    with _killzone_fetch_lock:
+        return fetch_candles(symbol, "5m", 96)
 
 
 def invalidate_all():
     """Zorunlu tazeleme için tüm piyasa veri önbelleklerini boşaltır."""
     with _cache_lock:
         _cache.clear()
+        _killzone_cache.clear()
     if "_smt_cache" in globals():
         _smt_cache.clear()
 

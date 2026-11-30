@@ -344,26 +344,27 @@ ATLAS_KILLZONE_SILVER_WINDOWS=SB_LONDON=03:00-04:00,SB_NY_AM=10:00-11:00,SB_NY_P
 Telegram'da `/killzone` takvimi, `/killzone BTC` sembolün seans ve likidite
 durumunu Türkiye saatiyle gösterir. `/motorlar` ve `/istatistik`, Killzone'u
 SMC alt modeli olarak raporlar. İşlem takibi mevcut Telegram komutlarıyla
-başlar. Seans analizi kapalı 15 dakikalık mumları kullanır; uygun aday oluştuğunda
-önbellekli gerçek 5 dakikalık mumlarla giriş doğrulanır.
+başlar. Seans ve likidite analizi kapalı 15M mumları kullanır. Model koşulu
+bulunursa Atlas Gate.io'dan kapalı 5M mumları alır ve giriş yapısını doğrular.
+Geçerli Killzone planı ortak filtreden geçtikten sonra seçimde ve havuzda
+öncelik alır. Telegram takibi stopu TP2 sonrasında girişe taşır.
 
-Aynı Gate.io mum önbelleğiyle açık/kapalı kıyaslaması almak için:
+Gate.io 5M ve 15M önbelleğiyle açık ve kapalı ayarları karşılaştır:
 
 ```bash
-python strategy_backtest.py --symbol BTC/USDT:USDT --compare-killzone-cached 24
+python strategy_backtest.py --symbol BTC/USDT:USDT --compare-killzone-cached 36
 ```
 
 Veri akışı, alt modeller ve ölçüm sınırlamaları
 [güncel mimari belgesinde](docs/CURRENT_ARCHITECTURE.md#killzone-session-context).
 
+[15M ve 5M replay sonuçları](docs/KILLZONE_15M_5M_REPLAY.md)
 
-### Killzone 15m/5m refinement
+### SMC yapısal stopu
 
-When enabled, closed 15m candles determine session levels and hypotheses; only qualified live hypotheses request up to 120 genuine closed Gate.io 5m bars using the bounded cache. A directional 5m local close-break with displacement and FVG/OB is required (a local-break proxy, not pivot CHoCH). Native SMC retains H4 CHoCH; Killzone does not require H4 or H1 alignment. Missing or stale 5m data yields WAIT_5M without blocking other strategies. All candidates use the same common risk filter and one-winner pool. Replay uses closed 5m history when available; execution fills remain simulated on 15m bars. Cached comparison needs genuine 5m history.
-
-Yeni Telegram sanal işlemlerinde ve iki backtest yürütücüsünde koruma stopu TP1 değil TP2 sonrasında girişe taşınır. Eski işlemlerde daha önce girişe taşınmış stop geri açılmaz.
-
-
-### SMC protected stops
-
-Normal SMC uses intact confirmed 15m/4h swings beyond the active POI or an explicitly confirmed sweep; Killzone uses the 5m/15m session event and intact swing structure. `ATLAS_SMC_MIN_STOP_ATR_MULTIPLIER=1.25` and `ATLAS_SMC_STOP_STRUCTURE_BUFFER_ATR=0.30` are configurable defaults; the common 0.75 ATR floor for other strategies is unchanged. The final stop cannot be tightened to improve RR. Changed SMC stop geometry is re-evaluated against real opposing targets, costs, risk and position size; absent structure or inadequate targets are rejected. Open virtual trades keep their recorded stop. These defaults require market backtesting.
+Normal SMC, POI dışındaki geçerli 15M ve 4H swing seviyelerini veya
+doğrulanmış sweep iğnesini korur. Killzone için aynı stop politikası,
+5M ve 15M seans yapısına uygulanır. Varsayılan ayarlar
+`ATLAS_SMC_MIN_STOP_ATR_MULTIPLIER=1.25` ve
+`ATLAS_SMC_STOP_STRUCTURE_BUFFER_ATR=0.30`. Yapısal stop değişirse
+hedefler ve net risk/getiri ortak filtrede yeniden değerlendirilir.

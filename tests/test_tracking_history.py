@@ -34,7 +34,7 @@ def test_missing_unclosed_duplicate_out_of_order_and_no_exit_before_entry():
     assert evaluate(BTC, "WAITING", raw, START+BAR, [first, conflict])[1]["blocked_at"] == START
 
 
-def test_1m_orders_tp1_before_original_stop():
+def test_1m_orders_tp1_before_the_original_stop():
     parent = bar(START, 105, 112, 89, 96, 5)
     minutes = [bar(START, 105, 112, 104, 111), bar(START+MINUTE, 111, 111, 89, 96)]
     minutes.extend(bar(START+i*MINUTE, 96, 96, 96, 96) for i in (2, 3, 4))
@@ -850,3 +850,24 @@ def test_primary_candle_retention_error_keeps_http_status_in_tracking_reason():
     assert state == "AMBIGUOUS"
     assert tracked["ambiguity_reason"] == "Gate.io mum geçmişi saklama sınırının dışında (HTTP 400)"
     assert tracked["entry_reached"]
+
+
+def test_tp1_and_retest_of_entry_do_not_move_the_original_stop():
+    from telegram_tracking import apply_bar
+
+    active = plan()
+    assert apply_bar(active, bar(START, 105, 112, 99, 108), BAR)
+    assert active["tps_hit"] == [1]
+    assert active["trailing_stop"] == active["stop_loss"]
+    assert apply_bar(active, bar(START + BAR, 108, 121, 105, 119), BAR)
+    assert active["tps_hit"] == [1, 2]
+    assert active["trailing_stop"] == active["entry"]
+
+
+def test_existing_tp1_protection_is_not_widened_during_upgrade():
+    from telegram_tracking import apply_bar
+
+    active = plan(tps_hit=[1], trailing_stop=100)
+    assert apply_bar(active, bar(START, 105, 108, 99, 101), BAR)
+    assert active["status"] == "SL"
+    assert active["trailing_stop"] == 100

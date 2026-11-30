@@ -7,6 +7,7 @@ marketable limits. Intrabar stop/target ambiguity is resolved stop-first.
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left
 import hashlib
 import json
 import logging
@@ -14,7 +15,7 @@ import math
 import time
 from collections import defaultdict
 
-from timing import replay_candle_window
+from timing import TF_PERIOD_MS, replay_candle_window
 from backtest import (
     TIMEFRAME_DURATION_MS,
     _disable_backtest_live_features,
@@ -38,7 +39,7 @@ ENTRY_TIMEFRAME_MS = TIMEFRAME_DURATION_MS["15m"]
 
 
 def _closed_at(candle, timeframe):
-    return int(candle.time) + TIMEFRAME_DURATION_MS[timeframe]
+    return int(candle.time) + TF_PERIOD_MS[timeframe]
 
 
 def _snapshot_at(history, index):
@@ -84,7 +85,8 @@ def _directional_r(direction, entry, exit_price, risk):
 
 def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee=0.0005,
                        spread_rate=0.0002, slippage_rate=0.0003, max_bars=32,
-                       limit_expiry_bars=8, funding_events=(), signal_candle=None):
+                       limit_expiry_bars=8, funding_events=(), signal_candle=None,
+                       execution_timeframe="15m"):
     """Replay a selected plan through the same fill/exit/cost contract as SMC backtest."""
     direction = str(candidate.get("direction") or "").upper()
     if direction not in {"LONG", "SHORT"} or not future_candles:
@@ -247,11 +249,11 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     )
     trading_cost_r = float(cost_parts["total"]) / risk
     entry_time_ms = int(fill_candle.time)
-    exit_time_ms = _closed_at(closed_candle, "15m")
+    exit_time_ms = _closed_at(closed_candle, execution_timeframe)
     funding = adverse_funding_cost_r(
         direction, entry, risk, entry_time_ms, exit_time_ms,
         candles=future_candles[:full_exit_index + 1],
-        funding_records=funding_events, timeframe_ms=ENTRY_TIMEFRAME_MS,
+        funding_records=funding_events, timeframe_ms=TF_PERIOD_MS[execution_timeframe],
     )
     funding_pnl = funding["funding_pnl_r"]
     cost_r = trading_cost_r + funding["funding_cost_r"]
@@ -271,7 +273,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         "bars_until_exit": full_exit_index + 1, "closed_at_ms": exit_time_ms,
         "cost_model_id": (
             f"shared_fill_partial{weight_label}_maker{maker_fee:.6f}_taker{taker_fee:.6f}_"
-            f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v3_be_tp1"
+            f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v4_be_tp2"
         ),
     }
 
@@ -297,6 +299,26 @@ def _summarize(rows):
         "max_drawdown_r": round(drawdown, 4),
         "average_cost_r": round(sum(float(item["cost_r"]) for item in rows) / count, 4) if count else 0.0,
     }
+
+
+def _replay_selected(candidate, history, index, *, max_bars, limit_expiry_bars, **costs):
+    """Simulate from the first future bar, keeping time budgets equal across TFs."""
+    bars = history["15m"]
+    if micro := history.get("5m"):
+        decision = _closed_at(bars[index], "15m")
+        first = bisect_left(micro, decision, key=lambda bar: bar.time)
+        future = micro[first:first + (max_bars + limit_expiry_bars) * 3]
+        if (not future or future[0].time != decision
+                or any(b.time - a.time != 300_000 for a, b in zip(future, future[1:]))):
+            return None
+        return simulate_candidate(candidate, future, max_bars=max_bars * 3,
+                                  limit_expiry_bars=limit_expiry_bars * 3,
+                                  signal_candle=bars[index], execution_timeframe="5m", **costs)
+    if candidate.get("model_id"):
+        return None
+    future = bars[index + 1:index + 1 + max_bars + limit_expiry_bars]
+    return simulate_candidate(candidate, future, max_bars=max_bars,
+                              limit_expiry_bars=limit_expiry_bars, signal_candle=bars[index], **costs)
 
 
 
@@ -405,9 +427,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             "%s listing tarihi doğrulanamadı; istenen geçmişin tamamı zorunlu: %s",
             symbol, exc,
         )
-    history = load_historical(
-        symbol, days=days, now_ms=now_ms, listing_time_ms=listing_time_ms
-    )
+    history = load_historical(symbol, days=days, now_ms=now_ms, listing_time_ms=listing_time_ms)
     _validate_backtest_history(history, symbol)
     _validate_backtest_coverage(
         history, symbol, days, now_ms, listing_time_ms=listing_time_ms
@@ -470,24 +490,22 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         # single-decision selector used by live analysis. Never open seven
         # simultaneous strategy trades from one market snapshot.
         candidate = report.get("selected")
-        if not isinstance(candidate, dict) or index <= active_until:
+        if not isinstance(candidate, dict) or decision_ms <= active_until:
             continue
         strategy_id = candidate["strategy_id"]
-        future = candles[index + 1:index + 1 + max_holding_bars + limit_expiry_bars]
-        outcome = simulate_candidate(
-            candidate, future,
+        outcome = _replay_selected(
+            candidate, history, index,
             maker_fee=maker_fee, taker_fee=taker_fee,
             spread_rate=spread_rate, slippage_rate=slippage_rate,
             max_bars=max_holding_bars,
             limit_expiry_bars=limit_expiry_bars,
             funding_events=history.get("funding_records") or [],
-            signal_candle=candles[index],
         )
         if outcome is None:
             continue
         fill_time = int(outcome["fill_time_ms"])
         split = "is" if fill_time < is_cutoff else "oos"
-        active_until = index + outcome["bars_until_exit"]
+        active_until = int(outcome["closed_at_ms"])
         record = {
             **outcome,
             "strategy_id": strategy_id,
@@ -569,13 +587,14 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
     }
 
 
-def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_expiry_bars):
+def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_expiry_bars, cache_dir=None):
     """Compare both flag settings against the same cached Gate.io OHLCV."""
     import resource
     from pathlib import Path
     from statistics import median
 
-    from backtest import _load_cached_candles
+    import backtest
+    from strategies.smc.killzone_models import MODEL_NAMES
     from config import Config
     from gateio_futures import request_metrics
     from killzone_engine import KillZoneEngine
@@ -583,14 +602,19 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
 
     _disable_backtest_live_features()
     now_ms = int(time.time() * 1000)
-    history = {tf: _load_cached_candles(symbol, tf, 0, now_ms) or [] for tf in TIMEFRAME_DURATION_MS}
+    previous_cache = backtest.CACHE_DIR
+    try:
+        if cache_dir is not None:
+            backtest.CACHE_DIR = cache_dir
+        history = {tf: backtest._load_cached_candles(symbol, tf, 0, now_ms) or [] for tf in TF_PERIOD_MS}
+    finally:
+        backtest.CACHE_DIR = previous_cache
     history["symbol"] = symbol
-    history["5m"] = _load_cached_candles(symbol, "5m", 0, now_ms) or []
     bars = history["15m"]
     horizon = max_holding_bars + limit_expiry_bars
     last = len(bars) - 1 - horizon
     indices = _sample_indices(last, samples, step=step, warmup=299)
-    if len(indices) < 2 or not all(history[tf] for tf in ("1w", "1d", "4h", "15m")):
+    if len(indices) < 2 or not all(history[tf] for tf in ("1w", "1d", "4h", "15m", "5m")):
         raise RuntimeError(f"{symbol}: karşılaştırma için Gate.io mum geçmişi yetersiz")
     start, end = _closed_at(bars[indices[0]], "15m"), _closed_at(bars[indices[-1] + horizon], "15m")
     cutoff = start + int((end - start) * 0.7)
@@ -617,8 +641,10 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
             engine = AtlasEngine()
             windows, cpu_windows = [], []
             trades, setup_counts = [], defaultdict(int)
-            model_counts, session_counts = defaultdict(int), defaultdict(int)
-            model_funnel = defaultdict(lambda: defaultdict(int))
+            session_counts = defaultdict(int)
+            model_funnel = {model: dict(opportunities=0, raw_setups=0, confirmed_5m=0,
+                                        selected=0, rejected={}) for model in MODEL_NAMES}
+            regimes = defaultdict(int)
             errors, busy_until = 0, -1
             request_before = request_metrics().count
             rss_before = rss()
@@ -637,8 +663,18 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
                     windows.append((time.perf_counter() - started) * 1000)
                     cpu_windows.append((time.process_time() - cpu_started) * 1000)
                 report = result.get("strategy_lab") or {}
+                regime = (report.get("regime") or {}).get("label") or "UNKNOWN"
+                regimes[regime] += 1
                 for model in (report.get("diagnostics") or {}).get("killzone_models") or []:
-                    model_funnel[model["model_id"]][model["status"]] += 1
+                    counts = model_funnel[model["model_id"]]
+                    counts["opportunities"] += 1
+                    counts["raw_setups"] += int(model.get("raw", False))
+                    counts["confirmed_5m"] += int(model.get("verified", False))
+                    counts["selected"] += int(bool(model.get("selected")))
+                    if model.get("reason") and model["status"] != "FILTERED_NOT_SELECTED":
+                        reason = model["reason"].split(" (net RR=", 1)[0]
+                        rejected = counts["rejected"]
+                        rejected[reason] = rejected.get(reason, 0) + 1
                 selected = report.get("selected")
                 if not selected:
                     continue
@@ -646,15 +682,13 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
                 split = "IS" if decision_ms < cutoff else "OOS"
                 setup_counts[split] += 1
                 session_counts[zone] += 1
-                model_counts[model] += 1
-                if index <= busy_until:
+                if decision_ms <= busy_until:
                     continue
-                trade = simulate_candidate(selected, bars[index + 1:index + 1 + horizon],
-                                           max_bars=max_holding_bars, limit_expiry_bars=limit_expiry_bars,
-                                           signal_candle=bars[index])
+                trade = _replay_selected(selected, history, index,
+                                         max_bars=max_holding_bars, limit_expiry_bars=limit_expiry_bars)
                 if trade:
-                    busy_until = index + trade["bars_until_exit"]
-                    trades.append(dict(trade, session=zone, model=model, split=split))
+                    busy_until = int(trade["closed_at_ms"])
+                    trades.append(dict(trade, session=zone, model=model, split=split, regime=regime))
 
             label = "on" if enabled else "off"
             timings[label] = {
@@ -671,9 +705,12 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
                    for split in ("IS", "OOS")},
                 "by_session": {zone: {"setups": count, **_summarize([item for item in trades if item["session"] == zone])}
                                for zone, count in sorted(session_counts.items())},
-                "killzone_models": {model: {"setups": count, **_summarize([item for item in trades if item["model"] == model])}
-                                    for model, count in sorted(model_counts.items()) if model != "NATIVE"},
-                "killzone_model_funnel": {model: dict(counts) for model, counts in sorted(model_funnel.items())},
+                "killzone_models": {
+                    model: {"analyses": len(indices) - errors if enabled else 0,
+                            **counts, **_summarize([item for item in trades if item["model"] == model])}
+                    for model, counts in model_funnel.items()
+                },
+                "analysis_by_regime": dict(regimes),
                 "outside_session": {"setups": session_counts["OFF_SESSION"],
                                     **_summarize([item for item in trades if item["session"] == "OFF_SESSION"])},
                 "walk_forward": _walk_forward_summary(trades, start, end),
@@ -682,7 +719,7 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
         Config.KILLZONE_ENABLED = initial_flag
     return {"symbol": symbol, "provider": "Gate.io cached OHLCV", "decision_samples": len(indices),
             "start_ms": start, "end_ms": end, "timing": timings, "results": variants,
-            "coverage": "Cached 5m (if available)/15m/1h/4h/1d/1w; historical order flow, funding and peer market data "
+            "coverage": "Cached 5m/15m/1h/4h/1d/1w; historical order flow, funding and peer market data "
                         "are not provided by this comparison. Small samples do not establish profitability."}
 
 
@@ -694,6 +731,7 @@ def main():
     parser.add_argument("--max-holding-bars", type=int, default=32)
     parser.add_argument("--limit-expiry-bars", type=int, default=8)
     parser.add_argument("--compare-killzone-cached", type=int, metavar="SAMPLES")
+    parser.add_argument("--cache-dir", help="Gate.io mum önbelleği (Killzone karşılaştırması)")
     parser.add_argument("--persist", action="store_true", help="Doğrulanmış maliyet modeliyle IS/OOS sonuçlarını performans günlüğüne yaz")
     args = parser.parse_args()
     if args.days <= 0 or args.step <= 0 or args.max_holding_bars <= 0 or args.limit_expiry_bars <= 0:
@@ -705,6 +743,7 @@ def main():
             args.symbol, samples=args.compare_killzone_cached,
             step=None if args.step == 1 else args.step,
             max_holding_bars=args.max_holding_bars, limit_expiry_bars=args.limit_expiry_bars,
+            cache_dir=args.cache_dir,
         )
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return

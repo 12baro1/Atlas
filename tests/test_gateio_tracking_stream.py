@@ -36,10 +36,8 @@ def test_stream_tracks_entry_and_each_partial_target_before_five_minute_close():
         state, tracked = evaluate_live(BTC, state, json.dumps(tracked), START + elapsed, stream.trade_range)
         assert state == expected_state
         assert tracked.get("tps_hit", []) == target_levels
-        if 2 in target_levels:
-            assert tracked["trailing_stop"] == tracked["entry"]
-        elif 1 in target_levels:
-            assert tracked["trailing_stop"] == tracked["stop_loss"]
+        if target_levels:
+            assert tracked["trailing_stop"] == tracked["entry" if 2 in target_levels else "stop_loss"]
     assert tracked["status"] == "TP3"
 
 

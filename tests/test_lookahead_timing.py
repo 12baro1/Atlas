@@ -13,7 +13,7 @@ def _candle(t, o=100, h=101, l=99, c=100):
 
 
 def test_htf_period_map_is_complete():
-    assert set(TF_PERIOD_MS) == {"15m", "1h", "4h", "1d", "1w"}
+    assert set(TF_PERIOD_MS) == {"5m", "15m", "1h", "4h", "1d", "1w"}
     assert TF_PERIOD_MS["1h"] == 3600_000
     assert TF_PERIOD_MS["1d"] == 86400_000
 

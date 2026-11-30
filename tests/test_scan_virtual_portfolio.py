@@ -1050,3 +1050,36 @@ def test_unrequested_pool_publication_never_creates_trade_from_subscription_alon
     pool.tracking.set_symbol_tracking(bot.chat_id, BTC, enabled=True)
     pool.publish_cycle(1, [observation()])
     assert not pool.tracking.tracked(bot.chat_id)
+
+
+def test_valid_killzone_is_published_before_the_batch_fills_and_ranks_first(tmp_path, pool, monkeypatch):
+    from config import Config
+    import time
+
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
+    stamp = int(time.time() * 1000)
+    ordinary = observation("ETH/USDT:USDT", stamp=stamp)
+    pool.publish_cycle(1, [ordinary])
+    queue = ScanQueue(tmp_path / "killzone-early")
+    try:
+        queue.rebuild([BTC] + [f"S{i}/USDT:USDT" for i in range(1, 20)])
+        generation = queue.current_generation()
+        # Match the next scan generation in an existing pool.
+        if generation <= 1:
+            queue.rebuild([BTC] + [f"S{i}/USDT:USDT" for i in range(1, 20)])
+            generation = queue.current_generation()
+        claim = queue.claim_next()
+        observed = observation(claim["symbol"], stamp=stamp)
+        observed["setup"].update(strategy_id="smc", model_id="SESSION_REVERSAL",
+                                 confidence=50, killzone={"session": "LONDON"})
+        queue.complete(claim["symbol"], True, claim=claim, result=observed)
+        runtime = MagicMock()
+        runtime._opportunity_pool.return_value = pool
+        scanner = ScanService(runtime, queue, MagicMock(), continuous=True)
+        scanner._publish_scan_batches(pool, generation, complete=False)
+
+        assert queue.progress(generation)["done"] == 1
+        assert pool.get_best_setups(limit=1)[0].model_id == "SESSION_REVERSAL"
+        assert not pool.tracking.tracked("chat")
+    finally:
+        queue.close()

@@ -907,7 +907,9 @@ class OpportunityPool:
                                 score -= 0.10
                     return score
 
-                candidates.sort(key=lambda c: (composite(c), str(c.symbol), str(c.setup_id)), reverse=True)
+                candidates.sort(key=lambda c: (
+                    c.strategy_id == "smc" and bool(c.model_id), composite(c), str(c.symbol), str(c.setup_id),
+                ), reverse=True)
             else:
                 # Sort by net RR after costs desc, then confidence desc, then RR desc
                 candidates.sort(key=lambda c: (c.net_rr_after_costs or 0, c.confidence or 0, c.net_rr or 0), reverse=True)

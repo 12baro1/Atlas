@@ -1,5 +1,3 @@
-import pytest
-
 from strategy_backtest import simulate_candidate, _snapshot_at
 from backtest_runner import BacktestRunner
 from backtest import _configured_partial_tp_weights
@@ -39,16 +37,15 @@ def test_same_bar_stop_and_target_resolves_to_stop():
     assert outcome["net_r"] == -1.0
 
 
-def test_strategy_replay_keeps_original_stop_after_tp1_and_moves_at_tp2():
+def test_strategy_replay_keeps_first_stop_until_tp2():
     outcome = simulate_candidate(
         candidate(), [Bar(100, 101, 99, 101), Bar(101, 103, 101, 103),
-                      Bar(103, 103, 99.5, 100), Bar(101, 105, 100.5, 105),
-                      Bar(105, 105, 99.5, 100)],
+                      Bar(103, 103, 99.5, 100), Bar(100, 105, 100, 105)],
         maker_fee=0, taker_fee=0, spread_rate=0, slippage_rate=0,
     )
     assert outcome["exit_reason"] == "TRAILING_STOP"
-    assert outcome["bars_until_exit"] == 5
-    assert outcome["gross_r"] == pytest.approx(1.225)
+    assert outcome["bars_until_exit"] == 4
+    assert outcome["gross_r"] == 1.225
 
 
 def test_two_replays_pass_identical_closed_primary_benchmark_and_sector_bars():
@@ -454,3 +451,28 @@ def test_replay_validates_coverage_at_requested_time(monkeypatch):
     monkeypatch.setattr(replay, "_validate_backtest_coverage", check)
     with pytest.raises(ValueError, match="coverage checked"):
         replay.run_seven_strategy_backtest("BTC/USDT:USDT")
+
+
+def test_killzone_replay_starts_at_next_5m_open_and_never_falls_back_to_15m(monkeypatch):
+    from unittest.mock import Mock
+    import strategy_backtest
+    from core.candle import Candle
+
+    start = 1_800_000_000_000
+    def candle_at(offset):
+        return Candle(time=start + offset, open=100, high=102, low=99, close=101, volume=1)
+
+    decision_bar = candle_at(0)
+    plan = {"model_id": "SESSION_REVERSAL"}
+    simulator = Mock(return_value={"closed_at_ms": start + 1_200_000})
+    monkeypatch.setattr(strategy_backtest, "simulate_candidate", simulator)
+    history = {"15m": [decision_bar, candle_at(900_000)]}
+    assert strategy_backtest._replay_selected(plan, history, 0, max_bars=4, limit_expiry_bars=2) is None
+    simulator.assert_not_called()
+
+    history["5m"] = [candle_at(i * 300_000) for i in range(21)]
+    assert strategy_backtest._replay_selected(plan, history, 0, max_bars=4, limit_expiry_bars=2)
+    args, kwargs = simulator.call_args
+    assert args[1][0].time == start + 900_000
+    assert kwargs == {"max_bars": 12, "limit_expiry_bars": 6, "signal_candle": decision_bar,
+                      "execution_timeframe": "5m"}

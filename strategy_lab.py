@@ -995,6 +995,7 @@ class SevenStrategyLab:
         eligible = []
         smc_geometries = set()
         session_events = set()
+        native_smc = {}
         for candidate in generated:
             # All five strategies share one structural geometry filter.
             # Raw candidates must have valid entry/stop/three targets after
@@ -1120,9 +1121,16 @@ class SevenStrategyLab:
                 _record_common_filter(candidate, "REJECTED", "KILLZONE_DUPLICATE_OPPORTUNITY")
                 continue
             if candidate["strategy_id"] == "smc":
-                smc_geometries.add(geometry)
                 if model_id:
+                    smc_geometries.add(geometry)
                     session_events.add(session_event)
+                    duplicate = native_smc.pop(geometry, None)
+                    if duplicate is not None:
+                        eligible.remove(duplicate)
+                        duplicate.update(status="FILTERED_NOT_SELECTED", rejection_stage="SINGLE_DECISION",
+                                         rejection_reasons=["KILLZONE_DUPLICATE_NATIVE_PLAN"])
+                else:
+                    native_smc[geometry] = candidate
             candidate["status"] = "FILTERED_SETUP"
             eligible.append(candidate)
             _record_common_filter(candidate, "PASSED")
@@ -1183,6 +1191,7 @@ class SevenStrategyLab:
                 killzone_models.append({
                     "model_id": item["model_id"], "status": item["status"],
                     "reason": next(iter(item.get("rejection_reasons") or ()), None),
+                    "raw": True, "verified": True,
                     "selected": item is selected,
                 })
 
@@ -1244,7 +1253,7 @@ class SevenStrategyLab:
             "candidate_count": len(generated),
             "validated_candidate_count": len(eligible),
             "selected": selected,
-            "selection_method": "single_common_filter_then_regime_adjusted_strength_net_rr_rank",
+            "selection_method": "single_common_filter_then_killzone_priority_strength_net_rr_rank",
             "performance_status": "OBSERVATIONAL_ONLY_NOT_AN_ELIGIBILITY_GATE",
             "warning": (
                 "Strategy-native setup rules remain inside each generator. All shared risk, "
