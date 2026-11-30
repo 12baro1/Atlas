@@ -24,7 +24,7 @@ işlem ve giriş onayı içermez.
 | Volatility Expansion | 0 | 4 |
 | ICT Silver Bullet | 0 | 0 |
 
-## Güncel main ile yeni akış
+## PR #288 ile 15M ve 5M akışı
 
 Korumalı SMC stopunu içeren `729a78b` ile birleştirilen sürüm ölçüldü.
 Gate.io USDT perpetual BTC, ETH, BNB, SOL ve DOGE verileri kullanıldı.

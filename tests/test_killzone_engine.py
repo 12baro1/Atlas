@@ -320,3 +320,72 @@ def test_live_5m_fetch_uses_one_cached_request_per_candle(monkeypatch):
         provider.fetch_ohlcv.assert_called_with("BTC/USDT:USDT", "5m", limit=96)
     finally:
         data_engine.invalidate_all()
+
+
+@pytest.mark.parametrize("direction, swept, expected", [
+    ("LONG", 108, 112),
+    ("SHORT", 92, 88),
+])
+def test_target_tapped_after_higher_timeframe_close_is_not_reused(direction, swept, expected):
+    from strategies.smc.killzone_models import target_structure
+    from strategy_lab import _finalize_candidate_geometry
+
+    stamp = ms("2026-11-28T07:30")
+    hourly = [candle(stamp - 30 * 60_000 - (5 - i) * 3_600_000) for i in range(5)]
+    hourly[2] = candle(hourly[2].time, h=108, low=92)
+    # The next 1h bar is open. A closed 5m wick already touched the pivot.
+    lower = candle(stamp - 300_000, h=108 if direction == "LONG" else 103,
+                   low=92 if direction == "SHORT" else 97)
+    # A future, still-open 5m wick may not consume the remaining targets.
+    future = candle(stamp, h=125, low=75)
+    structure, tails = target_structure({"1h": hourly}, [lower, future], stamp)
+
+    sign = 1 if direction == "LONG" else -1
+    candidate = {"direction": direction, "entry": 100, "stop_loss": 100 - sign * 4, "atr": 1}
+    liquidity = [100 + sign * delta for delta in (12, 16, 20)]
+    old = dict(candidate)
+    assert _finalize_candidate_geometry(
+        old, structure, preserve_initial_stop=True, liquidity_targets=liquidity,
+    ) is None
+    assert old["tp1"] == swept
+    assert _finalize_candidate_geometry(
+        candidate, structure, preserve_initial_stop=True, liquidity_targets=liquidity,
+        target_tails=tails,
+    ) is None
+    assert candidate["tp1"] == expected
+    assert candidate["stop_loss"] == old["stop_loss"]
+
+
+@pytest.mark.parametrize("rejection", ["geometry", "common_risk"])
+def test_killzone_retries_another_confirmed_5m_zone(monkeypatch, rejection):
+    from strategies.smc import killzone_models
+    import strategy_lab
+
+    data, smc = smc_snapshot()
+    match = killzone_models._model_matches
+    monkeypatch.setattr(killzone_models, "_model_matches",
+                        lambda *args: [item for item in match(*args) if item[0] == "SESSION_REVERSAL"])
+    monkeypatch.setattr(killzone_models, "_poi_candidates", lambda *args: iter([
+        ("FVG", 27, 102.7, 102.9, "latest-fvg"),
+        ("OB", 26, 101.1, 101.5, "older-ob"),
+    ]))
+    if rejection == "geometry":
+        smc["analysis"]["killzone"]["levels"][1]["price"] = 109
+    else:
+        original = strategy_lab._risk_validate_candidate
+
+        def reject_latest(candidate):
+            if candidate.get("model_id") and candidate["entry"] >= 102.7:
+                return {"eligible": False, "reason": "COMMON_STOP_COST_TEST"}
+            return original(candidate)
+
+        monkeypatch.setattr(strategy_lab, "_risk_validate_candidate", reject_latest)
+
+    report = SevenStrategyLab().analyze(data, smc_result=smc)
+    selected = report["selected"]
+    assert selected["model_id"] == "SESSION_REVERSAL"
+    assert selected["killzone"]["poi_source"] == "OB"
+    assert selected["entry"] == pytest.approx(101.3)
+    assert selected["estimated_net_rr"] >= Config.MINIMUM_NET_RR
+    rows = [row for row in report["diagnostics"]["killzone_models"] if row["model_id"] == "SESSION_REVERSAL"]
+    assert len(rows) == 1 and rows[0]["selected"]

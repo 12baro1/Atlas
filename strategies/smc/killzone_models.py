@@ -1,5 +1,6 @@
 """Session-specific hypotheses inside SMC. The common filter still owns eligibility."""
 import math
+from bisect import bisect_left
 from statistics import median
 
 from killzone_engine import BAR_MS, REFERENCES
@@ -207,8 +208,29 @@ def five_minute_context(data, cutoff):
     return (bars, atr, pivots, events, zones), None
 
 
+def target_structure(data, micro_bars, cutoff):
+    """Pair each swing history with price extremes observed after its last close."""
+    histories = {
+        timeframe: closed_htf_candles(data.get(timeframe), cutoff, timeframe)
+        for timeframe in ("15m", "1h", "4h", "1d", "1w") if data.get(timeframe)
+    }
+    observations = [*histories.values(), closed_htf_candles(micro_bars, cutoff, "5m")]
+    candle_sets, tails = [], []
+    for timeframe, bars in histories.items():
+        if not bars:
+            continue
+        last_close = bars[-1].time + TF_PERIOD_MS[timeframe]
+        later_bars = [bar for series in observations
+                      for bar in series[bisect_left(series, last_close, key=lambda bar: bar.time):]
+                      if 0 < bar.low <= bar.high < math.inf]
+        candle_sets.append(bars)
+        tails.append((max((bar.high for bar in later_bars), default=-math.inf),
+                      min((bar.low for bar in later_bars), default=math.inf)))
+    return candle_sets, tails
+
+
 def confirm_opportunity(opportunity, micro, context, data):
-    """Turn a 15m hypothesis into an actionable 5m LIMIT or return its blocker."""
+    """Return distinct 5m LIMIT entries, newest first, or a confirmation blocker."""
     bars, atr, pivots, events, zones = micro
     direction = opportunity["direction"]
     model = opportunity["model_id"]
@@ -217,27 +239,25 @@ def confirm_opportunity(opportunity, micro, context, data):
     expected = "BULLISH" if sign > 0 else "BEARISH"
     since = next((index for index, bar in enumerate(bars) if bar.time >= opportunity["event_start"]), None)
     if since is None or bars[0].time > opportunity["event_start"]:
-        return None, "KILLZONE_5M_EVENT_HISTORY_MISSING"
+        return [], "KILLZONE_5M_EVENT_HISTORY_MISSING"
     latest = next((item for item in reversed(events) if item["break_index"] >= since), None)
     if not latest or latest["direction"] != expected:
-        return None, "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING"
+        return [], "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING"
 
     # A reversal can use a CHoCH, or the first opposing swing break after
     # a reclaimed 15m sweep. Continuation accepts a same-direction BOS.
     break_index = latest["break_index"]
-    if not opportunity["breakout"]:
-        restored = sign * (bars[-1].close - level["price"]) > 0
-        if not restored:
-            return None, "KILLZONE_5M_RECLAIM_LOST"
+    if not opportunity["breakout"] and sign * (bars[-1].close - level["price"]) <= 0:
+        return [], "KILLZONE_5M_RECLAIM_LOST"
     impulse = next((bar for bar in bars[max(since, break_index - 2):]
                     if sign * (bar.close - bar.open) >= 0.6 * atr), None)
     if impulse is None:
-        return None, "KILLZONE_5M_DISPLACEMENT_MISSING"
+        return [], "KILLZONE_5M_DISPLACEMENT_MISSING"
     spot = _current_price(data)
     if spot is None:
-        return None, "KILLZONE_PRICE_UNAVAILABLE"
+        return [], "KILLZONE_PRICE_UNAVAILABLE"
     if model == "SILVER_BULLET" and not opportunity["objectives"]:
-        return None, "SILVER_BULLET_NO_SESSION_DRAW"
+        return [], "SILVER_BULLET_NO_SESSION_DRAW"
 
     stop_pivot = next((point for point in reversed(pivots)
                        if point.kind == ("LOW" if sign > 0 else "HIGH")
@@ -248,6 +268,8 @@ def confirm_opportunity(opportunity, micro, context, data):
         anchor = min(anchor, stop_pivot.price) if sign > 0 else max(anchor, stop_pivot.price)
     pois = sorted(_poi_candidates(zones, direction, max(since, break_index - 1), len(bars) - 1),
                   key=lambda item: (item[1], item[0] == "FVG"), reverse=True)
+    plans, seen = [], set()
+    stop_atr = max(atr, _atr(data["15m"]) or atr)
     for source, formed, low, high, poi_event in pois:
         if model == "SILVER_BULLET" and (source != "FVG"
                 or not context["silver_start_ms"] <= bars[formed].time < context["silver_end_ms"]):
@@ -258,13 +280,12 @@ def confirm_opportunity(opportunity, micro, context, data):
         if sign * (spot - entry) <= 0:
             continue
         if opportunity["breakout"] and sign * (bars[-1].close - level["price"]) <= 0:
-            return None, "KILLZONE_5M_BREAKOUT_ACCEPTANCE_LOST"
+            return [], "KILLZONE_5M_BREAKOUT_ACCEPTANCE_LOST"
         if model in _RETEST_MODELS and not any(
             (bar.low <= high if sign > 0 else bar.high >= low)
             and sign * (bar.close - level["price"]) > 0 for bar in bars[break_index + 1:]
         ):
             continue
-        stop_atr = max(atr, _atr(data["15m"]) or atr)
         stop_details = structural_stop(direction, entry, low if sign > 0 else high, stop_atr,
                                        bars, data["15m"], confirmed_anchor=anchor)
         if not stop_details:
@@ -273,6 +294,10 @@ def confirm_opportunity(opportunity, micro, context, data):
         if any((bar.low <= stop if sign > 0 else bar.high >= stop)
                for bar in bars[max(formed, break_index) + 1:]):
             continue
+        geometry = (entry, stop, low, high)
+        if geometry in seen:
+            continue
+        seen.add(geometry)
         htf = [key for key in ("smc_1h_structure", "smc_h4_structure") if _recent_break(data.get(key), direction)]
         ote = data.get("smc_ote") or {}
         try:
@@ -281,9 +306,9 @@ def confirm_opportunity(opportunity, micro, context, data):
         except (TypeError, ValueError, KeyError, OverflowError):
             ote_aligned = False
         confirmed = "CHoCH" if latest["choch"] else "BOS"
-        return {
+        plans.append({
             "model_id": model, "direction": direction, "entry_type": "LIMIT",
-            "entry": entry, **stop_details, "atr": stop_atr, "objectives": opportunity["objectives"],
+            "entry": entry, **stop_details, "atr": stop_atr,
             "killzone_poi": (low, high), "higher_timeframe_alignment": len(htf), "ote_aligned": ote_aligned,
             "supporting_event_ids": list(dict.fromkeys(filter(None, (level["event_id"], latest["event_id"], poi_event)))),
             "killzone": {"session": context["zone"] if context["active"] else context["silver"],
@@ -291,5 +316,5 @@ def confirm_opportunity(opportunity, micro, context, data):
                          "liquidity_state": level["state"], "level_id": level["level_id"],
                          "confirmation": f"15m {level['state']} · 5m {confirmed}, displacement, {source}",
                          "poi_source": source, "session_start_ms": context["session_start_ms"]},
-        }, None
-    return None, "KILLZONE_5M_FRESH_ENTRY_POI_MISSING"
+        })
+    return plans, None if plans else "KILLZONE_5M_FRESH_ENTRY_POI_MISSING"

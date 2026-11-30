@@ -133,6 +133,7 @@ def _risk_validate_candidate(candidate):
 
 def _finalize_candidate_geometry(
     candidate, candle_sets, *, preserve_initial_stop=False, liquidity_targets=(), target_reference=None,
+    target_tails=None,
 ):
     """Apply shared swing invalidation and real-liquidity targets after generation.
 
@@ -161,7 +162,7 @@ def _finalize_candidate_geometry(
     swing_highs, swing_lows = [], []
     intact_swing_highs, intact_swing_lows = [], []
     valid_structure_sets = 0
-    for candle_set in candle_sets or []:
+    for set_index, candle_set in enumerate(candle_sets or []):
         sample = list(candle_set or [])[-120:]
         # Do not combine or interpolate malformed timeframe data.
         if any(not _valid_ohlc(item) for item in sample):
@@ -171,14 +172,17 @@ def _finalize_candidate_geometry(
         lows = [_value(item, "low") for item in sample]
         later_high = max(highs[-2:], default=-math.inf)
         later_low = min(lows[-2:], default=math.inf)
+        target_high, target_low = target_tails[set_index] if target_tails is not None else (-math.inf, math.inf)
         for index in range(len(sample) - 3, 1, -1):
             high, low = highs[index], lows[index]
             if high > max(highs[index - 2:index] + highs[index + 1:index + 3]):
-                swing_highs.append(high)
+                if target_tails is None or high > max(later_high, target_high):
+                    swing_highs.append(high)
                 if high >= later_high:
                     intact_swing_highs.append(high)
             if low < min(lows[index - 2:index] + lows[index + 1:index + 3]):
-                swing_lows.append(low)
+                if target_tails is None or low < min(later_low, target_low):
+                    swing_lows.append(low)
                 if low <= later_low:
                     intact_swing_lows.append(low)
             later_high = max(later_high, high)
@@ -1155,11 +1159,11 @@ class SevenStrategyLab:
                 candidate["rejection_stage"] = "SINGLE_DECISION"
                 candidate["rejection_reasons"] = ["Another eligible setup ranked higher"]
 
+        status_rank = {
+            "SELECTED": 4, "FILTERED_NOT_SELECTED": 3, "BLOCKED_ENTRY_PREFLIGHT": 2,
+            "BLOCKED_COMMON_FILTER": 1,
+        }
         if alternatives:
-            status_rank = {
-                "SELECTED": 4, "FILTERED_NOT_SELECTED": 3, "BLOCKED_ENTRY_PREFLIGHT": 2,
-                "BLOCKED_COMMON_FILTER": 1,
-            }
             smc_index = next(i for i, item in enumerate(results) if item["strategy_id"] == "smc")
             results[smc_index] = max(
                 [results[smc_index], *alternatives],
@@ -1186,14 +1190,19 @@ class SevenStrategyLab:
                 "selected": item is selected,
             })
 
-        for item in generated:
-            if item.get("model_id"):
-                killzone_models.append({
-                    "model_id": item["model_id"], "status": item["status"],
-                    "reason": next(iter(item.get("rejection_reasons") or ()), None),
-                    "raw": True, "verified": True,
-                    "selected": item is selected,
-                })
+        # Group entry variants by the original opportunity so one market event
+        # does not inflate model production, rejection or selection statistics.
+        model_candidates = {}
+        for item in alternatives:
+            key = (item["model_id"], item["direction"], item["killzone"]["level_id"])
+            model_candidates.setdefault(key, []).append(item)
+        for variants in model_candidates.values():
+            item = max(variants, key=lambda option: status_rank.get(option["status"], 0))
+            killzone_models.append({
+                "model_id": item["model_id"], "status": item["status"],
+                "reason": next(iter(item.get("rejection_reasons") or ()), None),
+                "raw": True, "verified": True, "selected": item is selected,
+            })
 
         # Veri kullanım raporu: yalnızca gözlemlenebilirlik. Seçim bittikten
         # sonra, her stratejinin NİHAİ durumu, jeneratör girdi durumu ve ortak
