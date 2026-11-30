@@ -138,3 +138,29 @@ Range Breakout, üç Judas Swing ve bir AMD seçildi. Hatalı ETH
 Continuation elendi. Aynı karar anında seçilen AMD planı LIMIT girişine
 ulaşmadı. Bu tekrarda Killzone işlemi gerçekleşmedi. Önceki koşulda
 işlem gören normal BNB planının −1,2724R sonucu tekrarlandı.
+
+## Sekiz modelde olay sırası ve doğrulama
+
+PR #290 ile aynı beş sembol ve aynı 180 karar kapanışı kullanıldı.
+Ortak stop, hedef, yürütme ve maliyet kuralları aynı kaldı. Olay başlangıcı,
+süpürme iğnesi, geri kazanma ve kırılım kabulü yalnızca karar anında
+kapanmış mumlardan belirlendi. Model koşulları mimari belgesinde yer alır.
+
+| Model | 15M fırsat | 5M onayı | Seçim | Sanal işlem | Net R |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Session Reversal | 42 | 8 | 1 | 0 | — |
+| Session Continuation | 38 | 0 | 0 | 0 | — |
+| Judas Swing | 26 | 1 | 0 | 0 | — |
+| Power of Three / AMD | 11 | 5 | 2 | 0 | — |
+| Session Range Breakout | 22 | 12 | 5 | 0 | — |
+| Liquidity Sweep & Reclaim | 61 | 5 | 0 | 0 | — |
+| Volatility Expansion | 18 | 14 | 3 | 0 | — |
+| ICT Silver Bullet | 21 | 1 | 1 | 1 | −1,2680 |
+| Toplam | 239 | 46 | 12 | 1 | −1,2680 |
+
+PR #290 sürümünde aynı örneklem 240 fırsat, 24 onay, 8 seçim ve sıfır
+Killzone işlemi üretmişti. Bu tekrarda bir BNB Silver Bullet işlemi
+gerçekleşti. Örneklem dışında işlem gerçekleşmedi. En sık ret nedenleri
+5M yön kırılımının eksikliği (128), eksik 5M olay geçmişi (25) ve
+doğrulanmamış 5M retest (24) oldu. Bu gözlemlerle kârlılık veya beklenen
+isabet oranı hesaplanamaz.

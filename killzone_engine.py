@@ -106,12 +106,19 @@ def _session_metrics(rows):
 
 def _liquidity_state(price, side, rows, start, continuous):
     state, changed_at, wick, outside_closes = "UNTOUCHED", start, price, 0
+    excursion_at, sequence_wick, probing = start, price, False
     for stamp, _, high, low, close, _ in rows:
         extreme = high if side == "HIGH" else low
         depth = extreme - price if side == "HIGH" else price - extreme
         outside = close > price if side == "HIGH" else close < price
-        if depth > 0:
-            wick = max(wick, extreme) if side == "HIGH" else min(wick, extreme)
+        new_excursion = depth > 0 and not probing
+        if new_excursion:
+            excursion_at, sequence_wick = stamp, price
+        probing = depth > 0
+        if probing:
+            extreme_of = max if side == "HIGH" else min
+            wick = extreme_of(wick, extreme)
+            sequence_wick = extreme_of(sequence_wick, extreme)
         previous = state
         if outside:
             outside_closes += 1
@@ -121,15 +128,15 @@ def _liquidity_state(price, side, rows, start, continuous):
             outside_closes = 0
         elif state == "FAILED_BREAKOUT":
             state = "RECLAIMED"
-        elif depth > 0 and state not in {"SWEPT", "RECLAIMED"}:
+        elif depth > 0 and (new_excursion or state not in {"SWEPT", "RECLAIMED"}):
             state = "SWEPT"
         elif depth == 0 and state == "UNTOUCHED":
             state = "TOUCHED"
-        if state != previous:
+        if state != previous or (state == "SWEPT" and new_excursion):
             changed_at = stamp + BAR_MS
     if not continuous:
         state = "INVALIDATED"
-    return state, changed_at, wick
+    return state, changed_at, wick, excursion_at, sequence_wick
 
 
 class KillZoneEngine:
@@ -213,9 +220,10 @@ class KillZoneEngine:
             continuous = len(after) == (cutoff - end) // BAR_MS
             for side in ("HIGH", "LOW"):
                 price = session[side.lower()]
-                state, event_at, wick = _liquidity_state(price, side, after, end, continuous)
+                state, event_at, wick, excursion_at, sequence_wick = _liquidity_state(price, side, after, end, continuous)
                 level = dict(level_id=f"{symbol}:{name}:{start}:{side}", source=name, side=side, price=price,
                              formed_ms=end, state=state, event_ms=event_at, wick=wick,
+                             excursion_ms=excursion_at, sequence_wick=sequence_wick,
                              taken=state in {"SWEPT", "BREAKOUT", "FAILED_BREAKOUT", "RECLAIMED"}
                              or (state == "TOUCHED" and wick != price))
                 level["event_id"] = f"{level['level_id']}:{event_at}:{state}"

@@ -59,7 +59,7 @@ def _poi_candidates(analysis, direction, event_index, last_index):
                 yield source, formed, low, high, item.get("event_id")
 
 
-def _model_matches(context, level, bars, event_index, direction, atr, analysis):
+def _model_matches(context, level, bars, event_index, direction, atr, analysis, *, latest_reference=True):
     event = bars[event_index]
     newest = bars[-1]
     latest_close = newest.close
@@ -68,45 +68,50 @@ def _model_matches(context, level, bars, event_index, direction, atr, analysis):
     source = level["source"]
     zone = context["zone"]
     relevant = source in REFERENCES.get(zone, ()) or source == "PREVIOUS_DAY"
-    first = event.time + BAR_MS - context["session_start_ms"]
+    excursion = level.get("excursion_ms", event.time)
+    first = excursion - context["session_start_ms"]
     local_break = _recent_break(analysis.get("smc_15m_structure"), direction, event_index)
     since = bars[event_index:]
-    impulse = next((item for item in reversed(since)
-                    if sign * (item.close - item.open) >= 0.6 * atr), None)
-    dispersion = sign * (latest_close - event.open)
-    extreme = level["wick"]
+    extreme = level.get("sequence_wick", level["wick"])
     ref_price = level["price"]
     tol = 0.25 * atr
-    prior = bars[max(0, event_index - 8):event_index]
+    excursion_index = bisect_left(bars, excursion, key=lambda bar: bar.time)
+    prior = bars[max(0, excursion_index - 8):excursion_index]
     if len(prior) < 6:
         return []
     reversal_direction = local_break or sign * (latest_close - event.open) > 0
     compressed = (max(bar.high for bar in prior) - min(bar.low for bar in prior) <= 2.4 * atr)
     prior_range = median(bar.high - bar.low for bar in prior)
     models = []
+    if sign * (latest_close - ref_price) <= 0:
+        return models
     if not is_breakout:
         if relevant and reversal_direction and sign * (latest_close - ref_price) > 0.25 * atr:
             models.append(("SESSION_REVERSAL", extreme, "MIDPOINT"))
-        if relevant and reversal_direction and 0 < first <= 60 * 60_000 and level["state"] == "RECLAIMED":
+        if relevant and reversal_direction and 0 <= first < 60 * 60_000:
             models.append(("JUDAS_SWING", extreme, "DISTAL"))
-        if compressed and dispersion > atr and sign * (
-            latest_close - (max(bar.high for bar in prior) if sign > 0 else min(bar.low for bar in prior))
-        ) > 0:
+        prior_boundary = max(bar.high for bar in prior) if sign > 0 else min(bar.low for bar in prior)
+        if compressed and any(
+            sign * (bar.close - bar.open) >= 0.6 * atr and sign * (bar.close - prior_boundary) > 0
+            for bar in since
+        ) and sign * (latest_close - prior_boundary) > 0:
             models.append(("AMD", extreme, "MIDPOINT"))
-        if (level["state"] == "RECLAIMED" and reversal_direction and impulse is None
-                and sign * (latest_close - ref_price) > 0):
-            # A slower multi-bar reclaim has its own retest-based entry.
+        if level["state"] == "RECLAIMED" and excursion < event.time and reversal_direction:
+            # A multi-bar reclaim has its own retest-based entry.
             models.append(("LIQUIDITY_SWEEP_RECLAIM", extreme, "RETEST"))
     else:
         if any((bar.low <= ref_price + tol if sign > 0 else bar.high >= ref_price - tol)
                               and sign * (bar.close - ref_price) > 0 for bar in since[1:]):
             models.append(("SESSION_CONTINUATION", ref_price, "RETEST"))
-        if relevant and sign * (latest_close - ref_price) >= 0.5 * atr:
+        if relevant and latest_reference and sign * (latest_close - ref_price) >= 0.5 * atr:
             models.append(("SESSION_RANGE_BREAKOUT", ref_price, "DISTAL"))
-        if (impulse is not None and prior_range > 0 and dispersion >= 1.2 * atr
-                and impulse.high - impulse.low >= 1.8 * prior_range):
-            models.append(("VOLATILITY_EXPANSION", event.open, "MIDPOINT"))
-    if context.get("silver") and sign * (latest_close - ref_price) > 0:
+        expansion = next((bar for bar in since
+                          if sign * (bar.close - bar.open) >= 0.6 * atr
+                          and sign * (bar.close - ref_price) >= 0.5 * atr
+                          and bar.high - bar.low >= 1.8 * prior_range), None)
+        if expansion is not None and prior_range > 0 and sign * (latest_close - ref_price) >= 0.5 * atr:
+            models.append(("VOLATILITY_EXPANSION", ref_price, "MIDPOINT"))
+    if (context.get("silver") and context["silver_start_ms"] <= excursion < context["silver_end_ms"]):
         models.append(("SILVER_BULLET", ref_price if is_breakout else extreme, "MIDPOINT"))
     return models
 
@@ -123,12 +128,17 @@ def scan_opportunities(analysis, data, context):
     if not atr or spot is None:
         return
     levels = context.get("levels") or []
+    latest_source = {}
+    for level in levels:
+        source, formed = level["source"], level.get("formed_ms", 0)
+        latest_source[source] = max(latest_source.get(source, 0), formed)
     for level in levels:
         breakout = level["state"] == "BREAKOUT"
         if not breakout and level["state"] not in _REVERSAL:
             continue
         elapsed = cutoff - level["event_ms"]
-        if not 0 <= elapsed <= 4 * BAR_MS or level["event_ms"] <= context["session_start_ms"]:
+        start = min(context["session_start_ms"], context.get("silver_start_ms") or context["session_start_ms"])
+        if not 0 <= elapsed <= 4 * BAR_MS or level["event_ms"] <= start:
             continue
         event_index = len(bars) - 1 - elapsed // BAR_MS
         direction = "LONG" if (level["side"] == "HIGH") == breakout else "SHORT"
@@ -136,12 +146,18 @@ def scan_opportunities(analysis, data, context):
         objectives = [target for target in levels if target["state"] == "UNTOUCHED"
                       and target["side"] == ("HIGH" if sign > 0 else "LOW")
                       and sign * (target["price"] - spot) > 0]
-        for model, anchor, method in _model_matches(context, level, bars, event_index, direction, atr, analysis):
-            if not context["active"] and model != "SILVER_BULLET":
+        latest = level.get("formed_ms", 0) == latest_source[level["source"]]
+        for model, anchor, method in _model_matches(
+            context, level, bars, event_index, direction, atr, analysis, latest_reference=latest,
+        ):
+            if model != "SILVER_BULLET" and (
+                not context["active"] or level["event_ms"] <= context["session_start_ms"]
+            ):
                 continue
             yield dict(model_id=model, direction=direction, level=level, objectives=objectives,
                        event_wick=bars[event_index].low if sign > 0 else bars[event_index].high,
-                       event_start=bars[event_index].time, anchor=anchor, method=method, breakout=breakout)
+                       excursion_start=level.get("excursion_ms", bars[event_index].time),
+                       anchor=anchor, method=method, breakout=breakout)
 
 
 def _micro_structure(bars):
@@ -232,12 +248,9 @@ def target_structure(data, micro_bars, cutoff):
 def _retests_poi(bar, sign, level, low, high, *, level_tolerance=None):
     if bar.low > high or bar.high < low or sign * (bar.close - level) <= 0:
         return False
-    if level_tolerance is None:
-        return True
-    # Continuation needs a test of the broken session level and a close
-    # beyond the POI in the breakout direction.
     extreme, exit_edge = (bar.low, high) if sign > 0 else (bar.high, low)
-    return sign * (extreme - level) <= level_tolerance and sign * (bar.close - exit_edge) > 0
+    near_level = level_tolerance is None or sign * (extreme - level) <= level_tolerance
+    return near_level and sign * (bar.close - exit_edge) > 0
 
 
 def confirm_opportunity(opportunity, micro, context, data):
@@ -248,21 +261,38 @@ def confirm_opportunity(opportunity, micro, context, data):
     level, method = opportunity["level"], opportunity["method"]
     sign = 1 if direction == "LONG" else -1
     expected = "BULLISH" if sign > 0 else "BEARISH"
-    since = next((index for index, bar in enumerate(bars) if bar.time >= opportunity["event_start"]), None)
-    if since is None or bars[0].time > opportunity["event_start"]:
+    excursion = opportunity["excursion_start"]
+    since = bisect_left(bars, excursion, key=lambda bar: bar.time)
+    if since == len(bars) or bars[0].time > excursion:
         return [], "KILLZONE_5M_EVENT_HISTORY_MISSING"
-    latest = next((item for item in reversed(events) if item["break_index"] >= since), None)
+    accepted = [sign * (bar.close - level["price"]) > 0 for bar in bars]
+    if not accepted[-1]:
+        return [], ("KILLZONE_5M_BREAKOUT_ACCEPTANCE_LOST" if opportunity["breakout"]
+                    else "KILLZONE_5M_RECLAIM_LOST")
+
+    if opportunity["breakout"]:
+        # Prior BOS evidence is invalid after a close back inside the range.
+        start = max((i + 1 for i in range(since, len(bars)) if not accepted[i]), default=since)
+        if len(bars) - start < 2:
+            return [], "KILLZONE_5M_BREAKOUT_NOT_ACCEPTED"
+    else:
+        # Wick first, then a reclaim close and a directional break.
+        sweep = next((i for i in range(len(bars) - 1, since - 1, -1)
+                      if sign * ((bars[i].low if sign > 0 else bars[i].high) - level["price"]) < 0), None)
+        if sweep is None:
+            return [], "KILLZONE_5M_SWEEP_MISSING"
+        start = next(i for i in range(sweep, len(bars)) if accepted[i])
+
+    latest = next((item for item in reversed(events) if item["break_index"] >= start), None)
     if not latest or latest["direction"] != expected:
         return [], "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING"
-
-    # A reversal can use a CHoCH, or the first opposing swing break after
-    # a reclaimed 15m sweep. Continuation accepts a same-direction BOS.
     break_index = latest["break_index"]
-    if not opportunity["breakout"] and sign * (bars[-1].close - level["price"]) <= 0:
-        return [], "KILLZONE_5M_RECLAIM_LOST"
-    impulse = next((bar for bar in bars[max(since, break_index - 2):]
-                    if sign * (bar.close - bar.open) >= 0.6 * atr), None)
-    if impulse is None:
+    if model == "SILVER_BULLET" and not (
+        context["silver_start_ms"] <= bars[break_index].time < context["silver_end_ms"]
+    ):
+        return [], "SILVER_BULLET_STRUCTURE_OUTSIDE_WINDOW"
+    if not any(sign * (bar.close - bar.open) >= 0.6 * atr
+               for bar in bars[max(start, break_index - 2):break_index + 3]):
         return [], "KILLZONE_5M_DISPLACEMENT_MISSING"
     spot = _current_price(data)
     if spot is None:
@@ -272,12 +302,12 @@ def confirm_opportunity(opportunity, micro, context, data):
 
     stop_pivot = next((point for point in reversed(pivots)
                        if point.kind == ("LOW" if sign > 0 else "HIGH")
-                       and since <= point.index <= break_index), None)
+                       and since <= point.index and point.confirmation_index <= break_index), None)
     event_anchors = (opportunity["anchor"], opportunity["event_wick"])
     anchor = min(event_anchors) if sign > 0 else max(event_anchors)
     if stop_pivot is not None:
         anchor = min(anchor, stop_pivot.price) if sign > 0 else max(anchor, stop_pivot.price)
-    pois = sorted(_poi_candidates(zones, direction, max(since, break_index - 1), len(bars) - 1),
+    pois = sorted(_poi_candidates(zones, direction, max(start, break_index - 1), len(bars) - 1),
                   key=lambda item: (item[1], item[0] == "FVG"), reverse=True)
     plans, seen = [], set()
     failed_retest = False
@@ -291,8 +321,6 @@ def confirm_opportunity(opportunity, micro, context, data):
             entry = min(high, max(low, level["price"]))
         if sign * (spot - entry) <= 0:
             continue
-        if opportunity["breakout"] and sign * (bars[-1].close - level["price"]) <= 0:
-            return [], "KILLZONE_5M_BREAKOUT_ACCEPTANCE_LOST"
         if model in _RETEST_MODELS:
             tolerance = 0.25 * atr if model == "SESSION_CONTINUATION" else None
             if not any(_retests_poi(bar, sign, level["price"], low, high, level_tolerance=tolerance)
