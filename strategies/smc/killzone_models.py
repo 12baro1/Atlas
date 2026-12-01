@@ -253,6 +253,29 @@ def _retests_poi(bar, sign, level, low, high, *, level_tolerance=None):
     return near_level and sign * (bar.close - exit_edge) > 0
 
 
+def _retest_zones(zones, bars):
+    """A partial OB retest is required evidence, not structural invalidation.
+
+    Keep the normal SMC mitigation contract untouched. Only retest models can
+    reuse a touched block, and only while its distal edge remains intact.
+    """
+    blocks = []
+    for block in zones.get("smc_orderblocks") or []:
+        formed = block.get("break_index")
+        if not isinstance(formed, int) or not 0 <= formed < len(bars):
+            continue
+        low, high = block.get("low"), block.get("high")
+        if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (low, high)) or not 0 < low < high:
+            continue
+        side = block.get("type")
+        if side not in {"BULLISH", "BEARISH"}:
+            continue
+        invalid = any(bar.low <= low if side == "BULLISH" else bar.high >= high
+                      for bar in bars[formed + 1:])
+        blocks.append(dict(block, mitigated=invalid))
+    return dict(zones, smc_orderblocks=blocks)
+
+
 def confirm_opportunity(opportunity, micro, context, data):
     """Return distinct 5m LIMIT entries, newest first, or a confirmation blocker."""
     bars, atr, pivots, events, zones = micro
@@ -307,7 +330,8 @@ def confirm_opportunity(opportunity, micro, context, data):
     anchor = min(event_anchors) if sign > 0 else max(event_anchors)
     if stop_pivot is not None:
         anchor = min(anchor, stop_pivot.price) if sign > 0 else max(anchor, stop_pivot.price)
-    pois = sorted(_poi_candidates(zones, direction, max(start, break_index - 1), len(bars) - 1),
+    entry_zones = _retest_zones(zones, bars) if model in _RETEST_MODELS else zones
+    pois = sorted(_poi_candidates(entry_zones, direction, max(start, break_index - 1), len(bars) - 1),
                   key=lambda item: (item[1], item[0] == "FVG"), reverse=True)
     plans, seen = [], set()
     failed_retest = False

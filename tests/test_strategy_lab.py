@@ -677,7 +677,8 @@ def test_strategy_native_setup_is_counted_before_common_geometry_rejection(monke
 def test_common_filter_finalizes_raw_strategy_geometry_and_selects_complete_plan(monkeypatch):
     import strategy_lab
 
-    highs = [101, 102, 103, 105, 103, 102, 104, 105, 108, 106, 105, 107, 108, 111, 109, 108, 107]
+    # Three intact targets, highest first; later rallies must not consume them.
+    highs = [101, 102, 103, 111, 103, 102, 104, 105, 108, 104, 103, 102, 103, 105, 103, 102, 101]
     lows = [99, 98, 99, 99, 97, 99, 99, 98, 99, 99, 98, 99, 99, 98, 99, 99, 98]
     candles = [Candle(100, high, low, 100) for high, low in zip(highs, lows)]
     raw = strategy_lab._raw_candidate(
@@ -872,3 +873,21 @@ def test_shared_risk_uses_fresh_observed_spread_for_native_strategies(monkeypatc
     assert (trend["status"] == "SELECTED") is passes
     if not passes:
         assert "cost" in trend["rejection_reasons"][0].lower()
+
+
+@pytest.mark.parametrize('direction', ['LONG', 'SHORT'])
+def test_shared_target_recovery_excludes_consumed_levels_for_native_strategies(direction):
+    from strategy_lab import _finalize_candidate_geometry, _structure_target_tails
+    from core.candle import Candle as TimedCandle
+
+    # 103 was consumed by 115. The remaining intact objectives are 108/112/115.
+    highs = [101, 102, 103, 102, 101, 102, 115, 102, 101, 102, 112, 102, 101, 102, 108, 102, 101]
+    lows = [99] * len(highs)
+    if direction == 'SHORT':
+        highs, lows = [200-x for x in lows], [200-x for x in highs]
+    bars = [TimedCandle(time=i*900000, open=100, high=h, low=l, close=100, volume=1)
+            for i, (h, l) in enumerate(zip(highs, lows))]
+    candidate = dict(direction=direction, entry=100, stop_loss=96 if direction == 'LONG' else 104, atr=1)
+    assert _finalize_candidate_geometry(candidate, [bars], preserve_initial_stop=True,
+        target_tails=_structure_target_tails({'15m': bars})) is None
+    assert [candidate[k] for k in ('tp1','tp2','tp3')] == ([108,112,115] if direction == 'LONG' else [92,88,85])

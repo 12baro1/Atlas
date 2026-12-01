@@ -308,6 +308,32 @@ def _structure_candle_sets(data):
 
 
 @cached_analysis
+def _structure_target_tails(data):
+    """Observed lower-timeframe wicks can consume an already closed HTF pivot."""
+    from timing import TF_PERIOD_MS
+
+    histories = [(tf, data.get(tf) or []) for tf in ("15m", "1h", "4h", "1d", "1w") if data.get(tf)]
+    observations = [bars for _, bars in histories]
+    if data.get("5m"):
+        from timing import closed_htf_candles
+        cutoff = data.get("snapshot_timestamp_ms")
+        if cutoff:
+            observations.append(closed_htf_candles(data["5m"], cutoff, "5m"))
+    tails = []
+    for tf, bars in histories:
+        stamp = _value(bars[-1], "time")
+        if stamp is None:
+            tails.append((-math.inf, math.inf))
+            continue
+        last_close = stamp + TF_PERIOD_MS[tf]
+        later = [bar for series in observations for bar in series
+                 if (_value(bar, "time") or -math.inf) >= last_close and _valid_ohlc(bar)]
+        tails.append((max((_value(bar, "high") for bar in later), default=-math.inf),
+                      min((_value(bar, "low") for bar in later), default=math.inf)))
+    return tails
+
+
+@cached_analysis
 def _regime(data):
     candles = data.get("4h") or []
     closes = _series(candles)
@@ -445,13 +471,13 @@ def _setup_diagnostic(strategy_id, data, regime, smc_result=None):
         if len(candles("4h")) >= 29 and _adx(candles("4h")) is None:
             checks.append("INSUFFICIENT_HISTORY: 4h ADX needs at least 29 valid candles.")
         if len(candles("4h")) >= 60 and len(candles("1h")) >= 30 and _atr(candles("1h")) and _adx(candles("4h")) is not None:
-            checks.append("CONDITION_NOT_MET: 4H EMA trend, ADX>=16/DMI direction, 1H EMA20 pullback within 1.5 ATR, reclaim candle body>=0.20 and close-location confirmation did not align.")
+            checks.append("CONDITION_NOT_MET: 4H EMA trend/slope and DMI direction, 1H EMA20 pullback within 1.5 ATR, reclaim candle body>=0.20 and close-location confirmation did not align. ADX affects score only.")
     elif strategy_id == "volatility_breakout":
         checks.append(history("1h", 45))
         if len(candles("1h")) >= 15 and _atr(candles("1h")) is None:
             checks.append("INVALID_DATA: 1h ATR cannot be calculated.")
         if len(candles("1h")) >= 45 and _atr(candles("1h")):
-            checks.append("CONDITION_NOT_MET: 20-candle close breakout, median-or-lower bandwidth compression, >=1.15x median relative volume and decisive breakout candle anatomy were not all present.")
+            checks.append("CONDITION_NOT_MET: 20-candle close breakout, executable price within 1 ATR of the boundary, relative volume >=1.15x LONG / >=1.30x SHORT and directional candle anatomy did not align. Compression affects score only.")
     elif strategy_id == "mean_reversion":
         checks.append(history("15m", 25))
         if regime.get("label") == "TREND" and regime.get("trend") in {"BULLISH", "BEARISH"}:
@@ -962,8 +988,12 @@ class SevenStrategyLab:
                     filter_result="NOT_REACHED",
                 )
 
+        # Preserve native results before the public SMC row is represented by
+        # its best submodel. References retain their final shared-filter status.
+        native_results = list(results)
         killzone_models = []
         alternatives = []
+        killzone_error = None
         if Config.KILLZONE_ENABLED:
             from strategies.smc.strategy import generate_killzone
 
@@ -971,6 +1001,7 @@ class SevenStrategyLab:
                 alternatives, killzone_models = generate_killzone(smc_result, data)
             except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
                 logging.getLogger(__name__).warning("Killzone evidence unavailable | %s", type(exc).__name__)
+                killzone_error = f"KILLZONE_EVALUATION_ERROR:{type(exc).__name__}"
                 alternatives = []
             for item in alternatives:
                 item["setup_id"] = f"setup-smc-{len(generated) + 1:02d}"
@@ -1014,7 +1045,7 @@ class SevenStrategyLab:
                 candidate.get(key) is not None for key in ("stop_loss", "tp1", "tp2", "tp3")
             ):
                 geometry_reason = _finalize_candidate_geometry(
-                    candidate, _structure_candle_sets(data),
+                    candidate, _structure_candle_sets(data), target_tails=_structure_target_tails(data),
                 )
                 if geometry_reason:
                     candidate["status"] = "BLOCKED_COMMON_FILTER"
@@ -1206,6 +1237,21 @@ class SevenStrategyLab:
                 "raw": True, "verified": True, "selected": item is selected,
             })
 
+        from strategies.smc.killzone_models import MODEL_NAMES
+        context = ((smc_result or {}).get("analysis") or {}).get("killzone") or {}
+        model_evaluations = []
+        if Config.KILLZONE_ENABLED and context.get("enabled"):
+            for model_id in MODEL_NAMES:
+                rows = [row for row in killzone_models if row["model_id"] == model_id]
+                in_window = bool(context.get("silver") if model_id == "SILVER_BULLET" else context.get("active"))
+                model_evaluations.append({
+                    "model_id": model_id, "in_window": in_window,
+                    "opportunities": len(rows),
+                    "verified": sum(bool(row.get("verified")) for row in rows),
+                    "selected": sum(bool(row.get("selected")) for row in rows),
+                    "reason": killzone_error or (None if rows else "NO_15M_MODEL_PATTERN" if in_window else "OUTSIDE_MODEL_WINDOW"),
+                })
+
         # Veri kullanım raporu: yalnızca gözlemlenebilirlik. Seçim bittikten
         # sonra, her stratejinin NİHAİ durumu, jeneratör girdi durumu ve ortak
         # filtre sonucu birleştirilir; karar mantığını etkilemez.
@@ -1256,6 +1302,13 @@ class SevenStrategyLab:
                 "rejection_stage_counts": rejection_stage_counts,
                 "strategies": diagnostic_rows,
                 "killzone_models": killzone_models,
+                "killzone_evaluations": model_evaluations,
+                "native_strategies": [
+                    {"strategy_id": item["strategy_id"], "status": item["status"],
+                     "reason": item.get("reason"), "rejection_reasons": list(item.get("rejection_reasons") or []),
+                     "selected": item is selected}
+                    for item in native_results
+                ],
             },
             "regime": regime,
             "specialist_evidence": specialist_evidence,
