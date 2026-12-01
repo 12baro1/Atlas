@@ -183,3 +183,28 @@ allocator and cache warmup affect the comparison. Historical order flow,
 funding and SMT peers were unavailable in these cache-only runs. Sample
 coverage does not validate profitability, live timing, or load on a
 1 GB server.
+
+### Model production audit
+
+`diagnostics.native_strategies` preserves each of the five native generator
+results even when a Killzone candidate represents the public SMC row.
+`killzone_evaluations` includes all eight enabled models, their time-window
+availability, opportunity counts and zero-production reasons. Neither field
+changes selection, scoring or the five-strategy contract.
+
+Continuation and Sweep & Reclaim can confirm a partially retested 5M OB.
+An OB touch is required evidence for these models, not automatic invalidation.
+A touch of its distal edge invalidates it; confirmation still requires the
+subsequent directional rejection, structure, displacement and shared risk.
+The shared normal-SMC mitigation evidence is not mutated.
+
+Shared raw-candidate target recovery excludes opposing swing liquidity already
+consumed by subsequent closed candles, including lower-timeframe wicks after
+an HTF candle closed. It still rejects an intact first target with inadequate
+RR and never invents replacement targets.
+
+`model_funnel_audit.py` consumes local Gate candle, contract-tick and funding
+files. It uses the existing engine, sampler and strict published-price replay,
+reports all thirteen native-strategy/model rows, and keeps zero-trade
+performance unmeasured. Missing historical order flow remains missing data.
+[Production and profitability audit](MODEL_FUNNEL_AUDIT_2026_11.md).

@@ -544,3 +544,66 @@ def test_multibar_reclaim_requires_a_later_rejection_from_the_entry_zone():
     assert confirm_opportunity(opportunity, (no_retest, *rest), context, data) == (
         [], "KILLZONE_5M_RETEST_UNCONFIRMED",
     )
+
+@pytest.mark.parametrize("model", ["SESSION_CONTINUATION", "LIQUIDITY_SWEEP_RECLAIM"])
+def test_ob_only_retest_confirms_without_accepting_a_consumed_block(model):
+    from copy import deepcopy
+    from strategies.smc.killzone_models import confirm_opportunity, five_minute_context, scan_opportunities
+
+    data, smc = smc_snapshot()
+    context = smc['analysis']['killzone']
+    level = context['levels'][0]
+    if model == 'SESSION_CONTINUATION':
+        level.update(state='BREAKOUT', side='HIGH', price=100.6)
+    else:
+        level.update(state='RECLAIMED', event_ms=context['as_of_ms'],
+                     excursion_ms=data['15m'][-2].time)
+    # Last opposing candle forms an OB at the later BOS. The subsequent
+    # rejection touches its near edge, but leaves its distal edge intact.
+    data['5m'][-5] = candle(data['5m'][-5].time, o=100.8, h=101, low=100.1, c=100.5)
+    data['5m'][-2] = candle(data['5m'][-2].time, o=102.7, h=103.2, low=100.5, c=103)
+    opportunity = next(row for row in scan_opportunities(smc['analysis'], data, context)
+                       if row['model_id'] == model)
+    micro, error = five_minute_context(data, context['as_of_ms'])
+    assert error is None
+    original = deepcopy(micro[4])
+    assert any(ob['mitigated'] for ob in original['smc_orderblocks'])
+    plans, error = confirm_opportunity(opportunity, micro, context, data)
+    assert plans, error
+    assert all(plan['killzone']['poi_source'] == 'OB' for plan in plans)
+    assert micro[4] == original  # no shared/native SMC evidence mutation
+    broken = list(data['5m'])
+    broken[-2] = candle(broken[-2].time, o=102.7, h=103.2, low=100, c=103)
+    invalid_micro, _ = five_minute_context(dict(data, **{'5m': broken}), context['as_of_ms'])
+    assert not confirm_opportunity(opportunity, invalid_micro, context, data)[0]
+
+
+def test_retest_ob_distal_invalidation_is_symmetric():
+    from strategies.smc.killzone_models import _retest_zones
+
+    zones = {'smc_orderblocks': [{'type': 'BEARISH', 'low': 99, 'high': 101,
+                                 'break_index': 0, 'mitigated': True}]}
+    bars = [candle(0), candle(300_000, o=98, h=100, low=97, c=98)]
+    assert not _retest_zones(zones, bars)['smc_orderblocks'][0]['mitigated']
+    bars[-1].high = 101
+    assert _retest_zones(zones, bars)['smc_orderblocks'][0]['mitigated']
+    assert zones['smc_orderblocks'][0]['mitigated']
+
+
+def test_model_diagnostics_include_zeroes_and_preserve_native_smc_failure():
+    data, smc = smc_snapshot()
+    smc['analysis']['smc_h4_structure'] = []
+    report = SevenStrategyLab().analyze(data, smc_result=smc)
+    diag = report['diagnostics']
+    assert report['selected']['model_id']
+    assert len(diag['native_strategies']) == 5
+    native_smc = next(row for row in diag['native_strategies'] if row['strategy_id'] == 'smc')
+    assert not native_smc['selected'] and native_smc['status'] != 'SELECTED'
+    assert len(diag['killzone_evaluations']) == 8
+    silver = next(row for row in diag['killzone_evaluations'] if row['model_id'] == 'SILVER_BULLET')
+    assert silver['reason'] == 'OUTSIDE_MODEL_WINDOW' and silver['opportunities'] == 0
+    smc['analysis']['killzone']['levels'] = []
+    diag = SevenStrategyLab().analyze(data, smc_result=smc)['diagnostics']
+    assert all(row['opportunities'] == 0 for row in diag['killzone_evaluations'])
+    assert {row['reason'] for row in diag['killzone_evaluations']} == {
+        'NO_15M_MODEL_PATTERN', 'OUTSIDE_MODEL_WINDOW'}

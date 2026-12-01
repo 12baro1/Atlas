@@ -368,3 +368,16 @@ doğrulanmış sweep iğnesini korur. Killzone için aynı stop politikası,
 `ATLAS_SMC_MIN_STOP_ATR_MULTIPLIER=1.25` ve
 `ATLAS_SMC_STOP_STRUCTURE_BUFFER_ATR=0.30`. Yapısal stop değişirse
 hedefler ve net risk/getiri ortak filtrede yeniden değerlendirilir.
+
+### Strateji ve Killzone üretim denetimi
+
+Yerel Gate mum, fiyat adımı ve funding arşiviyle her stratejinin üretim,
+eleme ve işlem sonucunu ayrı incelemek için:
+
+```bash
+python model_funnel_audit.py --symbol BTC/USDT:USDT --start 2026-07-01 --end 2026-08-01 --samples 84 --cache-dir /path/to/gate-cache --output audit.json
+```
+
+Bu komut veri indirmez ve işlem açmaz. `--no-killzone` aynı örneklerde normal
+stratejileri çalıştırır. Arşiv dosyaları ve ölçüm sınırlamaları
+[model denetim raporunda](docs/MODEL_FUNNEL_AUDIT_2026_11.md) açıklanır.
