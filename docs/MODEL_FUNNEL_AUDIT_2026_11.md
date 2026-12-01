@@ -149,7 +149,8 @@ canlı Telegram çalışması bu ortamdan doğrulanmadı.
 
 ## Doğrulama
 
-1733 test geçti, beş test atlandı. Ek regresyonlar kısmi OB retesti,
+Yerel tam çalışmada 1733 test geçti, beş test atlandı. Son eklenen alt-mum
+kapanış sınırı testiyle 97 odaklı test de geçti. Ek regresyonlar kısmi OB retesti,
 distal invalidation, LONG/SHORT simetrisi, paylaşılan kanıtın değişmemesi,
 tüketilmiş yapısal hedefler, normal SMC/alt model ayrımı, gelecekteki mum ve
 funding bilgisinin kullanılmaması ve sıfır işlemin ölçülememiş sonuç olarak

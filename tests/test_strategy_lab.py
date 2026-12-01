@@ -891,3 +891,18 @@ def test_shared_target_recovery_excludes_consumed_levels_for_native_strategies(d
     assert _finalize_candidate_geometry(candidate, [bars], preserve_initial_stop=True,
         target_tails=_structure_target_tails({'15m': bars})) is None
     assert [candidate[k] for k in ('tp1','tp2','tp3')] == ([108,112,115] if direction == 'LONG' else [92,88,85])
+
+
+def test_shared_target_tails_use_closed_micro_wicks_only():
+    from core.candle import Candle as TimedCandle
+    from strategy_lab import _structure_target_tails
+
+    def bar(stamp, high):
+        return TimedCandle(time=stamp, open=100, high=high, low=99, close=100, volume=1)
+
+    cutoff = 7_200_000
+    data = {'1h': [bar(0, 105)], '5m': [bar(cutoff-300_000, 108), bar(cutoff, 200)],
+            'snapshot_timestamp_ms': cutoff}
+    assert _structure_target_tails(data) == [(108, 99)]
+    data['5m'] = [bar(cutoff, 200)]
+    assert _structure_target_tails(data) == [(-float('inf'), float('inf'))]
