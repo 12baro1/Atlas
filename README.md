@@ -381,3 +381,6 @@ python model_funnel_audit.py --symbol BTC/USDT:USDT --start 2026-07-01 --end 202
 Bu komut veri indirmez ve işlem açmaz. `--no-killzone` aynı örneklerde normal
 stratejileri çalıştırır. Arşiv dosyaları ve ölçüm sınırlamaları
 [model denetim raporunda](docs/MODEL_FUNNEL_AUDIT_2026_11.md) açıklanır.
+
+Killzone kırılım girişinin seans seviyesine göre konum kontrolü ve
+[Mayıs bağımsız dönem karşılaştırması](docs/BREAKOUT_ACCEPTANCE_2026_12.md).

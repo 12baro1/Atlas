@@ -9,6 +9,7 @@ from core.market_structure_engine import MarketStructureEngine
 from fvg_engine import FVGEngine
 from orderblock_engine import OrderBlockEngine
 from mitigation_engine import MitigationEngine
+from price_precision import normalize_tick_size, snap_price_to_tick
 from strategies.smc.stop_geometry import structural_stop
 from shared.analysis_services import _atr, _current_price
 
@@ -335,6 +336,7 @@ def confirm_opportunity(opportunity, micro, context, data):
                   key=lambda item: (item[1], item[0] == "FVG"), reverse=True)
     plans, seen = [], set()
     failed_retest = False
+    failed_acceptance_entry = False
     stop_atr = max(atr, _atr(data["15m"]) or atr)
     for source, formed, low, high, poi_event in pois:
         if model == "SILVER_BULLET" and (source != "FVG"
@@ -344,6 +346,15 @@ def confirm_opportunity(opportunity, micro, context, data):
         if method == "RETEST":
             entry = min(high, max(low, level["price"]))
         if sign * (spot - entry) <= 0:
+            continue
+        # A continuation entry must preserve the accepted side of the break.
+        # A pre-breakout OB can remain unmitigated far inside the old range;
+        # its freshness alone does not make it a breakout pullback entry.
+        # Keep searching genuine alternative POIs instead of rebasing prices.
+        tick = normalize_tick_size(data.get("tick_size"))
+        executable_entry = snap_price_to_tick(entry, tick, "floor" if sign > 0 else "ceiling") if tick else entry
+        if opportunity["breakout"] and sign * (executable_entry - level["price"]) < 0:
+            failed_acceptance_entry = True
             continue
         if model in _RETEST_MODELS:
             tolerance = 0.25 * atr if model == "SESSION_CONTINUATION" else None
@@ -384,4 +395,6 @@ def confirm_opportunity(opportunity, micro, context, data):
         })
     if plans:
         return plans, None
+    if failed_acceptance_entry and not failed_retest:
+        return [], "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE"
     return [], ("KILLZONE_5M_RETEST_UNCONFIRMED" if failed_retest else "KILLZONE_5M_FRESH_ENTRY_POI_MISSING")
