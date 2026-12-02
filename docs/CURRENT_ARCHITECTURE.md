@@ -208,3 +208,9 @@ files. It uses the existing engine, sampler and strict published-price replay,
 reports all thirteen native-strategy/model rows, and keeps zero-trade
 performance unmeasured. Missing historical order flow remains missing data.
 [Production and profitability audit](MODEL_FUNNEL_AUDIT_2026_11.md).
+
+Breakout-type Killzone entries must remain on the accepted side of the
+session level after exchange tick rounding. A fresh pre-breakout OB inside
+the old range is skipped; another genuine FVG/OB may still qualify. Reversal
+hypotheses retain their existing rules. This is an entry consistency check,
+not evidence of profitability. See [the comparative replay](BREAKOUT_ACCEPTANCE_2026_12.md).

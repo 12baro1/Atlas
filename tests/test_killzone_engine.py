@@ -508,7 +508,7 @@ def test_breakout_models_discard_structure_from_before_acceptance_failed(model):
     data, smc = smc_snapshot()
     analysis = smc["analysis"]
     context = analysis["killzone"]
-    context["levels"][0].update(state="BREAKOUT", side="HIGH", price=101.2)
+    context["levels"][0].update(state="BREAKOUT", side="HIGH", price=101.0)
     opportunity = next(item for item in scan_opportunities(analysis, data, context) if item["model_id"] == model)
     micro, _ = five_minute_context(data, context["as_of_ms"])
     bars, *rest = micro
@@ -607,3 +607,64 @@ def test_model_diagnostics_include_zeroes_and_preserve_native_smc_failure():
     assert all(row['opportunities'] == 0 for row in diag['killzone_evaluations'])
     assert {row['reason'] for row in diag['killzone_evaluations']} == {
         'NO_15M_MODEL_PATTERN', 'OUTSIDE_MODEL_WINDOW'}
+
+
+@pytest.mark.parametrize('direction', ['LONG', 'SHORT'])
+def test_breakout_entry_retains_acceptance_and_retries_a_real_fvg(direction):
+    from strategies.smc.killzone_models import confirm_opportunity, five_minute_context, scan_opportunities
+
+    data, smc = smc_snapshot()
+    context = smc['analysis']['killzone']
+    level = context['levels'][0]
+    level.update(state='BREAKOUT', side='HIGH', price=101.2)
+    data['5m'][-5] = candle(data['5m'][-5].time, o=100.8, h=101, low=100.1, c=100.5)
+    if direction == 'SHORT':
+        for tf in ('5m', '15m'):
+            data[tf] = [candle(b.time, o=200-b.open, h=200-b.low, low=200-b.high, c=200-b.close)
+                        for b in data[tf]]
+        data['current_price'] = 97
+        level.update(side='LOW', price=98.8, wick=103)
+    opportunity = next(row for row in scan_opportunities(smc['analysis'], data, context)
+                       if row['model_id'] == 'VOLATILITY_EXPANSION')
+    micro, error = five_minute_context(data, context['as_of_ms'])
+    assert error is None
+    assert micro[4]['smc_orderblocks']
+    plans, error = confirm_opportunity(opportunity, micro, context, data)
+    assert plans, error
+    sign = 1 if direction == 'LONG' else -1
+    assert all(sign * (p['entry'] - level['price']) >= 0 for p in plans)
+    assert all(p['killzone']['poi_source'] == 'FVG' for p in plans)
+    # A genuine but pre-breakout OB is not a confirmed continuation entry.
+    only_ob = (*micro[:4], dict(micro[4], smc_fvg=[]))
+    assert confirm_opportunity(opportunity, only_ob, context, data) == (
+        [], 'KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE')
+
+
+def test_tick_rounding_cannot_move_breakout_entry_back_inside_range():
+    from strategies.smc.killzone_models import confirm_opportunity, five_minute_context, scan_opportunities
+
+    data, smc = smc_snapshot()
+    context = smc['analysis']['killzone']
+    context['levels'][0].update(state='BREAKOUT', side='HIGH', price=101.49)
+    opportunity = next(row for row in scan_opportunities(smc['analysis'], data, context)
+                       if row['model_id'] == 'VOLATILITY_EXPANSION')
+    micro, _ = five_minute_context(data, context['as_of_ms'])
+    assert confirm_opportunity(opportunity, micro, context, data)[0]
+    data['tick_size'] = 1
+    assert confirm_opportunity(opportunity, micro, context, data) == (
+        [], 'KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE')
+
+
+def test_reversal_keeps_valid_ob_entry_without_breakout_side_gate():
+    from strategies.smc.killzone_models import confirm_opportunity, five_minute_context, scan_opportunities
+
+    data, smc = smc_snapshot()
+    context = smc['analysis']['killzone']
+    data['5m'][-5] = candle(data['5m'][-5].time, o=100.8, h=101, low=100.1, c=100.5)
+    opportunity = next(row for row in scan_opportunities(smc['analysis'], data, context)
+                       if row['model_id'] == 'SESSION_REVERSAL')
+    assert not opportunity['breakout']
+    micro, _ = five_minute_context(data, context['as_of_ms'])
+    plans, error = confirm_opportunity(opportunity, micro, context, data)
+    assert plans, error
+    assert any(plan['killzone']['poi_source'] == 'OB' for plan in plans)
