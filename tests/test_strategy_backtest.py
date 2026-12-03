@@ -179,6 +179,9 @@ def test_walk_forward_uses_expanding_train_and_sequential_test_windows():
         {"closed_at_ms": start + 250_000, "net_r": -1.0, "cost_r": 0.1},
         {"closed_at_ms": start + 450_000, "net_r": 2.0, "cost_r": 0.1},
     ]
+    for row in rows:
+        row.update(signal_time_ms=row["closed_at_ms"]-20_000,
+                   fill_time_ms=row["closed_at_ms"]-10_000)
     folds = _walk_forward_summary(rows, start, end, folds=2)
     assert len(folds) == 2
     assert folds[0]["train_end_ms"] == folds[0]["test_start_ms"]
@@ -557,3 +560,64 @@ def test_funding_uses_the_remaining_size_after_a_confirmed_partial_exit():
                                 funding_events=[{"timestamp": stamp + 450_000, "value": 0.001}])
     assert result["exit_reason"] == "TRAILING_STOP"
     assert result["funding_cost_r"] == 0.025
+
+
+def test_validation_purges_boundary_crossing_and_missing_chronology():
+    from strategy_backtest import _validation_split
+    def row(signal, fill, close):
+        return dict(signal_time_ms=signal, fill_time_ms=fill, closed_at_ms=close)
+    assert _validation_split(row(10, 20, 99), 100) == 'is'
+    assert _validation_split(row(100, 110, 120), 100) == 'oos'
+    assert _validation_split(row(90, 110, 120), 100) == 'purged'
+    assert _validation_split(row(80, 90, 100), 100) == 'purged'
+    assert _validation_split(row(120, 110, 130), 100) == 'purged'
+    assert _validation_split({'closed_at_ms': 120}, 100) == 'purged'
+
+
+def test_walk_forward_never_counts_a_previous_window_signal_as_oos():
+    def row(signal, fill, close, net):
+        return dict(signal_time_ms=signal, fill_time_ms=fill, closed_at_ms=close,
+                    net_r=net, cost_r=.1)
+    rows = [row(110, 120, 150, 1), row(290, 310, 350, 20),
+            row(310, 320, 350, -1), row(450, 460, 510, 30)]
+    folds = _walk_forward_summary(rows, 100, 700, folds=2)
+    assert folds[0]['train']['net_r'] == 1
+    assert folds[0]['test']['net_r'] == -1
+    assert folds[0]['purged_trades'] == 2
+    # Formerly crossing trades can enter training once their results are known.
+    assert folds[1]['train']['trades'] == 3
+    assert folds[1]['test']['trades'] == 0
+
+
+def test_replay_keeps_cross_boundary_trade_but_never_persists_it_as_edge(monkeypatch):
+    from types import SimpleNamespace
+    import strategy_backtest as replay
+    period = 900_000
+    bars = [SimpleNamespace(time=(i+1)*period) for i in range(330)]
+    monkeypatch.setattr(replay.time, 'time', lambda: 331*period/1000)
+    monkeypatch.setattr(replay, '_disable_backtest_live_features', lambda: None)
+    monkeypatch.setattr(replay, '_market_listing_time_ms', lambda symbol: None)
+    monkeypatch.setattr(replay, 'load_historical', lambda *a, **k: {'15m':bars})
+    monkeypatch.setattr(replay, '_validate_backtest_history', lambda *a: None)
+    monkeypatch.setattr(replay, '_validate_backtest_coverage', lambda *a, **k: None)
+    monkeypatch.setattr(replay, 'attach_historical_smt_universe', lambda *a: None)
+    monkeypatch.setattr(replay, 'load_historical_derivatives', lambda *a: {
+        'derivatives_data_quality': {'funding':'HISTORICAL'}, 'funding_records':[]})
+    monkeypatch.setattr(replay, '_snapshot_at', lambda history, index: {'index':index})
+    monkeypatch.setattr(replay, 'AtlasEngine', lambda: SimpleNamespace(analyze=lambda data: {
+        'strategy_lab': {'selected': {'strategy_id':'smc'} if data['index'] in (319, 323) else None}}))
+    def outcome(plan, history, index, **kwargs):
+        return dict(fill_time_ms=(index+2)*period, closed_at_ms=(index+4)*period,
+                    net_r=-1.1, gross_r=-1, cost_r=.1, funding_pnl_r=0,
+                    cost_model_id='test', exit_reason='STOP')
+    monkeypatch.setattr(replay, '_replay_selected', outcome)
+    saved = []
+    monkeypatch.setattr(replay, 'StrategyOutcomeJournal', lambda: SimpleNamespace(
+        current_revision=lambda:'test', performance_snapshot=lambda **kwargs:{},
+        record_outcome=lambda **row:saved.append(row)))
+    result = replay.run_seven_strategy_backtest('X/USDT:USDT', persist_outcomes=True)
+    payload = result['results']['smc']
+    assert payload['all']['trades'] == 2
+    assert payload['purged']['trades'] == 1
+    assert payload['IS']['trades'] == 0 and payload['OOS']['trades'] == 1
+    assert len(saved) == 1 and saved[0]['split'] == 'oos'

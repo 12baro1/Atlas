@@ -349,8 +349,30 @@ def _replay_selected(candidate, history, index, *, max_bars, limit_expiry_bars, 
 
 
 
+def _trade_clock(row):
+    """Require the full signal/fill/close chronology for validation cohorts."""
+    values = (row.get("signal_time_ms", row.get("decision_ms")),
+              row.get("fill_time_ms"), row.get("closed_at_ms"))
+    if any(isinstance(x, bool) or not isinstance(x, int) or x <= 0 for x in values):
+        return None
+    signal, fill, closed = values
+    return values if signal <= fill <= closed else None
+
+
+def _validation_split(row, cutoff):
+    clock = _trade_clock(row)
+    if clock is None:
+        return "purged"
+    signal, _, closed = clock
+    if closed < cutoff:
+        return "is"
+    if signal >= cutoff:
+        return "oos"
+    return "purged"
+
+
 def _walk_forward_summary(rows, start_ms, end_ms, folds=5):
-    """Anchored expanding-window validation with sequential untouched test folds."""
+    """Chronological cohorts, purged at boundaries; not a refit experiment."""
     span = max(0, int(end_ms) - int(start_ms))
     if span <= 0 or folds < 2:
         return []
@@ -359,19 +381,29 @@ def _walk_forward_summary(rows, start_ms, end_ms, folds=5):
     for fold_index in range(folds):
         test_start = int(start_ms + test_width * (fold_index + 1))
         test_end = int(start_ms + test_width * (fold_index + 2))
-        train = [row for row in rows if int(row.get("closed_at_ms") or 0) < test_start]
-        test = [
-            row for row in rows
-            if test_start <= int(row.get("closed_at_ms") or 0) < test_end
-        ]
+        train, test, purged = [], [], 0
+        for row in rows:
+            clock = _trade_clock(row)
+            if clock is None:
+                purged += 1
+                continue
+            signal, _, closed = clock
+            if signal < start_ms or signal >= test_end:
+                continue
+            split = _validation_split(row, test_start)
+            if split == "is":
+                train.append(row)
+            elif split == "oos" and closed < test_end:
+                test.append(row)
+            else:
+                purged += 1
         output.append({
             "fold": fold_index + 1,
-            "train_start_ms": int(start_ms),
-            "train_end_ms": test_start,
-            "test_start_ms": test_start,
-            "test_end_ms": test_end,
-            "train": _summarize(train),
-            "test": _summarize(test),
+            "train_start_ms": int(start_ms), "train_end_ms": test_start,
+            "test_start_ms": test_start, "test_end_ms": test_end,
+            "train": _summarize(train), "test": _summarize(test),
+            "purged_trades": purged,
+            "scope": "FIXED_RULE_CHRONOLOGICAL_COHORTS_NO_REFIT",
         })
     return output
 
@@ -535,7 +567,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
                 unresolved_execution[reason] += 1
             continue
         fill_time = int(outcome["fill_time_ms"])
-        split = "is" if fill_time < is_cutoff else "oos"
+        split = _validation_split(dict(outcome, signal_time_ms=decision_ms), is_cutoff)
         active_until = int(outcome["closed_at_ms"])
         record = {
             **outcome,
@@ -546,7 +578,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             "regime": (report.get("regime") or {}).get("label", "UNKNOWN"),
         }
         all_outcomes[strategy_id].append(record)
-        if persistence_enabled:
+        if persistence_enabled and split != "purged":
             trade_id = f"{run_id}|{strategy_id}|{fill_time}"
             journal.record_outcome(
                 strategy_id=strategy_id,
@@ -574,6 +606,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             "IS": _summarize([item for item in rows if item["split"] == "is"]),
             "OOS": _summarize([item for item in rows if item["split"] == "oos"]),
             "all": _summarize(rows),
+            "purged": _summarize([item for item in rows if item["split"] == "purged"]),
             "trades": rows,
             "pipeline": {
                 **pipeline_metrics[strategy_id],
@@ -610,7 +643,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         "persistence_enabled": persistence_enabled,
         "persistence_block_reason": persistence_block_reason,
         "historical_data_limitations": [
-            "Walk-forward uses anchored expanding training windows and sequential test folds; it does not auto-tune parameters.",
+            "Walk-forward reports fixed-rule chronological cohorts, purges trades crossing fold boundaries, and does not refit or auto-tune parameters.",
             "Funding costs are applied only at historical settlement timestamps returned by the exchange; if funding history is unavailable, outcomes must not be treated as fully cost-complete.",
             "Order-flow replay requires previously archived timestamped order-book/trade snapshots. No historical book is fabricated or backfilled.",
             "Liquidation-pressure specialist is evidence-only; historical OI/funding proxy is not an exchange liquidation-event feed.",
@@ -724,7 +757,9 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
                     unresolved_execution[reason] += 1
                 if trade:
                     busy_until = int(trade["closed_at_ms"])
-                    trades.append(dict(trade, session=zone, model=model, split=split, regime=regime))
+                    trade_split = _validation_split(dict(trade, signal_time_ms=decision_ms), cutoff).upper()
+                    trades.append(dict(trade, signal_time_ms=decision_ms, session=zone,
+                                       model=model, split=trade_split, regime=regime))
 
             label = "on" if enabled else "off"
             timings[label] = {
@@ -737,6 +772,7 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
             }
             variants[label] = {
                 "all": {"setups": sum(setup_counts.values()), **_summarize(trades)},
+                "purged": _summarize([item for item in trades if item["split"] == "PURGED"]),
                 **{split: {"setups": setup_counts[split], **_summarize([item for item in trades if item["split"] == split])}
                    for split in ("IS", "OOS")},
                 "by_session": {zone: {"setups": count, **_summarize([item for item in trades if item["session"] == zone])}
@@ -795,10 +831,11 @@ def main():
         f"gerçekleşen={report['effective_days']} gün | analiz={report['analysis_calls']}"
     )
     print("İLK SL: TP almadan stop | TP+SL: kısmi TP sonrası stop")
+    print("purged: dönem sınırını aşan veya zaman kanıtı eksik işlem; IS/OOS ve öğrenme dışında.")
     print(f"{'STRATEJİ':<24} {'BÖLÜM':<5} {'İŞLEM':>6} {'İLK SL':>6} {'TP+SL':>6} "
           f"{'WR':>8} {'PF':>8} {'EXP R':>9} {'NET R':>9}")
     for strategy_id, payload in report["results"].items():
-        for split in ("IS", "OOS"):
+        for split in ("IS", "OOS", "purged"):
             item = payload[split]
             print(
                 f"{strategy_id:<24} {split:<5} {item['trades']:>6} "
@@ -827,7 +864,8 @@ def main():
             test = fold["test"]
             print(
                 f"  Fold {fold['fold']}: test={test['trades']} işlem "
-                f"EXP={test['net_expectancy_r']:.4f}R PF={test['net_profit_factor']:.3f}"
+                f"EXP={test['net_expectancy_r']:.4f}R PF={test['net_profit_factor']:.3f} "
+                f"dışlanan={fold['purged_trades']}"
             )
     for note in report["historical_data_limitations"]:
         print(f"VERİ SINIRI | {note}")
