@@ -48,6 +48,8 @@ def test_journal_persists_and_aggregates_is_oos_separately(tmp_path):
     assert stats["oos_trades"] == 3
     assert stats["is_expectancy_r"] == 0.175
     assert stats["oos_expectancy_r"] > 0
+    from statistics import stdev
+    assert stats["oos_expectancy_std_r"] == round(stdev([0.6, -0.3, 0.4]), 8)
     assert stats["is_profit_factor"] > 1
     assert stats["oos_drawdown_r"] == 0.3
     assert stats["oos_stop_before_tp1_pct"] == 33.33

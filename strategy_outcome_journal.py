@@ -209,6 +209,7 @@ class StrategyOutcomeJournal:
                 "is_expectancy_std_r": ins["expectancy_std_r"],
                 "oos_trades": oos["trades"],
                 "oos_expectancy_r": oos["expectancy_r"],
+                "oos_expectancy_std_r": oos["expectancy_std_r"],
                 "oos_profit_factor": oos["profit_factor"],
                 "oos_drawdown_r": round(drawdown, 8) if has_complete_clock else None,
                 "oos_stop_before_tp1_pct": stop_rate,

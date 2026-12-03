@@ -178,12 +178,12 @@ def test_verified_oos_edge_and_negative_oos_change_ranking(portfolio):
         "smc": {
             "is_trades": 40, "is_expectancy_r": 0.8, "is_profit_factor": 2.8,
             "is_expectancy_std_r": 0.3, "oos_trades": 20,
-            "oos_expectancy_r": 0.7, "oos_profit_factor": 2.1,
+            "oos_expectancy_r": 0.7, "oos_profit_factor": 2.1, "oos_expectancy_std_r": 0.3,
         },
         "mean_reversion": {
             "is_trades": 40, "is_expectancy_r": -0.2, "is_profit_factor": 0.6,
             "is_expectancy_std_r": 0.7, "oos_trades": 20,
-            "oos_expectancy_r": -0.4, "oos_profit_factor": 0.7,
+            "oos_expectancy_r": -0.4, "oos_profit_factor": 0.7, "oos_expectancy_std_r": 0.7,
         },
     }
     assert portfolio.get_best_setups(limit=2, performance=history)[0].symbol.startswith("GOOD")

@@ -384,3 +384,8 @@ stratejileri çalıştırır. Arşiv dosyaları ve ölçüm sınırlamaları
 
 Killzone kırılım girişinin seans seviyesine göre konum kontrolü ve
 [Mayıs bağımsız dönem karşılaştırması](docs/BREAKOUT_ACCEPTANCE_2026_12.md).
+
+[Rejim ve geçmiş performans kanıtı denetimi](docs/REGIME_EVIDENCE_2026_12.md):
+yüksek volatilitede trend bağlamı korunur; geçmiş performans puanı için
+örneklem dışı sonuçların dağılımı da değerlendirilir. Son bağımsız dönem
+incelemesi negatiftir; kârlılık kanıtlanmış değildir.

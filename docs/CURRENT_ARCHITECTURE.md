@@ -214,3 +214,10 @@ session level after exchange tick rounding. A fresh pre-breakout OB inside
 the old range is skipped; another genuine FVG/OB may still qualify. Reversal
 hypotheses retain their existing rules. This is an entry consistency check,
 not evidence of profitability. See [the comparative replay](BREAKOUT_ACCEPTANCE_2026_12.md).
+
+`directional_regime` preserves TREND/RANGE/TRANSITION independently of the
+legacy HIGH_VOLATILITY label. Mean Reversion retains its existing exclusion
+against an established trend even during volatility expansion. Optional
+historical ranking bonuses require both IS and OOS dispersion-based lower
+bounds; missing OOS dispersion earns no bonus and does not disable normal
+strategy generation. See [validation and limitations](REGIME_EVIDENCE_2026_12.md).

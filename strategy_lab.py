@@ -342,7 +342,7 @@ def _regime(data):
     adx_value = _adx(candles)
     efficiency = _efficiency_ratio(closes, 20)
     if None in (atr, fast, slow, adx_value, efficiency) or not closes:
-        return {"label": "UNKNOWN", "trend": "NEUTRAL", "strength": 0.0}
+        return {"label": "UNKNOWN", "directional_regime": "UNKNOWN", "trend": "NEUTRAL", "strength": 0.0}
     distance = abs(fast - slow) / atr
     trend = "BULLISH" if fast > slow else "BEARISH" if fast < slow else "NEUTRAL"
     # EMA separation alone confuses directional trends with noisy, high-beta chop.
@@ -352,6 +352,8 @@ def _regime(data):
         label = "RANGE"
     else:
         label = "TRANSITION"
+    # Volatility is an independent axis: it must not erase an established trend.
+    directional_regime = label
     # A high-volatility flag requires relative ATR expansion, not a fixed coin price threshold.
     atr_percentages = []
     for end in range(max(15, len(candles) - 80), len(candles) + 1):
@@ -363,7 +365,8 @@ def _regime(data):
     if len(atr_percentages) >= 10 and atr_percentages[-1] > median(atr_percentages[:-1]) * 1.5:
         label = "HIGH_VOLATILITY"
     return {
-        "label": label, "trend": trend, "strength": round(distance, 3),
+        "label": label, "directional_regime": directional_regime,
+        "trend": trend, "strength": round(distance, 3),
         "adx": round(adx_value, 2), "efficiency_ratio": round(efficiency, 3),
         "atr_pct": round(atr / closes[-1], 6) if closes[-1] > 0 else None,
     }
@@ -480,7 +483,7 @@ def _setup_diagnostic(strategy_id, data, regime, smc_result=None):
             checks.append("CONDITION_NOT_MET: 20-candle close breakout, executable price within 1 ATR of the boundary, relative volume >=1.15x LONG / >=1.30x SHORT and directional candle anatomy did not align. Compression affects score only.")
     elif strategy_id == "mean_reversion":
         checks.append(history("15m", 25))
-        if regime.get("label") == "TREND" and regime.get("trend") in {"BULLISH", "BEARISH"}:
+        if (regime.get("directional_regime") or regime.get("label")) == "TREND" and regime.get("trend") in {"BULLISH", "BEARISH"}:
             checks.append(f"REGIME_CONTEXT: mean reversion cannot enter against the established 4H {regime['trend']} trend.")
         if len(candles("15m")) >= 25 and _atr(candles("15m")) and _bollinger(_series(candles("15m"))) and _rsi(_series(candles("15m"))) is not None:
             checks.append("CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.")

@@ -1,0 +1,1600 @@
+{
+  "baseline_revision": "569b824b20e5b7f9fb090b19bffedccb62fc9c59",
+  "period": "2026-04-12 inclusive to 2026-04-27 exclusive UTC",
+  "interpretation": "Previously unused older period, not forward OOS; sampled decisions, not continuous-live simulation. No demonstrated profitability improvement.",
+  "symbols": {
+    "BTC": {
+      "samples": 84,
+      "before": {
+        "trades": 3,
+        "full_stop_count": 2,
+        "partial_stop_count": 0,
+        "win_rate_pct": 0.0,
+        "net_expectancy_r": -0.9793,
+        "net_profit_factor": 0.0,
+        "net_r": -2.9379,
+        "max_drawdown_r": 2.9379,
+        "average_cost_r": 0.2462
+      },
+      "after": {
+        "trades": 3,
+        "full_stop_count": 2,
+        "partial_stop_count": 0,
+        "win_rate_pct": 0.0,
+        "net_expectancy_r": -0.9793,
+        "net_profit_factor": 0.0,
+        "net_r": -2.9379,
+        "max_drawdown_r": 2.9379,
+        "average_cost_r": 0.2462
+      },
+      "identical_trades": true,
+      "models": {
+        "AMD": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 4,
+            "UNCONFIRMED_5M": 3,
+            "raw": 1,
+            "verified": 1,
+            "REJECTED_GEOMETRY": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 55,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 3,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "JUDAS_SWING": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 7,
+            "UNCONFIRMED_5M": 7,
+            "raw": 0,
+            "verified": 0
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 53,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 7
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "LIQUIDITY_SWEEP_RECLAIM": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 36,
+            "UNCONFIRMED_5M": 33,
+            "raw": 3,
+            "verified": 3,
+            "REJECTED_GEOMETRY": 3
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 43,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 16,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 3,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 3,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 5,
+            "KILLZONE_5M_DISPLACEMENT_MISSING": 5,
+            "KILLZONE_5M_RETEST_UNCONFIRMED": 4
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SESSION_CONTINUATION": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 20,
+            "UNCONFIRMED_5M": 18,
+            "raw": 2,
+            "verified": 2,
+            "BLOCKED_COMMON_FILTER": 2
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 48,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 4,
+            "KILLZONE_5M_RETEST_UNCONFIRMED": 10,
+            "KILLZONE_5M_DISPLACEMENT_MISSING": 2,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 2,
+            "Execution cost exceeds stop-risk budget": 2
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SESSION_RANGE_BREAKOUT": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 7,
+            "BLOCKED_COMMON_FILTER": 2,
+            "raw": 5,
+            "verified": 5,
+            "REJECTED_GEOMETRY": 2,
+            "UNCONFIRMED_5M": 2,
+            "SELECTED": 1,
+            "selected": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 51,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "Common net-RR/stop-cost gate failed": 2,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 2,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 1,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 1
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 1,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -1.2292,
+            "net_profit_factor": 0.0,
+            "net_r": -1.2292,
+            "max_drawdown_r": 1.2292,
+            "average_cost_r": 0.2292
+          }
+        },
+        "SESSION_REVERSAL": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 16,
+            "UNCONFIRMED_5M": 9,
+            "raw": 7,
+            "verified": 7,
+            "BLOCKED_COMMON_FILTER": 2,
+            "REJECTED_GEOMETRY": 5
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 47,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 8,
+            "Common net-RR/stop-cost gate failed": 1,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 1,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 5,
+            "Execution cost exceeds stop-risk budget": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SILVER_BULLET": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 10,
+            "opportunities": 5,
+            "UNCONFIRMED_5M": 5,
+            "raw": 0,
+            "verified": 0
+          },
+          "reasons": {
+            "OUTSIDE_MODEL_WINDOW": 74,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 5,
+            "NO_15M_MODEL_PATTERN": 7
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "VOLATILITY_EXPANSION": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 5,
+            "UNCONFIRMED_5M": 1,
+            "raw": 4,
+            "verified": 4,
+            "REJECTED_GEOMETRY": 1,
+            "SELECTED": 1,
+            "BLOCKED_COMMON_FILTER": 2,
+            "selected": 1,
+            "unresolved_execution": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 55,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 1,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1,
+            "KILLZONE_DUPLICATE_OPPORTUNITY": 2
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "mean_reversion": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 80,
+            "BLOCKED_COMMON_FILTER": 3,
+            "SELECTED": 1,
+            "selected": 1
+          },
+          "reasons": {
+            "REGIME_CONTEXT: mean reversion cannot enter against the established 4H BULLISH trend. | CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.": 20,
+            "CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.": 60,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 2,
+            "Execution cost exceeds stop-risk budget": 1
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 1,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -1.4545,
+            "net_profit_factor": 0.0,
+            "net_r": -1.4545,
+            "max_drawdown_r": 1.4545,
+            "average_cost_r": 0.4545
+          }
+        },
+        "orderflow_momentum": {
+          "counts": {
+            "analyses": 84,
+            "MISSING_DATA": 84
+          },
+          "reasons": {
+            "MISSING_DATA: orderbook snapshot is unavailable. | MISSING_DATA: recent executed trades are unavailable. | MISSING_DATA: orderbook_timestamp_ms is unavailable. | MISSING_DATA: recent_trades_timestamp_ms is unavailable.": 84
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "smc": {
+          "counts": {
+            "analyses": 84,
+            "NO_SETUP": 84
+          },
+          "reasons": {
+            "SMC_REQUIRED_CHoCH_MISSING": 66,
+            "SMC_STRUCTURAL_TARGET_RECOVERY:NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 3,
+            "SMC_MISSING_ENTRY_STOP_OR_THREE_TARGETS": 15
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "trend_pullback": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 77,
+            "BLOCKED_COMMON_FILTER": 7
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: 4H EMA trend/slope and DMI direction, 1H EMA20 pullback within 1.5 ATR, reclaim candle body>=0.20 and close-location confirmation did not align. ADX affects score only.": 77,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 7
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "volatility_breakout": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 81,
+            "BLOCKED_COMMON_FILTER": 2,
+            "SELECTED": 1,
+            "selected": 1
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: 20-candle close breakout, executable price within 1 ATR of the boundary, relative volume >=1.15x LONG / >=1.30x SHORT and directional candle anatomy did not align. Compression affects score only.": 81,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 2
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -0.2543,
+            "net_profit_factor": 0.0,
+            "net_r": -0.2543,
+            "max_drawdown_r": 0.2543,
+            "average_cost_r": 0.0551
+          }
+        }
+      },
+      "unresolved": {
+        "NO_RESOLVED_FILL": 1
+      },
+      "before_elapsed_seconds": 119.057,
+      "after_elapsed_seconds": 91.776,
+      "replay_api_requests": 0
+    },
+    "ETH": {
+      "samples": 84,
+      "before": {
+        "trades": 0,
+        "full_stop_count": 0,
+        "partial_stop_count": 0,
+        "win_rate_pct": null,
+        "net_expectancy_r": null,
+        "net_profit_factor": null,
+        "net_r": 0,
+        "max_drawdown_r": 0.0,
+        "average_cost_r": 0.0
+      },
+      "after": {
+        "trades": 0,
+        "full_stop_count": 0,
+        "partial_stop_count": 0,
+        "win_rate_pct": null,
+        "net_expectancy_r": null,
+        "net_profit_factor": null,
+        "net_r": 0,
+        "max_drawdown_r": 0.0,
+        "average_cost_r": 0.0
+      },
+      "identical_trades": true,
+      "models": {
+        "AMD": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 4,
+            "BLOCKED_COMMON_FILTER": 3,
+            "raw": 4,
+            "verified": 4,
+            "FILTERED_NOT_SELECTED": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 57,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "Common net-RR/stop-cost gate failed": 3,
+            "Another eligible setup ranked higher": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "JUDAS_SWING": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 9,
+            "UNCONFIRMED_5M": 5,
+            "raw": 4,
+            "verified": 4,
+            "BLOCKED_COMMON_FILTER": 1,
+            "FILTERED_NOT_SELECTED": 2,
+            "SELECTED": 1,
+            "selected": 1,
+            "unresolved_execution": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 51,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 3,
+            "Common net-RR/stop-cost gate failed": 1,
+            "Another eligible setup ranked higher": 2,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 2
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "LIQUIDITY_SWEEP_RECLAIM": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 32,
+            "BLOCKED_COMMON_FILTER": 3,
+            "raw": 5,
+            "verified": 5,
+            "UNCONFIRMED_5M": 27,
+            "REJECTED_GEOMETRY": 2
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 39,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "Common net-RR/stop-cost gate failed": 3,
+            "KILLZONE_5M_RETEST_UNCONFIRMED": 15,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 2,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 5,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 5,
+            "KILLZONE_5M_DISPLACEMENT_MISSING": 2
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SESSION_CONTINUATION": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 21,
+            "UNCONFIRMED_5M": 19,
+            "raw": 2,
+            "verified": 2,
+            "BLOCKED_COMMON_FILTER": 2
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 44,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_RETEST_UNCONFIRMED": 14,
+            "KILLZONE_5M_BREAKOUT_NOT_ACCEPTED": 1,
+            "KILLZONE_5M_DISPLACEMENT_MISSING": 1,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 2,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 1,
+            "Common net-RR/stop-cost gate failed": 2
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SESSION_RANGE_BREAKOUT": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 11,
+            "UNCONFIRMED_5M": 9,
+            "raw": 2,
+            "verified": 2,
+            "REJECTED_GEOMETRY": 1,
+            "BLOCKED_COMMON_FILTER": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 49,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 1,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 5,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 3,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1,
+            "KILLZONE_DUPLICATE_OPPORTUNITY": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SESSION_REVERSAL": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 18,
+            "UNCONFIRMED_5M": 8,
+            "raw": 10,
+            "verified": 10,
+            "BLOCKED_COMMON_FILTER": 4,
+            "REJECTED_GEOMETRY": 5,
+            "SELECTED": 1,
+            "selected": 1,
+            "unresolved_execution": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 44,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 4,
+            "Common net-RR/stop-cost gate failed": 4,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 5,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 1,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 2,
+            "KILLZONE_5M_DISPLACEMENT_MISSING": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SILVER_BULLET": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 10,
+            "opportunities": 9,
+            "UNCONFIRMED_5M": 9,
+            "raw": 0,
+            "verified": 0
+          },
+          "reasons": {
+            "OUTSIDE_MODEL_WINDOW": 74,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 9,
+            "NO_15M_MODEL_PATTERN": 6
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "VOLATILITY_EXPANSION": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 8,
+            "UNCONFIRMED_5M": 3,
+            "raw": 5,
+            "verified": 5,
+            "REJECTED_GEOMETRY": 2,
+            "BLOCKED_COMMON_FILTER": 2,
+            "SELECTED": 1,
+            "selected": 1,
+            "unresolved_execution": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 53,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 3,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 2,
+            "Common net-RR/stop-cost gate failed": 2
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "mean_reversion": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 84
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.": 70,
+            "REGIME_CONTEXT: mean reversion cannot enter against the established 4H BULLISH trend. | CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.": 14
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "orderflow_momentum": {
+          "counts": {
+            "analyses": 84,
+            "MISSING_DATA": 84
+          },
+          "reasons": {
+            "MISSING_DATA: orderbook snapshot is unavailable. | MISSING_DATA: recent executed trades are unavailable. | MISSING_DATA: orderbook_timestamp_ms is unavailable. | MISSING_DATA: recent_trades_timestamp_ms is unavailable.": 84
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "smc": {
+          "counts": {
+            "analyses": 84,
+            "NO_SETUP": 84
+          },
+          "reasons": {
+            "SMC_REQUIRED_CHoCH_MISSING": 49,
+            "SMC_MISSING_ENTRY_STOP_OR_THREE_TARGETS": 16,
+            "SMC_STRUCTURAL_TARGET_RECOVERY:NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1,
+            "SMC_ENTRY_OUTSIDE_VALID_OB_FVG": 18
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "trend_pullback": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 82,
+            "BLOCKED_COMMON_FILTER": 2
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: 4H EMA trend/slope and DMI direction, 1H EMA20 pullback within 1.5 ATR, reclaim candle body>=0.20 and close-location confirmation did not align. ADX affects score only.": 82,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1,
+            "Execution cost exceeds stop-risk budget": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "volatility_breakout": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 84
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: 20-candle close breakout, executable price within 1 ATR of the boundary, relative volume >=1.15x LONG / >=1.30x SHORT and directional candle anatomy did not align. Compression affects score only.": 84
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        }
+      },
+      "unresolved": {
+        "NO_RESOLVED_FILL": 3
+      },
+      "before_elapsed_seconds": 109.784,
+      "after_elapsed_seconds": 102.544,
+      "replay_api_requests": 0
+    },
+    "BNB": {
+      "samples": 84,
+      "before": {
+        "trades": 3,
+        "full_stop_count": 3,
+        "partial_stop_count": 0,
+        "win_rate_pct": 0.0,
+        "net_expectancy_r": -1.321,
+        "net_profit_factor": 0.0,
+        "net_r": -3.963,
+        "max_drawdown_r": 3.963,
+        "average_cost_r": 0.321
+      },
+      "after": {
+        "trades": 3,
+        "full_stop_count": 3,
+        "partial_stop_count": 0,
+        "win_rate_pct": 0.0,
+        "net_expectancy_r": -1.321,
+        "net_profit_factor": 0.0,
+        "net_r": -3.963,
+        "max_drawdown_r": 3.963,
+        "average_cost_r": 0.321
+      },
+      "identical_trades": true,
+      "models": {
+        "AMD": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 3,
+            "BLOCKED_COMMON_FILTER": 2,
+            "raw": 2,
+            "verified": 2,
+            "UNCONFIRMED_5M": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 56,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "Common net-RR/stop-cost gate failed": 2,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "JUDAS_SWING": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 7,
+            "UNCONFIRMED_5M": 4,
+            "raw": 3,
+            "verified": 3,
+            "BLOCKED_COMMON_FILTER": 3
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 52,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 4,
+            "Common net-RR/stop-cost gate failed": 3
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "LIQUIDITY_SWEEP_RECLAIM": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 25,
+            "UNCONFIRMED_5M": 18,
+            "raw": 7,
+            "verified": 7,
+            "REJECTED_GEOMETRY": 6,
+            "BLOCKED_COMMON_FILTER": 1
+          },
+          "reasons": {
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 4,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "NO_15M_MODEL_PATTERN": 42,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 6,
+            "KILLZONE_5M_RETEST_UNCONFIRMED": 11,
+            "Common net-RR/stop-cost gate failed": 1,
+            "KILLZONE_5M_DISPLACEMENT_MISSING": 1,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 2
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SESSION_CONTINUATION": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 16,
+            "UNCONFIRMED_5M": 12,
+            "raw": 4,
+            "verified": 4,
+            "SELECTED": 2,
+            "BLOCKED_COMMON_FILTER": 1,
+            "selected": 2,
+            "REJECTED_GEOMETRY": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 48,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_RETEST_UNCONFIRMED": 4,
+            "KILLZONE_DUPLICATE_OPPORTUNITY": 1,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 1,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 6,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 1
+          },
+          "performance": {
+            "trades": 2,
+            "full_stop_count": 2,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -1.3365,
+            "net_profit_factor": 0.0,
+            "net_r": -2.6729,
+            "max_drawdown_r": 2.6729,
+            "average_cost_r": 0.3365
+          }
+        },
+        "SESSION_RANGE_BREAKOUT": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 9,
+            "UNCONFIRMED_5M": 6,
+            "raw": 3,
+            "verified": 3,
+            "SELECTED": 1,
+            "selected": 1,
+            "BLOCKED_COMMON_FILTER": 2
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 50,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 1,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 1,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 4,
+            "Common net-RR/stop-cost gate failed": 2
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 1,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -1.2901,
+            "net_profit_factor": 0.0,
+            "net_r": -1.2901,
+            "max_drawdown_r": 1.2901,
+            "average_cost_r": 0.2901
+          }
+        },
+        "SESSION_REVERSAL": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 12,
+            "UNCONFIRMED_5M": 7,
+            "raw": 5,
+            "verified": 5,
+            "BLOCKED_COMMON_FILTER": 2,
+            "REJECTED_GEOMETRY": 3
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 49,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 5,
+            "Common net-RR/stop-cost gate failed": 2,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 1,
+            "KILLZONE_5M_DISPLACEMENT_MISSING": 1,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 3
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SILVER_BULLET": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 10,
+            "opportunities": 3,
+            "UNCONFIRMED_5M": 3,
+            "raw": 0,
+            "verified": 0
+          },
+          "reasons": {
+            "OUTSIDE_MODEL_WINDOW": 74,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 3,
+            "NO_15M_MODEL_PATTERN": 7
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "VOLATILITY_EXPANSION": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 6,
+            "BLOCKED_COMMON_FILTER": 2,
+            "raw": 4,
+            "verified": 4,
+            "REJECTED_GEOMETRY": 1,
+            "UNCONFIRMED_5M": 2,
+            "SELECTED": 1,
+            "selected": 1,
+            "unresolved_execution": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 53,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "Common net-RR/stop-cost gate failed": 1,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 1,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 1,
+            "KILLZONE_DUPLICATE_OPPORTUNITY": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "mean_reversion": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 82,
+            "BLOCKED_COMMON_FILTER": 2
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.": 64,
+            "Common net-RR/stop-cost gate failed (net RR=1.2617)": 1,
+            "REGIME_CONTEXT: mean reversion cannot enter against the established 4H BULLISH trend. | CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.": 18,
+            "Common net-RR/stop-cost gate failed (net RR=1.7095)": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "orderflow_momentum": {
+          "counts": {
+            "analyses": 84,
+            "MISSING_DATA": 84
+          },
+          "reasons": {
+            "MISSING_DATA: orderbook snapshot is unavailable. | MISSING_DATA: recent executed trades are unavailable. | MISSING_DATA: orderbook_timestamp_ms is unavailable. | MISSING_DATA: recent_trades_timestamp_ms is unavailable.": 84
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "smc": {
+          "counts": {
+            "analyses": 84,
+            "NO_SETUP": 84
+          },
+          "reasons": {
+            "SMC_REQUIRED_CHoCH_MISSING": 67,
+            "SMC_MISSING_ENTRY_STOP_OR_THREE_TARGETS": 16,
+            "SMC_STRUCTURAL_TARGET_RECOVERY:NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "trend_pullback": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 77,
+            "BLOCKED_COMMON_FILTER": 7
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: 4H EMA trend/slope and DMI direction, 1H EMA20 pullback within 1.5 ATR, reclaim candle body>=0.20 and close-location confirmation did not align. ADX affects score only.": 77,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 7
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "volatility_breakout": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 83,
+            "BLOCKED_COMMON_FILTER": 1
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: 20-candle close breakout, executable price within 1 ATR of the boundary, relative volume >=1.15x LONG / >=1.30x SHORT and directional candle anatomy did not align. Compression affects score only.": 83,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        }
+      },
+      "unresolved": {
+        "NO_RESOLVED_FILL": 1
+      },
+      "before_elapsed_seconds": 66.568,
+      "after_elapsed_seconds": 111.752,
+      "replay_api_requests": 0
+    },
+    "SOL": {
+      "samples": 84,
+      "before": {
+        "trades": 7,
+        "full_stop_count": 3,
+        "partial_stop_count": 0,
+        "win_rate_pct": 28.57,
+        "net_expectancy_r": 0.2271,
+        "net_profit_factor": 1.3252,
+        "net_r": 1.5897,
+        "max_drawdown_r": 3.8669,
+        "average_cost_r": 0.239
+      },
+      "after": {
+        "trades": 7,
+        "full_stop_count": 3,
+        "partial_stop_count": 0,
+        "win_rate_pct": 28.57,
+        "net_expectancy_r": 0.2271,
+        "net_profit_factor": 1.3252,
+        "net_r": 1.5897,
+        "max_drawdown_r": 3.8669,
+        "average_cost_r": 0.239
+      },
+      "identical_trades": true,
+      "models": {
+        "AMD": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 5,
+            "SELECTED": 1,
+            "raw": 2,
+            "verified": 2,
+            "selected": 1,
+            "UNCONFIRMED_5M": 3,
+            "REJECTED_GEOMETRY": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 55,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 3,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 1,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -1.2492,
+            "net_profit_factor": 0.0,
+            "net_r": -1.2492,
+            "max_drawdown_r": 1.2492,
+            "average_cost_r": 0.2492
+          }
+        },
+        "JUDAS_SWING": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 6,
+            "UNCONFIRMED_5M": 3,
+            "raw": 3,
+            "verified": 3,
+            "FILTERED_NOT_SELECTED": 2,
+            "BLOCKED_COMMON_FILTER": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 54,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 3,
+            "Another eligible setup ranked higher": 2,
+            "Common net-RR/stop-cost gate failed": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "LIQUIDITY_SWEEP_RECLAIM": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 32,
+            "BLOCKED_COMMON_FILTER": 4,
+            "raw": 10,
+            "verified": 10,
+            "SELECTED": 1,
+            "selected": 1,
+            "UNCONFIRMED_5M": 22,
+            "REJECTED_GEOMETRY": 5
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 40,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "Common net-RR/stop-cost gate failed": 3,
+            "KILLZONE_DUPLICATE_OPPORTUNITY": 1,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 10,
+            "KILLZONE_5M_RETEST_UNCONFIRMED": 8,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 4,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 5
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -0.32,
+            "net_profit_factor": 0.0,
+            "net_r": -0.32,
+            "max_drawdown_r": 0.32,
+            "average_cost_r": 0.1508
+          }
+        },
+        "SESSION_CONTINUATION": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 17,
+            "UNCONFIRMED_5M": 16,
+            "raw": 1,
+            "verified": 1,
+            "FILTERED_NOT_SELECTED": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 46,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 3,
+            "KILLZONE_5M_BREAKOUT_NOT_ACCEPTED": 3,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 1,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 5,
+            "KILLZONE_5M_RETEST_UNCONFIRMED": 3,
+            "Another eligible setup ranked higher": 1,
+            "KILLZONE_5M_EVENT_HISTORY_MISSING": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "SESSION_RANGE_BREAKOUT": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 13,
+            "UNCONFIRMED_5M": 7,
+            "raw": 6,
+            "verified": 6,
+            "SELECTED": 3,
+            "selected": 3,
+            "BLOCKED_COMMON_FILTER": 3,
+            "unresolved_execution": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 47,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 3,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 2,
+            "Common net-RR/stop-cost gate failed": 1,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 2,
+            "KILLZONE_DUPLICATE_OPPORTUNITY": 2
+          },
+          "performance": {
+            "trades": 2,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": 100.0,
+            "net_expectancy_r": 3.2393,
+            "net_profit_factor": null,
+            "net_r": 6.4786,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0878
+          }
+        },
+        "SESSION_REVERSAL": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 18,
+            "SELECTED": 5,
+            "raw": 8,
+            "verified": 8,
+            "selected": 5,
+            "unresolved_execution": 3,
+            "UNCONFIRMED_5M": 10,
+            "BLOCKED_COMMON_FILTER": 2,
+            "FILTERED_NOT_SELECTED": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 47,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 2,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 8,
+            "KILLZONE_DUPLICATE_OPPORTUNITY": 1,
+            "Common net-RR/stop-cost gate failed": 1,
+            "Another eligible setup ranked higher": 1
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 1,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -1.2465,
+            "net_profit_factor": 0.0,
+            "net_r": -1.2465,
+            "max_drawdown_r": 1.2465,
+            "average_cost_r": 0.2465
+          }
+        },
+        "SILVER_BULLET": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 10,
+            "opportunities": 8,
+            "UNCONFIRMED_5M": 8,
+            "raw": 0,
+            "verified": 0
+          },
+          "reasons": {
+            "OUTSIDE_MODEL_WINDOW": 74,
+            "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING": 8,
+            "NO_15M_MODEL_PATTERN": 7
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "VOLATILITY_EXPANSION": {
+          "counts": {
+            "analyses": 84,
+            "in_window": 58,
+            "opportunities": 8,
+            "SELECTED": 3,
+            "raw": 6,
+            "verified": 6,
+            "BLOCKED_COMMON_FILTER": 2,
+            "selected": 3,
+            "unresolved_execution": 3,
+            "UNCONFIRMED_5M": 2,
+            "FILTERED_NOT_SELECTED": 1
+          },
+          "reasons": {
+            "NO_15M_MODEL_PATTERN": 53,
+            "OUTSIDE_MODEL_WINDOW": 26,
+            "Common net-RR/stop-cost gate failed": 1,
+            "KILLZONE_5M_ENTRY_INSIDE_BROKEN_RANGE": 1,
+            "KILLZONE_DUPLICATE_OPPORTUNITY": 1,
+            "KILLZONE_5M_FRESH_ENTRY_POI_MISSING": 1,
+            "Another eligible setup ranked higher": 1
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "mean_reversion": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 82,
+            "BLOCKED_COMMON_FILTER": 1,
+            "SELECTED": 1,
+            "selected": 1
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.": 79,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1,
+            "REGIME_CONTEXT: mean reversion cannot enter against the established 4H BULLISH trend. | CONDITION_NOT_MET: Bollinger re-entry, RSI reversal slope, rejection wick/close-location and VWAP-side confirmation did not align.": 3
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 1,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -1.3712,
+            "net_profit_factor": 0.0,
+            "net_r": -1.3712,
+            "max_drawdown_r": 1.3712,
+            "average_cost_r": 0.3712
+          }
+        },
+        "orderflow_momentum": {
+          "counts": {
+            "analyses": 84,
+            "MISSING_DATA": 84
+          },
+          "reasons": {
+            "MISSING_DATA: orderbook snapshot is unavailable. | MISSING_DATA: recent executed trades are unavailable. | MISSING_DATA: orderbook_timestamp_ms is unavailable. | MISSING_DATA: recent_trades_timestamp_ms is unavailable.": 84
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "smc": {
+          "counts": {
+            "analyses": 84,
+            "NO_SETUP": 84
+          },
+          "reasons": {
+            "SMC_REQUIRED_CHoCH_MISSING": 81,
+            "SMC_MISSING_ENTRY_STOP_OR_THREE_TARGETS": 3
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        },
+        "trend_pullback": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 81,
+            "FILTERED_NOT_SELECTED": 1,
+            "BLOCKED_COMMON_FILTER": 1,
+            "SELECTED": 1,
+            "selected": 1
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: 4H EMA trend/slope and DMI direction, 1H EMA20 pullback within 1.5 ATR, reclaim candle body>=0.20 and close-location confirmation did not align. ADX affects score only.": 81,
+            "Another eligible setup ranked higher": 1,
+            "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW": 1
+          },
+          "performance": {
+            "trades": 1,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": 0.0,
+            "net_expectancy_r": -0.702,
+            "net_profit_factor": 0.0,
+            "net_r": -0.702,
+            "max_drawdown_r": 0.702,
+            "average_cost_r": 0.4798
+          }
+        },
+        "volatility_breakout": {
+          "counts": {
+            "analyses": 84,
+            "CONDITION_NOT_MET": 84
+          },
+          "reasons": {
+            "CONDITION_NOT_MET: 20-candle close breakout, executable price within 1 ATR of the boundary, relative volume >=1.15x LONG / >=1.30x SHORT and directional candle anatomy did not align. Compression affects score only.": 84
+          },
+          "performance": {
+            "trades": 0,
+            "full_stop_count": 0,
+            "partial_stop_count": 0,
+            "win_rate_pct": null,
+            "net_expectancy_r": null,
+            "net_profit_factor": null,
+            "net_r": 0,
+            "max_drawdown_r": 0.0,
+            "average_cost_r": 0.0
+          }
+        }
+      },
+      "unresolved": {
+        "NO_RESOLVED_FILL": 7,
+        "SYMBOL_BUSY": 1
+      },
+      "before_elapsed_seconds": 87.324,
+      "after_elapsed_seconds": 127.015,
+      "replay_api_requests": 0
+    }
+  },
+  "aggregate": {
+    "trades": 13,
+    "full_stop_count": 8,
+    "partial_stop_count": 0,
+    "win_rate_pct": 15.38,
+    "net_expectancy_r": -0.4086,
+    "net_profit_factor": 0.5495,
+    "net_r": -5.3112,
+    "max_drawdown_r": 10.7678,
+    "average_cost_r": 0.2596
+  }
+}
