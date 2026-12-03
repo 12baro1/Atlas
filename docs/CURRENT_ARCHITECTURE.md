@@ -228,3 +228,12 @@ learning persistence. Walk-forward output is explicitly fixed-rule cohorts,
 not a refit experiment. `trade_path_audit.py` reads saved replay decisions
 and real 5M candles to measure post-stop target touches, never feeding future
 prices into the decision engine. [Details](VALIDATION_BOUNDARIES_2026_12.md).
+
+Killzone candidates carry the price and event ID of the confirming 5M BOS or
+CHoCH. The last closed 5M candle must hold above that price for LONG or below
+it for SHORT. For newly tracked LIMIT plans, history resolves entry events
+before evaluating each completed 5M close. A close at or through the level
+while still waiting invalidates that break and emits an entry cancellation.
+The public trade worker defers to candle history at the boundary. Verified
+5M replay applies the same comparison on candles that precede a verified fill.
+Older stored plans without the break price continue under their original rules.

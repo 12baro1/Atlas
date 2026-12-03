@@ -1587,6 +1587,7 @@ class TelegramCommandService:
         if tracked_id == item.setup_id and state in {"WAITING", "ACTIVE", "AMBIGUOUS"}:
             return "Bu setup /islemler listesinde takip ediliyor."
         reasons = {
+            "KILLZONE_5M_STRUCTURE_BREAK_LOST": "Bu planın 5M kırılımı girişten önce geçersizleşti.",
             "SETUP_PREVIOUSLY_CLOSED": "Aynı giriş, stop ve hedeflere sahip işlem daha önce kapandı.",
             "SETUP_PREVIOUSLY_UNVERIFIED": "Bu setup'ın önceki giriş kaydı doğrulanamadı ve takip sonlandı.",
             "NEWER_TRACKING_EVIDENCE": "Takipteki son kontrol, bu havuz planından daha yeni. Güncel setup bekleniyor.",

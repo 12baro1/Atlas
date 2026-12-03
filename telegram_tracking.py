@@ -6,6 +6,7 @@ import time
 import requests
 
 from core.candle import Candle
+from killzone_break import break_lost
 from tracking_history import BAR, MINUTE, TEN_SECONDS, QUARTER_HOUR, EvidenceMissing, candle_history_expired, indexed, matches, trades_match
 from market_plan_safety import MAX_MARKET_SIGNAL_AGE_MS, market_entry_risk_valid
 from telegram_prices import confirmed_target_levels, tracked_levels
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS chat_event_delivery(
  attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, message_id INTEGER);
 CREATE INDEX IF NOT EXISTS chat_event_pending ON chat_events(chat,delivered,id);
 """
+
+
 
 
 class CandleSimulation(TradeJournal):
@@ -135,11 +138,17 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
     # and prevent duplicate geometry across historical and live revisions.
     prior = conn.execute(
         "SELECT setup_id,state,payload FROM chat_plans WHERE chat=? AND symbol=? "
-        "AND (state='CLOSED' OR (revision<>? AND state IN ('ACTIVE','WAITING','AMBIGUOUS')))",
+        "AND (state IN ('CLOSED','INVALIDATED') OR (revision<>? AND state IN ('ACTIVE','WAITING','AMBIGUOUS')))",
         (chat, symbol, revision),
     ).fetchall()
     for prior_id, prior_state, raw in prior:
         prior_plan = json.loads(raw)
+        if prior_state == "INVALIDATED":
+            if prior_plan.get("exit_reason") == "KILLZONE_5M_STRUCTURE_BREAK_LOST":
+                old_event = (prior_plan.get("killzone") or {}).get("break_event_id")
+                if prior_id == setup["setup_id"] or (old_event and old_event == (setup.get("killzone") or {}).get("break_event_id")):
+                    return "KILLZONE_5M_STRUCTURE_BREAK_LOST"
+            continue
         same_setup = _same_trade_setup(prior_plan, setup, prior_id)
         if prior_state == "CLOSED" and same_setup:
             return "SETUP_PREVIOUSLY_CLOSED"
@@ -388,6 +397,12 @@ def evaluate_live(symbol, state, raw, now, read_trades):
     end = (now // 1000 - 2) * 1000
     if state not in {"ACTIVE", "WAITING"} or not 0 < end - cursor <= BAR:
         return
+    guarded = not plan["entry_reached"] and (plan.get("killzone") or {}).get("break_price") is not None
+    if guarded:
+        # Let history verify the 5m close before processing trades in the next bar.
+        start_bar = plan.get("next_bar_time", plan["opened_at"] // BAR * BAR)
+        if end >= start_bar + BAR:
+            return
     start = cursor // 1000 * 1000
     try:
         groups = read_trades(symbol, start, end)
@@ -432,7 +447,7 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
     start = next_bar(plan)
     if not plan["entry_reached"] and not any(
         key in plan for key in ("next_bar_time", "last_processed_candle_time", "verified_until")
-    ) and plan["opened_at"] % BAR:
+    ) and (plan["opened_at"] % BAR or (plan.get("killzone") or {}).get("break_price") is not None):
         # Resolve the signal's partial opening candle when live trades were unavailable.
         start = plan["opened_at"] // BAR * BAR
     width = plan.get("parent_width", QUARTER_HOUR) if "parent_prices" in plan else BAR
@@ -475,6 +490,11 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
                 plan.pop(key, None)
             if plan["status"] != "PENDING":
                 return ("INVALIDATED" if plan["status"] == "ENTRY_REJECTED" else "CLOSED"), plan
+            if (width == BAR and not plan["entry_reached"]
+                    and break_lost(plan["direction"], candle.close, (plan.get("killzone") or {}).get("break_price"))):
+                plan.update(status="ENTRY_REJECTED", exit_reason="KILLZONE_5M_STRUCTURE_BREAK_LOST",
+                            resolved_at=stamp + width)
+                return "INVALIDATED", plan
             if plan["entry_reached"]:
                 mark_position(plan, candle.close, stamp + width)
             if recovered or refined or (not history and stamp == last_available):
@@ -559,7 +579,10 @@ def save(conn, symbol, row, result):
     if plan["status"] == "SL":
         record("STOP", "Sinyal takibi: stop görüldü." + closure)
     if new_state == "INVALIDATED" and plan.get("status") == "ENTRY_REJECTED":
-        record("ENTRY_REJECTED", "MARKET giriş reddedildi: fiyat sapması, stop riski veya net TP1 eşiği.")
+        if plan.get("exit_reason") == "KILLZONE_5M_STRUCTURE_BREAK_LOST":
+            record("ENTRY_REJECTED", "LIMIT iptal edildi. Girişten önce 5M yapı kırılımı kaybedildi.")
+        else:
+            record("ENTRY_REJECTED", "MARKET giriş reddedildi: fiyat sapması, stop riski veya net TP1 eşiği.")
     if new_state == "CLOSED":
         watch_closed_targets(conn, chat, symbol, revision, plan)
         if plan["status"] != "SL" and not new_targets:

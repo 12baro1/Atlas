@@ -621,3 +621,11 @@ def test_replay_keeps_cross_boundary_trade_but_never_persists_it_as_edge(monkeyp
     assert payload['purged']['trades'] == 1
     assert payload['IS']['trades'] == 0 and payload['OOS']['trades'] == 1
     assert len(saved) == 1 and saved[0]['split'] == 'oos'
+
+
+def test_verified_killzone_limit_loses_break_before_fill():
+    diagnostics = {}
+    result = simulate_candidate(dict(candidate(entry_type="LIMIT"), killzone={"break_price": 102}),
+        [Bar(104, 105, 101, 102), Bar(100, 101, 99, 100)], execution_timeframe="5m",
+        verified_limit=True, execution_diagnostics=diagnostics)
+    assert result is None and diagnostics["reason"] == "KILLZONE_5M_STRUCTURE_BREAK_LOST"
