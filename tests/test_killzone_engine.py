@@ -668,3 +668,16 @@ def test_reversal_keeps_valid_ob_entry_without_breakout_side_gate():
     plans, error = confirm_opportunity(opportunity, micro, context, data)
     assert plans, error
     assert any(plan['killzone']['poi_source'] == 'OB' for plan in plans)
+
+
+def test_closed_micro_swing_precedes_distant_session_targets():
+    from strategies.smc.killzone_models import target_structure
+    from strategy_lab import _finalize_candidate_geometry
+
+    cutoff = ms("2026-11-28T07:30")
+    bars = [candle(cutoff - (5-i)*300_000, h=high) for i, high in enumerate([102, 103, 107, 104, 103])]
+    sets, tails = target_structure({}, bars, cutoff)
+    plan = dict(direction="LONG", entry=100, stop_loss=96, atr=1)
+    assert _finalize_candidate_geometry(plan, sets, preserve_initial_stop=True,
+                                        liquidity_targets=[112, 116, 120], target_tails=tails) is None
+    assert plan["tp1"] == 107
