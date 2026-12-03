@@ -389,3 +389,7 @@ Killzone kırılım girişinin seans seviyesine göre konum kontrolü ve
 yüksek volatilitede trend bağlamı korunur; geçmiş performans puanı için
 örneklem dışı sonuçların dağılımı da değerlendirilir. Son bağımsız dönem
 incelemesi negatiftir; kârlılık kanıtlanmış değildir.
+
+[Doğrulama sınırları ve stop sonrası fiyat denetimi](docs/VALIDATION_BOUNDARIES_2026_12.md):
+dönem sınırını aşan işlemler bağımsız doğrulama ve öğrenmeden ayrılır;
+`trade_path_audit.py` stop sonrası hedefe dönüşleri sonucu değiştirmeden ölçer.

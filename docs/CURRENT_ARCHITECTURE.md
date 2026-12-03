@@ -221,3 +221,10 @@ against an established trend even during volatility expansion. Optional
 historical ranking bonuses require both IS and OOS dispersion-based lower
 bounds; missing OOS dispersion earns no bonus and does not disable normal
 strategy generation. See [validation and limitations](REGIME_EVIDENCE_2026_12.md).
+
+Replay validation uses full signal/fill/close chronology. Boundary-crossing
+trades remain in total performance but are purged from IS/OOS evidence and
+learning persistence. Walk-forward output is explicitly fixed-rule cohorts,
+not a refit experiment. `trade_path_audit.py` reads saved replay decisions
+and real 5M candles to measure post-stop target touches, never feeding future
+prices into the decision engine. [Details](VALIDATION_BOUNDARIES_2026_12.md).
