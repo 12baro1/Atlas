@@ -231,7 +231,8 @@ def target_structure(data, micro_bars, cutoff):
         timeframe: closed_htf_candles(data.get(timeframe), cutoff, timeframe)
         for timeframe in ("15m", "1h", "4h", "1d", "1w") if data.get(timeframe)
     }
-    observations = [*histories.values(), closed_htf_candles(micro_bars, cutoff, "5m")]
+    histories["5m"] = closed_htf_candles(micro_bars, cutoff, "5m")
+    observations = list(histories.values())
     candle_sets, tails = [], []
     for timeframe, bars in histories.items():
         if not bars:
