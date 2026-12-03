@@ -10,6 +10,7 @@ def good_stats():
         "oos_trades": 40,
         "oos_expectancy_r": 0.16,
         "oos_profit_factor": 1.23,
+        "oos_expectancy_std_r": 0.3,
     }
 
 
@@ -60,3 +61,26 @@ def test_invalid_numeric_data_is_rejected():
     stats = good_stats()
     stats["is_expectancy_std_r"] = float("nan")
     assert evaluate_strategy_edge(stats)["status"] == "INVALID_PERFORMANCE_RECORD"
+
+
+def test_positive_oos_mean_with_large_uncertainty_cannot_earn_bonus():
+    stats = good_stats()
+    stats['oos_expectancy_std_r'] = 2.0
+    result = evaluate_strategy_edge(stats)
+    assert not result['eligible']
+    assert result['oos_expectancy_lower_bound_r'] < 0
+    assert result['expectancy_lower_bound_r'] > 0
+    assert result['selection_quality'] == 0
+
+
+def test_legacy_record_without_oos_dispersion_is_incomplete():
+    stats = good_stats()
+    del stats['oos_expectancy_std_r']
+    assert evaluate_strategy_edge(stats)['status'] == 'INCOMPLETE_PERFORMANCE_RECORD'
+
+
+def test_impossible_counts_or_negative_dispersion_cannot_validate_edge():
+    for key, value in [('is_expectancy_std_r', -1), ('oos_expectancy_std_r', -1),
+                       ('oos_trades', 40.5), ('is_trades', -120), ('oos_profit_factor', -1)]:
+        stats = dict(good_stats(), **{key: value})
+        assert evaluate_strategy_edge(stats)['status'] == 'INVALID_PERFORMANCE_RECORD'

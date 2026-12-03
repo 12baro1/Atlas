@@ -1,8 +1,8 @@
-"""Conservative, strategy-specific edge validation for the five-strategy selector.
+"""Conservative validation for optional historical-performance ranking bonuses.
 
 A candidate strength score is not a probability of winning. Experimental engines
-are eligible for selection only after independent, cost-adjusted, out-of-sample
-results meet minimum sample and confidence gates.
+do not gain a historical ranking bonus without cost-adjusted IS/OOS evidence.
+Normal strategy generation and shared risk eligibility remain independent.
 """
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ def evaluate_strategy_edge(stats, gates=None):
     """Return a transparent eligibility decision; missing evidence fails closed.
 
     Required fields: is_trades, is_expectancy_r, is_profit_factor,
-    is_expectancy_std_r, oos_trades, oos_expectancy_r, oos_profit_factor.
+    is_expectancy_std_r, oos_trades, oos_expectancy_r, oos_profit_factor,
+    oos_expectancy_std_r.
     Expectancy and PF must already be net of modeled execution costs.
     """
     rules = dict(DEFAULT_GATES)
@@ -35,7 +36,7 @@ def evaluate_strategy_edge(stats, gates=None):
     required = (
         "is_trades", "is_expectancy_r", "is_profit_factor",
         "is_expectancy_std_r", "oos_trades", "oos_expectancy_r",
-        "oos_profit_factor",
+        "oos_profit_factor", "oos_expectancy_std_r",
     )
     missing = [key for key in required if stats.get(key) is None]
     if missing:
@@ -47,6 +48,10 @@ def evaluate_strategy_edge(stats, gates=None):
         return {"eligible": False, "status": "INVALID_PERFORMANCE_RECORD", "reasons": ["non-numeric performance field"]}
     if not all(math.isfinite(value) for value in values.values()):
         return {"eligible": False, "status": "INVALID_PERFORMANCE_RECORD", "reasons": ["non-finite performance field"]}
+    if (any(values[key] < 0 or not values[key].is_integer() for key in ("is_trades", "oos_trades"))
+            or any(values[key] < 0 for key in ("is_expectancy_std_r", "oos_expectancy_std_r",
+                                              "is_profit_factor", "oos_profit_factor"))):
+        return {"eligible": False, "status": "INVALID_PERFORMANCE_RECORD", "reasons": ["invalid count, dispersion or profit factor"]}
 
     reasons = []
     if values["is_trades"] < rules["min_is_trades"]:
@@ -67,6 +72,10 @@ def evaluate_strategy_edge(stats, gates=None):
     lower_bound = values["is_expectancy_r"] - 1.96 * standard_error
     if lower_bound <= rules["min_confidence_lower_bound_r"]:
         reasons.append("in-sample expectancy confidence lower bound does not clear zero")
+    oos_error = values["oos_expectancy_std_r"] / math.sqrt(max(1.0, values["oos_trades"]))
+    oos_lower_bound = values["oos_expectancy_r"] - 1.96 * oos_error
+    if oos_lower_bound <= rules["min_confidence_lower_bound_r"]:
+        reasons.append("out-of-sample expectancy confidence lower bound does not clear zero")
 
     eligible = not reasons
     return {
@@ -74,6 +83,7 @@ def evaluate_strategy_edge(stats, gates=None):
         "status": "VALIDATED_EDGE" if eligible else "EDGE_NOT_VALIDATED",
         "reasons": reasons,
         "expectancy_lower_bound_r": round(lower_bound, 4),
+        "oos_expectancy_lower_bound_r": round(oos_lower_bound, 4),
         "selection_quality": round(max(0.0, values["oos_expectancy_r"]) * min(values["oos_profit_factor"], 3.0), 4) if eligible else 0.0,
     }
 

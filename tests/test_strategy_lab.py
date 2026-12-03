@@ -906,3 +906,14 @@ def test_shared_target_tails_use_closed_micro_wicks_only():
     assert _structure_target_tails(data) == [(108, 99)]
     data['5m'] = [bar(cutoff, 200)]
     assert _structure_target_tails(data) == [(-float('inf'), float('inf'))]
+
+
+def test_high_volatility_does_not_erase_established_directional_regime():
+    import strategy_lab
+
+    rising = [Candle(100+i, 101.5+i, 99.5+i, 101+i, volume=100) for i in range(80)]
+    rising[-1] = Candle(179, 230, 130, 180, volume=100)
+    regime = strategy_lab._regime({'4h': rising})
+    assert regime['label'] == 'HIGH_VOLATILITY'
+    assert regime['directional_regime'] == 'TREND'
+    assert regime['trend'] == 'BULLISH'

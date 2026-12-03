@@ -583,3 +583,20 @@ def test_specialist_entrypoints_do_not_generate_trades_even_with_valid_research_
     assert relative_strength_generate(_relative_strength_data()) is not None
     assert liquidation_live_generate(_liquidation_cascade_data()) is None
     assert relative_strength_live_generate(_relative_strength_data()) is None
+
+
+def test_mean_reversion_preserves_opposing_trend_guard_during_volatility_expansion():
+    data = _mean_reversion_data()
+    for direction in ('LONG', 'SHORT'):
+        if direction == 'SHORT':
+            bars = [Candle(b.time, 200-b.open, 200-b.low, 200-b.high, 200-b.close, b.volume)
+                    for b in data['15m']]
+            data = dict(data, **{'15m': bars}, current_price=bars[-1].close)
+        aligned = 'BULLISH' if direction == 'LONG' else 'BEARISH'
+        opposing = 'BEARISH' if direction == 'LONG' else 'BULLISH'
+        regime = dict(label='HIGH_VOLATILITY', directional_regime='TREND', trend=opposing)
+        assert mean_reversion_generate(data, regime) is None
+        assert mean_reversion_generate(data, dict(regime, trend=aligned)) is not None
+        # High volatility by itself never becomes a new blanket rejection.
+        for base in ('RANGE', 'TRANSITION'):
+            assert mean_reversion_generate(data, dict(regime, directional_regime=base)) is not None

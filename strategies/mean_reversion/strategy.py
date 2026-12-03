@@ -53,9 +53,10 @@ def generate(data, regime):
     else:
         return None
     regime_label = str((regime or {}).get("label") or "").upper()
+    directional_regime = str((regime or {}).get("directional_regime") or regime_label).upper()
     trend = str((regime or {}).get("trend") or "").upper()
     opposing_trend = "BEARISH" if direction == "LONG" else "BULLISH"
-    if regime_label == "TREND" and trend == opposing_trend:
+    if directional_regime == "TREND" and trend == opposing_trend:
         return None
     entry = _current_price(data)
     vwap = _vwap(candles[-20:])
@@ -88,6 +89,7 @@ def generate(data, regime):
             f"Rejection wick={rejection_wick:.2f}; close-location={quality['close_location']:.2f}",
         ]
         plan["mean_reversion_metrics"] = {"rsi": round(rsi, 2), "prior_rsi": round(previous_rsi, 2),
+                                          "directional_regime": directional_regime,
                                           "vwap_distance_atr": round(vwap_distance_atr, 3),
                                           "rejection_wick_ratio": round(rejection_wick, 3),
                                           "statistical_deviation": deviation_evidence, "rsi_divergence": divergence_evidence}
