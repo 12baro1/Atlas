@@ -27,6 +27,7 @@ from backtest import (
     _configured_partial_tp_weights,
 )
 from engine import AtlasEngine
+from killzone_break import break_lost
 from market_plan_safety import market_entry_risk_valid
 from strategy_outcome_journal import StrategyOutcomeJournal
 from historical_derivatives import load_historical_derivatives
@@ -148,6 +149,12 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                         execution_diagnostics["reason"] = "LIMIT_LEVEL_SKIPPED"
                     return None
                 if not low <= planned_entry <= high:
+                    if execution_timeframe == "5m" and break_lost(
+                        direction, candidate_candle.close, (candidate.get("killzone") or {}).get("break_price")
+                    ):
+                        if execution_diagnostics is not None:
+                            execution_diagnostics["reason"] = "KILLZONE_5M_STRUCTURE_BREAK_LOST"
+                        return None
                     continue
                 exit_touched = (low <= stop or high >= targets[0] if direction == "LONG"
                                 else high >= stop or low <= targets[0])

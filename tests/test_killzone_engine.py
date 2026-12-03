@@ -668,3 +668,21 @@ def test_reversal_keeps_valid_ob_entry_without_breakout_side_gate():
     plans, error = confirm_opportunity(opportunity, micro, context, data)
     assert plans, error
     assert any(plan['killzone']['poi_source'] == 'OB' for plan in plans)
+
+
+def test_last_closed_micro_candle_must_hold_confirming_structural_break():
+    from strategies.smc.killzone_models import confirm_opportunity, five_minute_context, scan_opportunities
+
+    data, smc = smc_snapshot()
+    analysis = smc["analysis"]
+    context = analysis["killzone"]
+    opportunity = next(item for item in scan_opportunities(analysis, data, context)
+                       if item["model_id"] == "SESSION_REVERSAL")
+    micro, _ = five_minute_context(data, context["as_of_ms"])
+    bars, atr, pivots, events, zones = micro
+    plans, _ = confirm_opportunity(opportunity, micro, context, data)
+    level = plans[0]["killzone"]["break_price"]
+    assert level == events[-1]["break_price"]
+    failed = [*bars[:-1], candle(bars[-1].time, o=level, h=level+1, low=level-1, c=level)]
+    assert confirm_opportunity(opportunity, (failed, atr, pivots, events, zones), context, data) == (
+        [], "KILLZONE_5M_STRUCTURE_BREAK_LOST")

@@ -3,6 +3,7 @@ import math
 from bisect import bisect_left
 from statistics import median
 
+from killzone_break import break_lost
 from killzone_engine import BAR_MS, REFERENCES
 from timing import TF_PERIOD_MS, closed_htf_candles
 from core.market_structure_engine import MarketStructureEngine
@@ -180,7 +181,7 @@ def _micro_structure(bars):
             if not crossed:
                 continue
             events.append(dict(
-                index=anchor.index, break_index=index, direction=direction, bos=True,
+                index=anchor.index, break_index=index, break_price=anchor.price, direction=direction, bos=True,
                 label="HH" if side == "HIGH" else "LL",
                 choch=latest_direction is not None and latest_direction != direction,
                 event_id=f"5m:structure:{bars[index].time}:{direction}:{anchor.price:.12g}",
@@ -310,6 +311,9 @@ def confirm_opportunity(opportunity, micro, context, data):
     latest = next((item for item in reversed(events) if item["break_index"] >= start), None)
     if not latest or latest["direction"] != expected:
         return [], "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING"
+    break_price = latest.get("break_price")
+    if break_lost(direction, bars[-1].close, break_price):
+        return [], "KILLZONE_5M_STRUCTURE_BREAK_LOST"
     break_index = latest["break_index"]
     if model == "SILVER_BULLET" and not (
         context["silver_start_ms"] <= bars[break_index].time < context["silver_end_ms"]
@@ -387,7 +391,8 @@ def confirm_opportunity(opportunity, micro, context, data):
             "entry": entry, **stop_details, "atr": stop_atr,
             "killzone_poi": (low, high), "higher_timeframe_alignment": len(htf), "ote_aligned": ote_aligned,
             "supporting_event_ids": list(dict.fromkeys(filter(None, (level["event_id"], latest["event_id"], poi_event)))),
-            "killzone": {"session": context["zone"] if context["active"] else context["silver"],
+            "killzone": {"break_price": break_price, "break_event_id": latest["event_id"],
+                         "session": context["zone"] if context["active"] else context["silver"],
                          "model": MODEL_NAMES[model], "liquidity": f"{level['source']} {level['side']}",
                          "liquidity_state": level["state"], "level_id": level["level_id"],
                          "confirmation": f"15m {level['state']} · 5m {confirmed}, displacement, {source}",

@@ -871,3 +871,23 @@ def test_existing_tp1_protection_is_not_widened_during_upgrade():
     assert apply_bar(active, bar(START, 105, 108, 99, 101), BAR)
     assert active["status"] == "SL"
     assert active["trailing_stop"] == 100
+
+
+def test_pending_killzone_requires_closed_break_before_next_live_fill():
+    from telegram_tracking import evaluate_live
+    raw = json.dumps(plan(opened_at=START, entry_reached=False, entry_reached_at=None,
+                          killzone={"break_price": 104}))
+    read = Mock(return_value=[TradeGroup(START+BAR+1, {100}, 1)])
+    assert evaluate_live(BTC, "WAITING", raw, START+BAR+5000, read) is None
+    read.assert_not_called()
+    candle = bar(START, 106, 107, 102, 104)
+    state, p = evaluate(BTC, "WAITING", raw, START+BAR, [candle])
+    assert state == "INVALIDATED" and not p["entry_reached"]
+    assert p["resolved_at"] == START+BAR
+
+
+def test_killzone_fill_precedes_close_in_same_bar():
+    raw = json.dumps(plan(opened_at=START, entry_reached=False, entry_reached_at=None,
+                          killzone={"break_price": 104}))
+    state, p = evaluate(BTC, "WAITING", raw, START+BAR, [bar(START, 106, 107, 99, 103)])
+    assert state == "ACTIVE" and p["entry_reached"]
