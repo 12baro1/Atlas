@@ -208,6 +208,15 @@ def _finalize_candidate_geometry(
     if structural_stop is None:
         return "STOP_BELOW_ATR_FLOOR" if invalidation else "NO_CONFIRMED_STOP_INVALIDATION"
 
+    if candidate.get("strategy_id") == "mean_reversion" and candidate.get("rejection_extreme") is not None:
+        wick = candidate["rejection_extreme"]
+        if direction == "LONG":
+            structural_stop = min(structural_stop, wick - buffer)
+        else:
+            structural_stop = max(structural_stop, wick + buffer)
+        if structural_stop <= 0:
+            return "INVALID_STRUCTURAL_STOP_DISTANCE"
+
     risk_distance = entry - structural_stop if direction == "LONG" else structural_stop - entry
     if not math.isfinite(risk_distance) or risk_distance <= 0:
         return "INVALID_STRUCTURAL_STOP_DISTANCE"

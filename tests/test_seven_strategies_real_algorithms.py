@@ -215,6 +215,7 @@ def test_mean_reversion_real_data_range_regime():
     data = _mean_reversion_data()
     plan = mean_reversion_generate(data, {"label": "RANGE", "adx": 15})
     assert plan is not None, "mean_reversion must produce a setup from its positive fixture"
+    assert plan["rejection_extreme"] == min(bar.low for bar in data["15m"][-2:])
     if plan is not None:
         assert plan["strategy_id"] == "mean_reversion"
         assert plan["direction"] in ("LONG", "SHORT")
