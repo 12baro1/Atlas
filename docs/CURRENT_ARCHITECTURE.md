@@ -237,3 +237,9 @@ while still waiting invalidates that break and emits an entry cancellation.
 The public trade worker defers to candle history at the boundary. Verified
 5M replay applies the same comparison on candles that precede a verified fill.
 Older stored plans without the break price continue under their original rules.
+
+New Killzone LIMIT plans record the close time of the last 5M confirmation
+candle. When a user follows a plan later, the history worker checks intervening
+closed candles for invalidation before live ticks may fill the plan. Fills
+are eligible from the user's tracking start time. A plan saved without the
+confirmation timestamp keeps its existing cursor.

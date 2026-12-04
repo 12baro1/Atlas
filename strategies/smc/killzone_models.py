@@ -392,6 +392,7 @@ def confirm_opportunity(opportunity, micro, context, data):
             "killzone_poi": (low, high), "higher_timeframe_alignment": len(htf), "ote_aligned": ote_aligned,
             "supporting_event_ids": list(dict.fromkeys(filter(None, (level["event_id"], latest["event_id"], poi_event)))),
             "killzone": {"break_price": break_price, "break_event_id": latest["event_id"],
+                         "confirmed_until_ms": bars[-1].time + FIVE_MS,
                          "session": context["zone"] if context["active"] else context["silver"],
                          "model": MODEL_NAMES[model], "liquidity": f"{level['source']} {level['side']}",
                          "liquidity_state": level["state"], "level_id": level["level_id"],
