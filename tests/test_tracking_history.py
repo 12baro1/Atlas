@@ -901,3 +901,32 @@ def test_killzone_fill_precedes_close_in_same_bar():
                           killzone={"break_price": 104}))
     state, p = evaluate(BTC, "WAITING", raw, START+BAR, [bar(START, 106, 107, 99, 103)])
     assert state == "ACTIVE" and p["entry_reached"]
+
+
+@pytest.mark.parametrize("prior_close, expected", [(104, "INVALIDATED"), (106, "WAITING")])
+def test_delayed_follow_checks_intervening_closes_without_backdating_fill(prior_close, expected, monkeypatch):
+    import sqlite3
+    from telegram_tracking import SCHEMA, transition, evaluate_live
+
+    joined = START + 2 * BAR + MINUTE
+    monkeypatch.setattr("telegram_tracking.time.time", lambda: joined / 1000)
+    setup = observation()["setup"]
+    setup.update(entry_type="LIMIT", direction="LONG", entry_price=100, stop_loss=90,
+                 model_id="SESSION_REVERSAL", killzone={"break_price": 104, "confirmed_until_ms": START})
+    with sqlite3.connect(":memory:") as conn:
+        conn.executescript(SCHEMA)
+        transition(conn, "chat", BTC, 0, setup, announce=False, user_requested=True)
+        raw, = conn.execute("SELECT payload FROM chat_plans").fetchone()
+    read = Mock()
+    assert evaluate_live(BTC, "WAITING", raw, joined+5000, read) is None
+    read.assert_not_called()
+    # Touching the entry before the user joined cannot create a trade.
+    candles = [bar(START, 105, 107, 99, prior_close), bar(START+BAR, 106, 107, 99, 106)]
+    state, p = evaluate(BTC, "WAITING", raw, joined, candles)
+    assert state == expected and not p["entry_reached"]
+    if state == "INVALIDATED":
+        assert p["resolved_at"] == START + BAR
+    else:
+        read.return_value = [TradeGroup(joined+1, {100}, 1)]
+        state, p = evaluate_live(BTC, state, json.dumps(p), joined+5000, read)
+        assert state == "ACTIVE" and p["entry_reached_at"] == joined+1

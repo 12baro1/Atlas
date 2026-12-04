@@ -170,6 +170,12 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
                    entry_reached=False, payload={"execution_costs":costs})
     if setup.get("model_id"):
         outcome.update(model_id=setup["model_id"], killzone=setup.get("killzone") or {})
+        confirmed = outcome["killzone"].get("confirmed_until_ms")
+        if (setup["entry_type"] == "LIMIT" and outcome["killzone"].get("break_price") is not None
+                and type(confirmed) is int and 0 < confirmed <= now and confirmed % BAR == 0):
+            # Audit intervening closes. resolve_bar uses opened_at as the
+            # earliest executable time so this never backdates a fill.
+            outcome["next_bar_time"] = confirmed
     conn.execute("UPDATE chat_follows SET revision=? WHERE chat=? AND symbol=?", (revision, chat, symbol))
     conn.execute("INSERT INTO chat_plans VALUES(?,?,?,?,?,?)",
                  (chat, symbol, revision, setup["setup_id"], "WAITING", json.dumps(outcome)))
@@ -394,7 +400,7 @@ def evaluate_live(symbol, state, raw, now, read_trades):
     if plan["entry_reached"] or any(
         key in plan for key in ("next_bar_time", "last_processed_candle_time", "verified_until")
     ):
-        cursor = max(next_bar(plan), plan.get("verified_until", 0))
+        cursor = max(cursor, next_bar(plan), plan.get("verified_until", 0))
     # Leave two seconds for the exchange to publish trades. The historical
     # worker owns older gaps and ambiguous evidence.
     end = (now // 1000 - 2) * 1000
