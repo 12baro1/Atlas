@@ -451,22 +451,27 @@ def _format_telegram_card(card, elapsed_ms=0):
         "━━━━━━━━━━━━━━━━━━━━",
     ]
     if context := card.get("killzone"):
-        lines[3:3] = _killzone_card_lines(context)
+        lines[3:3] = _killzone_card_lines(context, card.get("direction"))
         if card.get("confidence") is not None:
             lines.insert(-2, f"Kalite puanı · {card['confidence']:g}")
     return "\n".join(lines)
 
 
-def _killzone_card_lines(context):
+def _killzone_card_lines(context, direction=None):
     if not context.get("model"):
         return []
-    return [
+    lines = [
         f"Model · Killzone — {context['model']}",
         f"Seans · {context.get('session', '—')}",
         f"Alınan likidite · {context.get('liquidity', '—')} ({context.get('liquidity_state', '—')})",
         f"Hedef likidite · {context.get('target', '—')}",
         f"Giriş doğrulaması · {context.get('confirmation', '—')}",
     ]
+    if context.get("break_price") is not None and direction in {"LONG", "SHORT"}:
+        side = "altında" if direction == "LONG" else "üstünde"
+        level = _format_price(context["break_price"], grouping=False)
+        lines.append(f"Girişten önce 5M mum {level} seviyesinde veya {side} kapanırsa LIMIT iptal edilir.")
+    return lines
 
 
 def _killzone_model_counts(telemetry):
@@ -1573,7 +1578,7 @@ class TelegramCommandService:
             if count == 20 and item.entry_type == "MARKET":
                 lines.append("MARKET · Güncel giriş kontrolü için /setup " + item.symbol.split("/")[0])
             if getattr(item, "killzone", None):
-                lines.extend(_killzone_card_lines(item.killzone))
+                lines.extend(_killzone_card_lines(item.killzone, item.direction))
             if item.symbol not in tracking_status:
                 continue
             lines.append(self._setup_tracking_message(item, tracking_status[item.symbol]))

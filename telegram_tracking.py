@@ -1,4 +1,7 @@
 """Chat-scoped theoretical signals. All transitions share the pool transaction."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import json
 import math
 import time
@@ -9,7 +12,7 @@ from core.candle import Candle
 from killzone_break import break_lost
 from tracking_history import BAR, MINUTE, TEN_SECONDS, QUARTER_HOUR, EvidenceMissing, candle_history_expired, indexed, matches, trades_match
 from market_plan_safety import MAX_MARKET_SIGNAL_AGE_MS, market_entry_risk_valid
-from telegram_prices import confirmed_target_levels, tracked_levels
+from telegram_prices import confirmed_target_levels, format_price, tracked_levels
 from trade_journal import TradeJournal
 
 
@@ -493,7 +496,7 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
             if (width == BAR and not plan["entry_reached"]
                     and break_lost(plan["direction"], candle.close, (plan.get("killzone") or {}).get("break_price"))):
                 plan.update(status="ENTRY_REJECTED", exit_reason="KILLZONE_5M_STRUCTURE_BREAK_LOST",
-                            resolved_at=stamp + width)
+                            resolved_at=stamp + width, invalidating_close=candle.close)
                 return "INVALIDATED", plan
             if plan["entry_reached"]:
                 mark_position(plan, candle.close, stamp + width)
@@ -580,7 +583,12 @@ def save(conn, symbol, row, result):
         record("STOP", "Sinyal takibi: stop görüldü." + closure)
     if new_state == "INVALIDATED" and plan.get("status") == "ENTRY_REJECTED":
         if plan.get("exit_reason") == "KILLZONE_5M_STRUCTURE_BREAK_LOST":
-            record("ENTRY_REJECTED", "LIMIT iptal edildi. Girişten önce 5M yapı kırılımı kaybedildi.")
+            closed_at = datetime.fromtimestamp(plan["resolved_at"] / 1000, ZoneInfo("Europe/Istanbul"))
+            level = format_price(plan["killzone"]["break_price"], grouping=False)
+            close = format_price(plan["invalidating_close"], grouping=False)
+            record("ENTRY_REJECTED", f"LIMIT iptal edildi · {plan['direction']}\n"
+                   f"5M kapanış {close} · Kırılım seviyesi {level} · {closed_at:%d.%m %H:%M} TSİ\n"
+                   "Giriş gerçekleşmedi.")
         else:
             record("ENTRY_REJECTED", "MARKET giriş reddedildi: fiyat sapması, stop riski veya net TP1 eşiği.")
     if new_state == "CLOSED":

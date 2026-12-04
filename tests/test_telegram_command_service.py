@@ -910,3 +910,13 @@ def test_queue_saturation_does_not_send_from_polling_thread(monkeypatch):
     service._handle_update({"message":{"chat":{"id":"123"},"date":int(time.time()),"text":"/tara"}})
     assert service._queue_overflow.is_set()
     assert service._analysis_symbol_for_command("/likidite BTC") == "BTC"
+
+
+def test_killzone_card_shows_limit_invalidation_direction_and_exact_level():
+    from telegram_command_service import _killzone_card_lines
+
+    context = {"model": "Session Reversal", "break_price": 0.015234}
+    for direction, side in (("LONG", "altında"), ("SHORT", "üstünde")):
+        line = _killzone_card_lines(context, direction)[-1]
+        assert "0.015234" in line and side in line
+    assert all("iptal" not in line for line in _killzone_card_lines({"model": "Legacy"}, "LONG"))

@@ -884,6 +884,16 @@ def test_pending_killzone_requires_closed_break_before_next_live_fill():
     state, p = evaluate(BTC, "WAITING", raw, START+BAR, [candle])
     assert state == "INVALIDATED" and not p["entry_reached"]
     assert p["resolved_at"] == START+BAR
+    assert p["invalidating_close"] == 104
+    import sqlite3
+    from telegram_tracking import SCHEMA, save
+    with sqlite3.connect(":memory:") as conn:
+        conn.executescript(SCHEMA)
+        conn.execute("INSERT INTO chat_plans VALUES (?,?,?,?,?,?)", ("chat", BTC, 1, "id", "WAITING", raw))
+        save(conn, BTC, ("chat", 1, "WAITING", raw), (state, p))
+        message, = conn.execute("SELECT message FROM chat_events WHERE event='ENTRY_REJECTED'").fetchone()
+        assert "5M kapanış 104.0 · Kırılım seviyesi 104.0" in message
+        assert "TSİ" in message and "Giriş gerçekleşmedi" in message
 
 
 def test_killzone_fill_precedes_close_in_same_bar():
