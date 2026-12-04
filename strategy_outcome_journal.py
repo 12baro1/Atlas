@@ -11,12 +11,45 @@ import math
 import os
 import threading
 from collections import defaultdict
+from pathlib import Path
 from strategy_catalog import TRADE_STRATEGY_IDS
 
 
 # Legacy specialist outcomes may remain in old JSONL files, but they must
 # never enter the live performance gate or be written as new trade outcomes.
 VALID_STRATEGIES = TRADE_STRATEGY_IDS
+
+_FINGERPRINT_FILES = (
+    "strategy_catalog.py", "strategy_lab.py", "strategy_performance.py",
+    "strategy_backtest.py", "strategy_outcome_journal.py", "backtest_runner.py",
+    "historical_derivatives.py", "microstructure_archive.py", "backtest.py",
+    "sector_universe.py", "data_engine.py", "gateio_futures.py", "orderbook_engine.py",
+    "engine.py", "decision_engine.py", "config.py", "execution_costs.py",
+    "risk_engine.py", "rr_engine.py", "dynamic_tp_engine.py", "timing.py",
+    "killzone_engine.py", "killzone_break.py", "strategies/candidate.py",
+    "strategies/orderflow/analytics.py", "utils/signal_card.py",
+)
+
+
+def _strategy_revision(root):
+    """Fingerprint the code that produces candidates, decisions and fills."""
+    root = Path(root)
+    paths = {root / name for name in _FINGERPRINT_FILES}
+    for package in ("strategies/smc", "shared"):
+        folder = root / package
+        if not folder.is_dir():
+            return "unknown"
+        paths.update(folder.rglob("*.py"))
+    digest = hashlib.sha256()
+    try:
+        for path in sorted(paths):
+            digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+    except OSError:
+        return "unknown"
+    return "sha256:" + digest.hexdigest()
 
 
 class StrategyOutcomeJournal:
@@ -126,25 +159,7 @@ class StrategyOutcomeJournal:
 
     def current_revision(self):
         """Fingerprint strategy logic and replay code, excluding unrelated docs/UI commits."""
-        root = os.path.dirname(os.path.abspath(__file__))
-        digest = hashlib.sha256()
-        for filename in (
-            "strategy_lab.py", "strategy_performance.py",
-            "strategy_backtest.py", "strategy_outcome_journal.py",
-            "historical_derivatives.py", "microstructure_archive.py",
-            "sector_universe.py", "backtest.py",
-            "data_engine.py", "orderbook_engine.py", "engine.py",
-            "risk_engine.py", "rr_engine.py", "dynamic_tp_engine.py",
-            "timing.py", "utils/signal_card.py",
-        ):
-            path = os.path.join(root, filename)
-            try:
-                with open(path, "rb") as handle:
-                    digest.update(filename.encode("utf-8"))
-                    digest.update(handle.read())
-            except OSError:
-                return "unknown"
-        return "sha256:" + digest.hexdigest()
+        return _strategy_revision(Path(__file__).resolve().parent)
 
     def performance_snapshot(self, symbol=None, regime=None, source_revision=None, run_id=None):
         with self._lock:

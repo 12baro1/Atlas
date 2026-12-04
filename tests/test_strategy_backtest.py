@@ -662,3 +662,39 @@ def test_replay_passes_tick_and_costs_to_shared_selector(monkeypatch):
     assert snapshot["maker_fee_rate"] == costs["maker_fee_rate"]
     assert snapshot["taker_fee_rate"] == costs["taker_fee_rate"]
     assert snapshot["replay_execution_costs"] == costs
+
+
+def test_research_exit_waits_for_confirmed_close_then_next_open():
+    idea = dict(candidate("LONG"), model_id="SESSION_REVERSAL",
+                trade_model_id="SESSION_REVERSAL", killzone={"break_price": 99.5})
+    bars = [Bar(100, 101, 98.8, 99.3, time=0),
+            Bar(99.2, 100, 95, 96, time=300_000)]
+    costs = dict(maker_fee=0, taker_fee=0, spread_rate=0, slippage_rate=0)
+    normal = simulate_candidate(idea, bars, execution_timeframe="5m", **costs)
+    research = simulate_candidate(idea, bars, execution_timeframe="5m",
+                                  research_killzone_close_exit=True, **costs)
+    assert normal["exit_reason"] == "STOP"
+    assert research["exit_reason"] == "KILLZONE_STRUCTURE_EXIT"
+    assert research["closed_at_ms"] == 300_000
+    assert research["average_exit"] == 99.2
+    assert research["trade_model_id"] == "SESSION_REVERSAL"
+    assert research["gross_r"] == -0.4  # original stop 98; retain original R denominator
+
+
+def test_hard_stop_in_trigger_candle_takes_priority_over_research_exit():
+    idea = dict(candidate("LONG"), model_id="SESSION_REVERSAL", killzone={"break_price": 99.5})
+    bars = [Bar(100, 101, 97, 99.3, time=0),
+            Bar(100, 103, 99, 102, time=300_000)]
+    research = simulate_candidate(idea, bars, execution_timeframe="5m",
+                                  research_killzone_close_exit=True,
+                                  maker_fee=0, taker_fee=0, spread_rate=0, slippage_rate=0)
+    assert research["exit_reason"] == "STOP"
+    assert research["gross_r"] == -1
+
+
+def test_research_exit_cannot_write_live_learning_journal():
+    import pytest
+    from strategy_backtest import run_seven_strategy_backtest
+    with pytest.raises(ValueError, match="cannot be persisted"):
+        run_seven_strategy_backtest("BTC/USDT:USDT", persist_outcomes=True,
+                                    research_killzone_close_exit=True)

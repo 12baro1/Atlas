@@ -119,6 +119,8 @@ def simulate_trade_partial(
     max_holding_bars=None,
     *,
     break_even_target=2,
+    exit_on_structure_close=None,
+    exit_at_first_open=False,
 ):
     """Kısmi TP ve gecikmeli trailing-stop simülasyonu (journal ile aynı mum mantığı).
 
@@ -183,6 +185,7 @@ def simulate_trade_partial(
     reached_order = []
     position_reductions = []
 
+    structure_exit_pending = bool(exit_at_first_open)
     for candle_offset, candle in enumerate(simulation_candles):
         low = _price(candle.low)
         high = _price(candle.high)
@@ -200,6 +203,17 @@ def simulate_trade_partial(
             stop_touched = high >= trailing_stop
             stop_fill = opened if stop_gap else trailing_stop
 
+
+        # Research only: a previous confirmed close may request a market
+        # exit at this open. A gap through the standing stop keeps stop
+        # priority. The current bar's later high/low cannot affect this fill.
+        if structure_exit_pending and opened is not None and not stop_gap:
+            remaining = 1.0 - closed_frac
+            realized_rr += remaining * ((opened - entry) if is_long else (entry - opened)) / risk_distance
+            exit_notional += remaining * opened
+            closed_frac = 1.0
+            exit_reason, exit_offset, exit_price = "KILLZONE_STRUCTURE_EXIT", candle_offset, opened
+            break
 
         if stop_touched:
             remaining = 1.0 - closed_frac
@@ -288,6 +302,9 @@ def simulate_trade_partial(
 
         if closed_frac >= 1.0 - 1e-9:
             break
+        if exit_on_structure_close is not None and (close := _price(getattr(candle, "close", None))) is not None:
+            from killzone_break import break_lost
+            structure_exit_pending = structure_exit_pending or break_lost(direction, close, exit_on_structure_close)
 
     if closed_frac < 1.0 - 1e-9:
         if horizon is None or len(simulation_candles) < horizon:

@@ -93,7 +93,8 @@ def _directional_r(direction, entry, exit_price, risk):
 def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee=0.0005,
                        spread_rate=0.0002, slippage_rate=0.0003, max_bars=32,
                        limit_expiry_bars=8, funding_events=(), signal_candle=None,
-                       execution_timeframe="15m", verified_limit=False, execution_diagnostics=None):
+                       execution_timeframe="15m", verified_limit=False, execution_diagnostics=None,
+                       research_killzone_close_exit=False):
     """Replay with published LIMIT levels when verified execution is requested."""
     direction = str(candidate.get("direction") or "").upper()
     if direction not in {"LONG", "SHORT"} or not future_candles:
@@ -261,11 +262,21 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     if risk <= 0 or not simulation_candles:
         return None
 
+    break_level = None
+    if research_killzone_close_exit and execution_timeframe == "5m" and candidate.get("model_id"):
+        break_level = (candidate.get("killzone") or {}).get("break_price")
+        if not isinstance(break_level, (int, float)) or not math.isfinite(break_level) or break_level <= 0:
+            break_level = None
     outcome = simulate_trade_partial(
         entry=entry, stop_loss=stop, targets=targets,
         future_candles=simulation_candles, direction=direction,
         tp_weights=tp_weights, max_holding_bars=simulation_horizon,
         break_even_target=2,
+        exit_on_structure_close=break_level,
+        # An intrabar fill excludes that candle's high and low, but its
+        # close is observable before the next bar opens.
+        exit_at_first_open=(break_level is not None and simulation_start_offset == fill_index + 1
+                            and break_lost(direction, fill_candle.close, break_level)),
     )
     if outcome.get("result") == "OPEN" or outcome.get("exit_offset") is None:
         return None
@@ -284,7 +295,8 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     )
     trading_cost_r = float(cost_parts["total"]) / risk
     entry_time_ms = int(fill_candle.time)
-    exit_time_ms = _closed_at(closed_candle, execution_timeframe)
+    structural_exit = outcome.get("exit_reason") == "KILLZONE_STRUCTURE_EXIT"
+    exit_time_ms = int(closed_candle.time) if structural_exit else _closed_at(closed_candle, execution_timeframe)
     funding = adverse_funding_cost_r(
         direction, entry, risk, entry_time_ms, exit_time_ms,
         candles=future_candles[:full_exit_index + 1],
@@ -303,6 +315,10 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         "cost_r": round(cost_r, 8), "net_r": round(net_r, 8),
         "entry": entry, "entry_type": entry_type,
         "stop_loss": stop, "average_exit": outcome.get("average_exit"),
+        "direction": direction, "trade_model_id": candidate.get("trade_model_id") or candidate.get("model_id") or candidate.get("strategy_id"),
+        "planned_entry": planned_entry, "targets": list(targets),
+        "structure_break_price": (candidate.get("killzone") or {}).get("break_price"),
+        "target_levels_hit": list(outcome.get("levels") or []),
         "target_rebased_after_pre_fill_touch": bool(plan_state.get("target_rebased_after_pre_fill_touch")),
         "exit_reason": outcome.get("exit_reason"),
         "fill_time_ms": entry_time_ms, "fill_offset": fill_index,
@@ -312,6 +328,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
             f"shared_fill_partial{weight_label}_maker{maker_fee:.6f}_taker{taker_fee:.6f}_"
             f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v5_open_size_be_tp2"
             + ("_published_limit" if verified_limit else "")
+            + ("_research_killzone_close_exit" if research_killzone_close_exit else "")
         ),
     }
 
@@ -503,8 +520,12 @@ def _validate_killzone_replay_coverage(history, symbol, first_decision_ms, final
 def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
                                 limit_expiry_bars=8, maker_fee=0.0002, taker_fee=0.0005,
                                 spread_rate=0.0002, slippage_rate=0.0003,
-                                persist_outcomes=False):
+                                persist_outcomes=False, research_killzone_close_exit=False):
+    if research_killzone_close_exit and persist_outcomes:
+        raise ValueError("Research Killzone exits cannot be persisted to the live learning journal.")
     _disable_backtest_live_features()
+    if research_killzone_close_exit and not Config.KILLZONE_ENABLED:
+        raise ValueError("Research Killzone exits require Killzone enabled.")
     now_ms = int(time.time() * 1000)
     try:
         listing_time_ms = _market_listing_time_ms(symbol)
@@ -604,6 +625,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             max_bars=max_holding_bars,
             limit_expiry_bars=limit_expiry_bars,
             funding_events=history.get("funding_records") or [],
+            research_killzone_close_exit=research_killzone_close_exit,
         )
         if outcome is None:
             if reason := execution_diagnostics.get("reason"):
@@ -664,6 +686,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         "effective_days": round((evaluation_end - evaluation_start) / 86_400_000, 2),
         "analysis_calls": calls,
         "evaluation_start_ms": evaluation_start,
+        "research_killzone_close_exit": research_killzone_close_exit,
         "is_cutoff_ms": is_cutoff,
         "results": results,
         "pipeline_diagnostics": {
@@ -851,10 +874,14 @@ def main():
     parser.add_argument("--limit-expiry-bars", type=int, default=8)
     parser.add_argument("--compare-killzone-cached", type=int, metavar="SAMPLES")
     parser.add_argument("--cache-dir", help="Gate.io mum önbelleği (Killzone karşılaştırması)")
+    parser.add_argument("--research-killzone-close-exit", action="store_true",
+                        help="Yalnız replay: 5m kırılımı kaybolursa sonraki 5m açılışında çık")
     parser.add_argument("--persist", action="store_true", help="Doğrulanmış maliyet modeliyle IS/OOS sonuçlarını performans günlüğüne yaz")
     args = parser.parse_args()
     if args.days <= 0 or args.step <= 0 or args.max_holding_bars <= 0 or args.limit_expiry_bars <= 0:
         parser.error("--days, --step, --max-holding-bars ve --limit-expiry-bars pozitif olmalı")
+    if args.research_killzone_close_exit and (args.persist or args.compare_killzone_cached is not None):
+        parser.error("Araştırma çıkışı canlı günlüğe yazılamaz; cache karşılaştırmasıyla birleştirilemez")
     if args.compare_killzone_cached is not None:
         if args.compare_killzone_cached < 2 or args.persist:
             parser.error("Killzone karşılaştırması için en az 2 örnek gerekir ve sonuçlar günlüğe yazılmaz")
@@ -871,6 +898,7 @@ def main():
         max_holding_bars=args.max_holding_bars,
         limit_expiry_bars=args.limit_expiry_bars,
         persist_outcomes=args.persist,
+        research_killzone_close_exit=args.research_killzone_close_exit,
     )
     print(
         f"SMC MODEL BACKTEST | {report['symbol']} | istenen={report['days']} gün | "

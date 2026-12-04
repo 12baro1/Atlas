@@ -112,3 +112,25 @@ def test_journal_accepts_net_funding_credit_as_negative_cost(tmp_path):
     assert result["record"]["trading_cost_r"] == 0.05
     assert result["record"]["funding_pnl_r"] == 0.10
     assert journal.performance_snapshot()["trend_pullback"]["oos_stop_before_tp1_pct"] is None
+
+
+def test_performance_revision_changes_with_model_or_execution_logic_not_docs(tmp_path):
+    from strategy_outcome_journal import _FINGERPRINT_FILES, _strategy_revision
+
+    for name in _FINGERPRINT_FILES:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# baseline")
+    model = tmp_path / "strategies/smc/models/mean_reversion.py"
+    model.parent.mkdir(parents=True)
+    model.write_text("# first logic")
+    (tmp_path / "shared").mkdir()
+    before = _strategy_revision(tmp_path)
+    assert before.startswith("sha256:")
+    (tmp_path / "README.md").write_text("Docs do not change the result")
+    assert _strategy_revision(tmp_path) == before
+    model.write_text("# new logic")
+    changed = _strategy_revision(tmp_path)
+    assert changed != before
+    (tmp_path / "backtest_runner.py").write_text("# new execution rule")
+    assert _strategy_revision(tmp_path) != changed
