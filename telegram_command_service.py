@@ -1332,10 +1332,10 @@ class TelegramCommandService:
         rows = telemetry.get("per_strategy") or {}
         specialists = telemetry.get("specialists") or {}
         lines = [
-            "ATLAS | 5 İŞLEM STRATEJİSİ + 2 ANALİZ UZMANI",
+            "ATLAS | SMC İŞLEM MODELLERİ + 2 ANALİZ UZMANI",
             f"Toplam analiz: {telemetry.get('analyses', 0)}",
             "",
-            "İŞLEM STRATEJİLERİ — setup üretir",
+            "SMC İŞLEM MODELLERİ — setup üretir",
         ]
         for key, label in TRADE_STRATEGY_LABELS.items():
             item = rows.get(key) or {}
@@ -2054,12 +2054,12 @@ class TelegramCommandService:
         rows = telemetry.get("per_strategy") or {}
         specialists = telemetry.get("specialists") or {}
         lines = [
-            "ATLAS | 5 STRATEJİ + 2 ANALİZ UZMANI",
+            "ATLAS | SMC İŞLEM MODELLERİ + 2 ANALİZ UZMANI",
             "",
             f"Analiz: {telemetry.get('analyses', 0)}",
             f"Ham setup: {telemetry.get('raw_setups_generated', 0)}",
             "",
-            "İŞLEM STRATEJİLERİ",
+            "SMC İŞLEM MODELLERİ",
         ]
         for key, label in TRADE_STRATEGY_LABELS.items():
             item = rows.get(key) or {}

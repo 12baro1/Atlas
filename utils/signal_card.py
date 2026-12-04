@@ -257,7 +257,7 @@ def build_signal_card(result):
 
 
 def build_selected_strategy_card(result):
-    """Build the one canonical terminal card from SevenStrategyLab.selected.
+    """Build the one canonical terminal card from SMCModelSuite.selected.
 
     Every strategy reaches this adapter only after the shared common filter and
     single-decision selector. The adapter still validates

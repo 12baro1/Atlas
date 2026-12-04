@@ -1,6 +1,6 @@
 """Per-analysis memoization for deterministic, strategy-neutral market analytics.
 
-The cache lifetime is one SevenStrategyLab analysis call. It deliberately does
+The cache lifetime is one SMCModelSuite analysis call. It deliberately does
 not persist across market snapshots, symbols, or analysis runs.
 """
 from __future__ import annotations

@@ -223,7 +223,8 @@ def test_diagnostics_report_every_strategy_and_status_counts():
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "15m": [], "1h": [], "4h": []})
 
     diagnostics = report["diagnostics"]
-    assert diagnostics["strategy_count"] == 5
+    assert diagnostics["strategy_count"] == 1
+    assert diagnostics["model_group_count"] == 5
     assert diagnostics["candidate_count"] == 0
     assert diagnostics["validated_candidate_count"] == 0
     assert diagnostics["selected_strategy_id"] is None

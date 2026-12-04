@@ -41,7 +41,7 @@ def test_telegram_motors_and_stats_do_not_count_specialists_as_setup_generators(
     bot.runtime = SimpleNamespace(scan_status=lambda: report)
     motors = bot.handle_motors()
     stats = bot.handle_statistics()
-    assert "5 İŞLEM STRATEJİSİ + 2 ANALİZ UZMANI" in motors
+    assert "SMC İŞLEM MODELLERİ + 2 ANALİZ UZMANI" in motors
     assert "ANALİZ UZMANLARI" in motors
     assert "RELATIVE STRENGTH: analiz=4" in motors
     assert "LIQUIDATION CASCADE: analiz=4" in motors

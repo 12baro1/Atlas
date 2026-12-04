@@ -139,12 +139,12 @@ class AtlasEngine:
 
     def __init__(self, structure_engine_cls=None):
         Config.refresh_from_env()
-        from strategy_lab import SevenStrategyLab
+        from strategy_lab import SMCModelSuite
         # Testlerde sahte sınıf enjekte edebilmek için sınıf referansı tutulur.
         self.structure_engine_cls = structure_engine_cls or MarketStructureEngine
         self.logger = logging.getLogger("atlas.engine")
         self.decision = DecisionEngine()
-        self.strategy_lab = SevenStrategyLab(decision_engine=self.decision)
+        self.strategy_lab = SMCModelSuite(decision_engine=self.decision)
 
         # Structure ve seviye motorları
         self.bos = BOSEngine()

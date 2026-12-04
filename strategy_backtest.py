@@ -1,4 +1,4 @@
-"""Historical replay for the five independent Atlas setup strategies.
+"""Historical replay for Atlas SMC setup models.
 
 Signals are evaluated only on closed candles. The strategy replay uses the
 first future open for MARKET and a verified price touch for LIMIT. The
@@ -834,7 +834,7 @@ def main():
         persist_outcomes=args.persist,
     )
     print(
-        f"5 STRATEJİ BACKTEST | {report['symbol']} | istenen={report['days']} gün | "
+        f"SMC MODEL BACKTEST | {report['symbol']} | istenen={report['days']} gün | "
         f"gerçekleşen={report['effective_days']} gün | analiz={report['analysis_calls']}"
     )
     print("İLK SL: TP almadan stop | TP+SL: kısmi TP sonrası stop")

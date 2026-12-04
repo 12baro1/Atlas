@@ -1,7 +1,7 @@
 """Canonical live Atlas roles.
 
-Only TRADE_STRATEGY_LABELS may create candidates, reach the shared filter,
-enter the outcome journal, or be counted as trade strategies.
+SMC is the sole strategy family. TRADE_STRATEGY_LABELS is the legacy
+model-key map kept stable for existing risk policies and persisted journals.
 SPECIALIST_LABELS are read-only market evidence; they never open trades.
 """
 from __future__ import annotations

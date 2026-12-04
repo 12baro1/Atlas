@@ -130,7 +130,8 @@ def test_killzone_candidate_uses_5m_without_h4_choch():
     data, smc = smc_snapshot()
     smc["analysis"]["smc_h4_structure"] = []
     report = SevenStrategyLab().analyze(data, smc_result=smc)
-    assert report["diagnostics"]["strategy_count"] == 5
+    assert report["diagnostics"]["strategy_count"] == 1
+    assert report["diagnostics"]["model_group_count"] == 5
     assert report["diagnostics"]["specialist_count"] == 2
     selected = report["selected"]
     assert selected["strategy_id"] == "smc"

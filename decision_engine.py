@@ -42,7 +42,9 @@ class DecisionEngine:
             regime_fit = finite(item.get("regime_fit"))
             return (
                 int(item.get("strategy_id") == "smc" and bool(item.get("model_id"))),
-                round(strength * regime_fit, 4),
+                # Advisory, bounded and separate from strength/eligibility.
+                round(strength * regime_fit + max(-1.0, min(1.0,
+                      finite(item.get("smc_peer_rank_adjustment")))), 4),
                 round(net_rr, 6),
                 str(item.get("strategy_id") or ""),
             )

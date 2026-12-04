@@ -1,4 +1,4 @@
-"""Five raw setup generators, one shared eligibility filter, one final selector.
+"""One SMC strategy family, one shared eligibility filter, one final selector.
 
 The five sources include one integrated SMC setup assembled by Atlas's SMC
 specialist world. Specialist motors are evidence producers inside that SMC world,
@@ -10,7 +10,9 @@ import logging
 import math
 from statistics import median
 
-from strategies.orderflow.strategy import _ORDERBOOK_ENGINE
+from strategies.smc.models.orderflow import _ORDERBOOK_ENGINE
+from strategies.smc.models import setup_models
+from strategies.smc.models.evidence import apply_peer_evidence, publish_native
 from strategies.candidate import STRATEGY_NAMES, _configured_partial_tp_weights, _raw_candidate
 from market_plan_safety import market_entry_distance_ok
 from strategy_catalog import TRADE_STRATEGY_IDS, SPECIALIST_IDS
@@ -382,16 +384,16 @@ def _regime(data):
 
 
 def _trend_pullback(data):
-    from strategies.trend import generate
+    from strategies.smc.models.trend import generate
     return generate(data)
 def _volatility_breakout(data):
-    from strategies.breakout import generate
+    from strategies.smc.models.breakout import generate
     return generate(data)
 def _mean_reversion(data, regime):
-    from strategies.mean_reversion import generate
+    from strategies.smc.models.mean_reversion import generate
     return generate(data, regime)
 def _orderflow_momentum(data):
-    from strategies.orderflow.strategy import generate
+    from strategies.smc.models.orderflow import generate
     return generate(data)
 
 # Backward-compatible research hooks; intentionally absent from the live
@@ -406,7 +408,7 @@ def _relative_strength(data):
 
 @cached_analysis
 def _absorption_proxy(flow, candle, atr):
-    from strategies.orderflow.strategy import _absorption_proxy as infer_absorption
+    from strategies.smc.models.orderflow import _absorption_proxy as infer_absorption
     return infer_absorption(flow, candle, atr)
 
 
@@ -518,7 +520,7 @@ def _setup_diagnostic(strategy_id, data, regime, smc_result=None):
             footprint_directional_evidence, liquidation_pressure,
             opposing_liquidity_wall,
         )
-        from strategies.orderflow.strategy import _absorption_proxy
+        from strategies.smc.models.orderflow import _absorption_proxy
 
         book = data.get("orderbook")
         trades = data.get("recent_trades") or []
@@ -854,8 +856,8 @@ def _strategy_data_usage(strategy_id, data, smc_result=None):
     }
 
 
-class SevenStrategyLab:
-    """Run five independent setup generators with two evidence specialists."""
+class SMCModelSuite:
+    """Run the SMC model suite with two evidence-only specialists."""
 
     def __init__(self, decision_engine=None):
         # The main engine injects its one decision authority. Standalone use
@@ -869,7 +871,7 @@ class SevenStrategyLab:
 
     @analysis_scope
     def analyze(self, data, smc_result=None, performance_by_strategy=None, *, market_preflight=None):
-        """Run five independent setup generators, one shared filter, one selector."""
+        """Run the SMC model suite, one shared filter, one selector."""
         ensure_trace(data)
         if not isinstance(data.get("shared_market_evidence"), dict):
             from shared.market_data_services import build_shared_market_evidence
@@ -889,16 +891,16 @@ class SevenStrategyLab:
                 "note": "Shared services produce market evidence only; strategy decisions stay in each generator.",
             },
         )
-        evaluators = {
-            "trend_pullback": lambda: _trend_pullback(data),
-            "volatility_breakout": lambda: _volatility_breakout(data),
-            "mean_reversion": lambda: _mean_reversion(data, regime),
-            "orderflow_momentum": lambda: _orderflow_momentum(data),
-            "smc": lambda: _smc_candidate(smc_result, data),
-        }
+        evaluators = setup_models(
+            trend=lambda: _trend_pullback(data),
+            breakout=lambda: _volatility_breakout(data),
+            reversion=lambda: _mean_reversion(data, regime),
+            orderflow=lambda: _orderflow_momentum(data),
+            native=lambda: _smc_candidate(smc_result, data),
+        )
 
         if set(evaluators) != TRADE_STRATEGY_IDS:
-            raise RuntimeError("Trade generator registry does not match the five approved strategies.")
+            raise RuntimeError("Trade generator registry does not match the approved SMC model keys.")
 
         # Evidence-only specialists never return trade candidates.
         from shared.specialist_metrics import analyze_relative_strength, analyze_liquidation_pressure
@@ -912,7 +914,10 @@ class SevenStrategyLab:
             evidence["role"] = "SHARED_SPECIALIST"
             evidence["setup_generation"] = False
             evidence["data_usage"] = _strategy_data_usage(specialist_id, data, smc_result)
-        data = dict(data, shared_specialist_evidence=specialist_evidence)
+        model_evidence = {}
+        data = dict(data, shared_specialist_evidence=specialist_evidence,
+                    _smc_model_evidence=model_evidence)
+        publish_native(data, smc_result)
 
         # Stage 1: each strategy only creates its own setup. No common risk,
         # edge, ranking, fee, or portfolio gate runs in these evaluators.
@@ -961,6 +966,12 @@ class SevenStrategyLab:
                     for key, evidence in specialist_evidence.items()
                 }
                 candidate["strategy_id"] = strategy_id
+                candidate["strategy_family"] = "smc"
+                candidate["trade_model_id"] = (
+                    "native_smc" if strategy_id == "smc" else
+                    (candidate.get("orderflow_metrics") or {}).get("setup_type", strategy_id)
+                    if strategy_id == "orderflow_momentum" else strategy_id
+                )
                 candidate["strategy"] = STRATEGY_NAMES[strategy_id]
                 candidate["status"] = "RAW_SETUP"
                 # Gözlemlenebilirlik: adayın kurulum kimliği (aynı analizde benzersiz).
@@ -981,6 +992,7 @@ class SevenStrategyLab:
                     detail={"direction": candidate.get("direction"), "entry_type": candidate.get("entry_type")},
                 )
             except Exception as exc:
+                model_evidence.pop(strategy_id, None)
                 results.append({
                     "strategy_id": strategy_id,
                     "strategy": STRATEGY_NAMES[strategy_id],
@@ -1000,6 +1012,9 @@ class SevenStrategyLab:
                     filter_result="NOT_REACHED",
                 )
 
+        for candidate in generated:
+            apply_peer_evidence(candidate, model_evidence)
+
         # Preserve native results before the public SMC row is represented by
         # its best submodel. References retain their final shared-filter status.
         native_results = list(results)
@@ -1016,6 +1031,8 @@ class SevenStrategyLab:
                 killzone_error = f"KILLZONE_EVALUATION_ERROR:{type(exc).__name__}"
                 alternatives = []
             for item in alternatives:
+                item["strategy_family"] = "smc"
+                item["trade_model_id"] = item["model_id"]
                 item["setup_id"] = f"setup-smc-{len(generated) + 1:02d}"
                 item["data_usage"] = _strategy_data_usage("smc", data, smc_result)
                 generated.append(item)
@@ -1226,6 +1243,8 @@ class SevenStrategyLab:
                 rejection_stage_counts[stage] = rejection_stage_counts.get(stage, 0) + 1
             diagnostic_rows.append({
                 "strategy_id": item["strategy_id"],
+                "strategy_family": "smc",
+                "trade_model_id": item.get("trade_model_id", "native_smc" if item["strategy_id"] == "smc" else item["strategy_id"]),
                 "status": status,
                 "direction": item.get("direction"),
                 "entry_type": item.get("entry_type"),
@@ -1301,9 +1320,13 @@ class SevenStrategyLab:
             "version": 3,
             "symbol": data.get("symbol"),
             "trace_id": trace_id(data),
-            "pipeline": ["FIVE_INDEPENDENT_GENERATORS", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"],
+            "pipeline": ["SMC_MODEL_SUITE", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"],
+            "strategy_family": "smc",
+            "smc_model_evidence": model_evidence,
             "diagnostics": {
-                "strategy_count": len(diagnostic_rows),
+                "strategy_count": 1,
+                "model_group_count": len(diagnostic_rows),
+                "selected_trade_model_id": selected.get("trade_model_id") if selected else None,
                 "raw_setup_count": len(generated),
                 "common_filter_passed_count": len(eligible),
                 "specialist_count": len(specialist_evidence),
@@ -1337,3 +1360,7 @@ class SevenStrategyLab:
                 "Historical strategy performance is observational and does not suppress setup generation."
             ),
         }
+
+
+# Keep third-party research scripts and existing test hooks compatible.
+SevenStrategyLab = SMCModelSuite

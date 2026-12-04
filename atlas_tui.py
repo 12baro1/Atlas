@@ -231,7 +231,7 @@ class AtlasTUIApp(App):
     """One screen, one command input, output shown locally only."""
 
     TITLE = "ATLAS"
-    SUB_TITLE = "5 trade strategies + 2 specialists | local-only | no AI"
+    SUB_TITLE = "SMC models + 2 specialists | local-only | no AI"
 
     CSS = """
     Screen { background: #05080d; color: #dce6ef; }
@@ -298,7 +298,7 @@ class AtlasTUIApp(App):
             yield Static(
                 Panel(
                     Text("ATLAS  /  LIVE MARKET & STRATEGY TERMINAL", style="bold bright_cyan"),
-                    subtitle="GATE.IO PUBLIC DATA  •  5 TRADE STRATEGIES  •  2 SPECIALISTS  •  ONE DECISION",
+                    subtitle="GATE.IO PUBLIC DATA  •  SMC MODELS  •  2 SPECIALISTS  •  ONE DECISION",
                     border_style="bright_cyan",
                     box=box.DOUBLE,
                     padding=(0, 1),
@@ -351,7 +351,7 @@ class AtlasTUIApp(App):
             table.add_row(name + " [dim](evidence)[/dim]", "[dim]◇ READ ONLY[/dim]")
         return Panel(
             table,
-            title="[bold bright_green]5 SETUP ENGINES + 2 SPECIALISTS[/bold bright_green]",
+            title="[bold bright_green]SMC MODELS + 2 SPECIALISTS[/bold bright_green]",
             subtitle="LED = overall analysis cycle, not individual motor execution",
             border_style="green", box=box.ROUNDED,
         )
@@ -364,7 +364,7 @@ class AtlasTUIApp(App):
             Group(
                 Text("01  SHARED MARKET + SPECIALIST EVIDENCE", style=f"bold {color}"),
                 Text("             ↓", style="dim"),
-                Text("02  FIVE TRADE SETUP GENERATORS", style=f"bold {color}"),
+                Text("02  SMC TRADE MODELS", style=f"bold {color}"),
                 Text("             ↓", style="dim"),
                 Text("03  SHARED FILTER / RISK GATE", style="bold yellow"),
                 Text("             ↓", style="dim"),
@@ -632,7 +632,7 @@ class AtlasTUIApp(App):
             self._show(
                 "KOMUTLAR\n"
                 "TEK COIN\n"
-                "• BTC / ETH / BRC — 5 strateji + 2 uzman, tek plan seç\n\n"
+                "• BTC / ETH / BRC — SMC modelleri + 2 uzman, tek plan seç\n\n"
                 "PIYASA TARAMA\n"
                 "• işlem ver — 30 piyasayı tara, en iyi 1 kurulumu göster\n"
                 "• 50 analiz et — 50 piyasayı tara, en iyi 5 kurulumu göster\n"
@@ -734,7 +734,7 @@ class AtlasTUIApp(App):
         regime = report.get("regime") or {}
         trace = result.get("trace_id") or report.get("trace_id")
         lines = [
-            f"5 STRATEJİ + 2 UZMAN ANALİZİ | {result.get('symbol') or outcome.get('symbol') or 'UNKNOWN'}",
+            f"SMC MODELLERİ + 2 UZMAN ANALİZİ | {result.get('symbol') or outcome.get('symbol') or 'UNKNOWN'}",
             f"Trace: {trace or 'yok'}",
             f"Piyasa rejimi: {regime.get('label', 'UNKNOWN')} | Yön: {regime.get('trend', 'NEUTRAL')}",
             "",
@@ -992,7 +992,7 @@ class AtlasTUIApp(App):
         if getattr(self, "_motor_cycle_active", False):
             self.query_one("#motors", Static).update(self._motors_renderable("DONE"))
             self.query_one("#pipeline", Static).update(self._pipeline_renderable("DONE"))
-            self._log_event("ANALYSIS COMPLETE  |  Five setup generators and two specialists evaluated.")
+            self._log_event("ANALYSIS COMPLETE  |  SMC models and two specialists evaluated.")
         self._set_status("ANALYSIS COMPLETE  |  MARKET FEED CONTINUES")
         self._busy = False
         self._trace_active = False

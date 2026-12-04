@@ -194,7 +194,8 @@ def test_all_five_strategies_independent_registry():
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
     ids = {r["strategy_id"] for r in report["strategies"]}
     assert ids == ALL_STRATEGY_IDS
-    assert report["diagnostics"]["strategy_count"] == 5
+    assert report["diagnostics"]["strategy_count"] == 1
+    assert report["diagnostics"]["model_group_count"] == 5
     for row in report["strategies"]:
         assert row["strategy_id"] in ALL_STRATEGY_IDS
         assert row["strategy"] == STRATEGY_NAMES[row["strategy_id"]]
