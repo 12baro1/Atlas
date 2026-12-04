@@ -49,3 +49,24 @@ def test_orderflow_evidence_bundle_is_reused_for_same_snapshot():
         second = build_orderflow_evidence(trades, book, candles, [])
         assert first == second
         assert context.computation_count == count
+
+
+def test_wilder_history_matches_prefix_reference():
+    import math
+    from shared.analysis_services import _rsi_series
+
+    def original(values, period=14):
+        if len(values) <= period or not all(math.isfinite(value) for value in values):
+            return None
+        changes = [b-a for a, b in zip(values, values[1:])]
+        gains, losses = [max(x, 0.0) for x in changes], [max(-x, 0.0) for x in changes]
+        gain, loss = sum(gains[:period])/period, sum(losses[:period])/period
+        for g, l in zip(gains[period:], losses[period:]):
+            gain, loss = (gain*(period-1)+g)/period, (loss*(period-1)+l)/period
+        return 100.0-100.0/(1.0+gain/loss) if loss else 100.0 if gain else 50.0
+
+    for sample in (
+        list(range(100)), list(range(100, 0, -1)), [80.0]*80,
+        [200+math.sin(i)*i/3 for i in range(120)] + [float("nan"), 212.0],
+    ):
+        assert _rsi_series(sample) == [original(sample[:i+1]) for i in range(len(sample))]

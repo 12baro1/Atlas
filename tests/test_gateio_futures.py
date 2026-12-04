@@ -214,3 +214,21 @@ def test_snapshot_drops_conflicting_duplicates_before_limiting(monkeypatch):
     older = dict(row, t=1699999100)
     monkeypatch.setattr(exchange, "_get", lambda *args: [row, older, dict(row, h="103"), row, older])
     assert [r[0] for r in exchange.fetch_ohlcv("BTC/USDT:USDT", "15m")] == [1699999100000]
+
+
+def test_gate_derivative_history_honors_request_dates(monkeypatch):
+    ex = GateFuturesExchange()
+    calls = []
+    start, end = 1_700_000_000_000, 1_700_010_000_000
+    def get(path, params):
+        calls.append((path, params))
+        if path.endswith("/contract_stats"):
+            return [{"time": start//1000, "open_interest": 10}]
+        return [{"t": start//1000, "r": ".0002"}, {"t": end//1000+1, "r": ".0003"}]
+    monkeypatch.setattr(ex, "_get", get)
+    monkeypatch.setattr(ex, "contract_size", lambda symbol: 1)
+    assert len(ex.fetch_open_interest_history("BTC/USDT:USDT", since=start)) == 1
+    assert len(ex.fetch_funding_rate_history("BTC/USDT:USDT", since=start, params={"until_ms": end})) == 1
+    assert calls[0][1]["from"] == start//1000
+    assert calls[1][1]["from"] == start//1000
+    assert calls[1][1]["to"] == end//1000

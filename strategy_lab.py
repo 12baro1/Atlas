@@ -100,6 +100,7 @@ def _risk_validate_candidate(candidate):
             "maker_fee_rate": candidate.get("_market_maker_fee_rate"),
             "taker_fee_rate": candidate.get("_market_taker_fee_rate"),
             "spread_rate": candidate.get("_market_spread_rate"),
+            "slippage_rate": candidate.get("_market_slippage_rate"),
         }
         reconciled = RiskEngine().reconcile_final_geometry_payload(risk, entry, stop, targets)
         net_rr = reconciled.get("weighted_net_rr")
@@ -1152,11 +1153,14 @@ class SMCModelSuite:
             _ensure_observed_atr(candidate, data)
             candidate["_market_maker_fee_rate"] = data.get("maker_fee_rate")
             candidate["_market_taker_fee_rate"] = data.get("taker_fee_rate")
-            candidate["_market_spread_rate"] = observed_spread_rate
+            replay_costs = data.get("replay_execution_costs") or {}
+            candidate["_market_spread_rate"] = replay_costs.get("spread_rate", observed_spread_rate)
+            candidate["_market_slippage_rate"] = replay_costs.get("slippage_rate")
             validation = _risk_validate_candidate(candidate)
             candidate.pop("_market_maker_fee_rate", None)
             candidate.pop("_market_taker_fee_rate", None)
             candidate.pop("_market_spread_rate", None)
+            candidate.pop("_market_slippage_rate", None)
             candidate["risk_validation"] = {
                 key: value for key, value in validation.items() if key != "risk_plan"
             }

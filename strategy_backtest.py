@@ -15,6 +15,7 @@ import math
 import time
 from collections import defaultdict
 
+from config import Config
 from timing import TF_PERIOD_MS, replay_candle_window
 from backtest import (
     TIMEFRAME_DURATION_MS,
@@ -48,6 +49,11 @@ def _snapshot_at(history, index):
     decision_candle = snapshot["15m"][-1]
     decision_ms = snapshot["snapshot_timestamp_ms"]
     snapshot["symbol"] = history.get("symbol")
+    snapshot["tick_size"] = history.get("tick_size")
+    replay_costs = history.get("replay_execution_costs") or {}
+    snapshot["maker_fee_rate"] = replay_costs.get("maker_fee_rate")
+    snapshot["taker_fee_rate"] = replay_costs.get("taker_fee_rate")
+    snapshot["replay_execution_costs"] = replay_costs
     # The decision sees only the last closed candle. The next 15m open is
     # used by the fill simulator, never by the decision engine.
     snapshot["current_price"] = float(decision_candle.close)
@@ -479,6 +485,21 @@ def _accumulate_pipeline_metrics(metrics_by_strategy, report):
             counts[key] = counts.get(key, 0) + 1
 
 
+def _validate_killzone_replay_coverage(history, symbol, first_decision_ms, final_close_ms):
+    """Require real continuous 5m warmup and execution data for a Killzone run."""
+    five = TF_PERIOD_MS["5m"]
+    start = first_decision_ms - 96 * five
+    expected = tuple(range(start, final_close_ms, five))
+    observed = tuple(bar.time for bar in (history.get("5m") or [])
+                     if start <= bar.time < final_close_ms)
+    if not expected or observed != expected:
+        raise RuntimeError(
+            f"{symbol}: Killzone replay için kesintisiz 5m geçmişi yetersiz "
+            f"({len(observed)}/{len(expected)} mum). Daha kısa bir dönem veya "
+            "eksiksiz 5m arşivi kullanın; Killzone kapalı koşu bunun yerine geçmez."
+        )
+
+
 def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
                                 limit_expiry_bars=8, maker_fee=0.0002, taker_fee=0.0005,
                                 spread_rate=0.0002, slippage_rate=0.0003,
@@ -493,7 +514,8 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             "%s listing tarihi doğrulanamadı; istenen geçmişin tamamı zorunlu: %s",
             symbol, exc,
         )
-    history = load_historical(symbol, days=days, now_ms=now_ms, listing_time_ms=listing_time_ms)
+    history = load_historical(symbol, days=days, now_ms=now_ms, listing_time_ms=listing_time_ms,
+                              include_contract_tick=True)
     _validate_backtest_history(history, symbol)
     _validate_backtest_coverage(
         history, symbol, days, now_ms, listing_time_ms=listing_time_ms
@@ -506,12 +528,25 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         symbol, int(candles[0].time), int(candles[-1].time) + ENTRY_TIMEFRAME_MS
     )
     history.update(derivatives)
+    history["replay_execution_costs"] = {
+        "maker_fee_rate": maker_fee, "taker_fee_rate": taker_fee,
+        "spread_rate": spread_rate, "slippage_rate": slippage_rate,
+    }
     # Split only the actually evaluable interval. This avoids pretending that
     # a provider-limited 1,000-candle history covers the full requested horizon.
     evaluation_start = max(now_ms - int(days * 86_400_000), _closed_at(candles[300], "15m"))
     evaluation_end = _closed_at(candles[-2], "15m")
     if evaluation_end <= evaluation_start:
         raise RuntimeError(f"{symbol}: IS/OOS için yeterli değerlendirme aralığı yok.")
+    if Config.KILLZONE_ENABLED:
+        # Match the replay's stepped indices, not a rounded wall-clock start.
+        first = next((index for index in range(300, len(candles)-1, max(1, int(step)))
+                      if _closed_at(candles[index], "15m") >= evaluation_start), None)
+        if first is None:
+            raise RuntimeError(f"{symbol}: Killzone replay için değerlendirilebilir mum yok.")
+        _validate_killzone_replay_coverage(
+            history, symbol, _closed_at(candles[first], "15m"), _closed_at(candles[-1], "15m"),
+        )
     is_cutoff = evaluation_start + int((evaluation_end - evaluation_start) * 0.70)
 
     engine = AtlasEngine()
@@ -520,6 +555,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
     replay_fingerprint = "|".join(map(str, (
         symbol, days, step, max_holding_bars, limit_expiry_bars, maker_fee, taker_fee,
         spread_rate, slippage_rate, revision, evaluation_start, is_cutoff,
+        history.get("tick_size"), Config.KILLZONE_ENABLED,
     )))
     run_id = hashlib.sha256(replay_fingerprint.encode("utf-8")).hexdigest()
     run_created_at_ms = int(time.time() * 1000)
@@ -646,6 +682,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             run_id=run_id,
         ),
         "derivatives_data_quality": history.get("derivatives_data_quality") or {},
+        "tick_size": history.get("tick_size"),
         "microstructure_archive": "LOCAL_TIMESTAMPED_ARCHIVE_ONLY",
         "persistence_enabled": persistence_enabled,
         "persistence_block_reason": persistence_block_reason,
@@ -655,6 +692,8 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             "Order-flow replay requires previously archived timestamped order-book/trade snapshots. No historical book is fabricated or backfilled.",
             "Liquidation-pressure specialist is evidence-only; historical OI/funding proxy is not an exchange liquidation-event feed.",
             "Fees, spread and slippage remain configurable execution assumptions, not actual exchange fills.",
+            ("Gate contract price tick uses current metadata as a proxy; historical precision changes are not available."
+             if history.get("tick_size") else "Gate tick metadata unavailable; historical execution precision is unverified."),
         ],
     }
 
@@ -804,7 +843,7 @@ def compare_killzone_cached(symbol, *, samples, step, max_holding_bars, limit_ex
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Atlas 5 işlem stratejisi tarihsel replay")
+    parser = argparse.ArgumentParser(description="Atlas SMC işlem modelleri tarihsel replay")
     parser.add_argument("--symbol", default="BTC/USDT:USDT")
     parser.add_argument("--days", type=int, default=30)
     parser.add_argument("--step", type=int, default=1, help="Her kaç 15m mumda bir analiz")

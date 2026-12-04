@@ -309,10 +309,13 @@ class GateFuturesExchange:
                 "timestamp": stamp, "info": dict(row)}
 
     def fetch_open_interest_history(self, symbol, timeframe="1h", since=None, limit=100, params=None):
-        rows = self._get("/futures/usdt/contract_stats", {
+        query = {
             "contract": self.market_id(symbol), "interval": _INTERVALS.get(timeframe, "1h"),
-            "limit": min(max(int(limit or 100), 1), 1000)
-        }) or []
+            "limit": min(max(int(limit or 100), 1), 1000),
+        }
+        if since is not None:
+            query["from"] = int(since) // 1000
+        rows = self._get("/futures/usdt/contract_stats", query) or []
         out = []
         for row in rows:
             try:
@@ -335,9 +338,13 @@ class GateFuturesExchange:
                                      "timestamp": None, "info": {}}
 
     def fetch_funding_rate_history(self, symbol, since=None, limit=100, params=None):
-        rows = self._get("/futures/usdt/funding_rate", {
-            "contract": self.market_id(symbol), "limit": min(max(int(limit or 100), 1), 1000)
-        }) or []
+        query = {"contract": self.market_id(symbol), "limit": min(max(int(limit or 100), 1), 1000)}
+        until = (params or {}).get("until_ms")
+        if since is not None:
+            query["from"] = int(since) // 1000
+        if until is not None:
+            query["to"] = int(until) // 1000
+        rows = self._get("/futures/usdt/funding_rate", query) or []
         out = []
         for row in rows if isinstance(rows, list) else [rows]:
             try:
@@ -345,6 +352,8 @@ class GateFuturesExchange:
                 if stamp < 10_000_000_000:
                     stamp *= 1000
                 if since is not None and stamp < int(since):
+                    continue
+                if until is not None and stamp > int(until):
                     continue
                 rate = float(row.get("r", row.get("funding_rate")))
                 if stamp > 0 and math.isfinite(rate):

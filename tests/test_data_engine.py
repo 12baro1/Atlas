@@ -4,6 +4,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import data_engine
+import pytest
 
 
 class FakeExchange:
@@ -178,3 +179,66 @@ def test_bounded_candle_cache_preserves_recent_series_and_bypasses_15m(monkeypat
         assert all(key[1] != "15m" for key in provider._cache)
     finally:
         provider.invalidate_all()
+
+
+@pytest.mark.parametrize("use_websocket", [False, True])
+def test_slow_history_does_not_make_fresh_rest_orderflow_stale(monkeypatch, use_websocket):
+    from core.candle import Candle
+    from strategies.orderflow.gateio_public_stream import GatePublicStream
+
+    clock = [1_700_000_000_000]
+    calls = []
+
+    class Exchange:
+        def contract_size(self, _symbol):
+            return 1
+
+        def milliseconds(self):
+            return clock[0]
+
+        def fetch_order_book(self, _symbol, limit):
+            calls.append("book")
+            return {"bids": [[99, 2]], "asks": [[101, 2]], "timestamp": clock[0]}
+
+        def fetch_trades(self, _symbol, limit):
+            calls.append("trades")
+            return [{"timestamp": clock[0], "price": 100, "amount": 1, "side": "buy"}]
+
+        def fetch_funding_rate_history(self, _symbol, limit):
+            clock[0] += 20_000
+            calls.append("funding")
+            return []
+
+    class StalledStream:
+        def set_contract_size(self, _size):
+            pass
+
+        def start(self):
+            pass
+
+        def set_orderbook_snapshot(self, _book):
+            pass
+
+        def snapshot(self, now, wait_ms=None):
+            return {
+                "orderbook": {"bids": [[88, 2]], "asks": [[89, 2]]},
+                "orderbook_timestamp_ms": now-20_000,
+                "recent_trades": [{"timestamp": now-40_000, "price": 88, "amount": 1, "side": "sell"}],
+                "recent_trades_timestamp_ms": now-40_000,
+            }
+
+    def candles(_symbol, timeframe, _limit, **_options):
+        clock[0] += 8_000
+        calls.append(timeframe)
+        return [Candle(time=clock[0]-3_600_000, open=100, high=102, low=98, close=101, volume=10)]
+
+    monkeypatch.setenv("ATLAS_MICROSTRUCTURE_ARCHIVE_ENABLED", "0")
+    monkeypatch.setattr(data_engine, "exchange", Exchange())
+    monkeypatch.setattr(data_engine, "fetch_candles", candles)
+    monkeypatch.setattr(data_engine, "configured_sector_peers", lambda _symbol: [])
+    monkeypatch.setattr(GatePublicStream, "for_symbol", classmethod(lambda *_: StalledStream()))
+    data = data_engine.get_market_data("BTC/USDT:USDT", use_websocket=use_websocket)
+    assert calls == [*data_engine.TIMEFRAMES, "funding", "book", "trades"]
+    sources = data["shared_market_evidence"]["sources"]
+    assert sources["orderbook"]["state"] == sources["trades"]["state"] == "FRESH"
+    assert data["data_provenance"]["orderbook"] == data["data_provenance"]["recent_trades"] == "GATEIO_REST"

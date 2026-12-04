@@ -61,6 +61,21 @@ def _paginate(fetch, symbol, start_ms, end_ms, *, timeframe=None, limit=200):
     return records
 
 
+def _funding_pages(fetch, symbol, start_ms, end_ms, limit=200):
+    """Bound funding windows so even hourly payments fit inside the API limit."""
+    records = []
+    cursor = int(start_ms)
+    for _ in range(30):
+        if cursor > end_ms:
+            break
+        until = min(end_ms, cursor + limit * 3_600_000 - 1)
+        batch = fetch(symbol, since=cursor, limit=limit, params={"until_ms": until}) or []
+        if isinstance(batch, list):
+            records.extend(batch)
+        cursor = until + 1
+    return records
+
+
 def _coverage_status(records, start_ms, end_ms, interval_ms):
     records = sorted(records or [], key=lambda row: int(row.get("timestamp") or 0))
     if not records:
@@ -107,7 +122,7 @@ def load_historical_derivatives(symbol, start_ms, end_ms):
     funding_fetch = getattr(exchange, "fetch_funding_rate_history", None)
     if callable(funding_fetch):
         try:
-            raw = _paginate(funding_fetch, symbol, start_ms, end_ms)
+            raw = _funding_pages(funding_fetch, symbol, start_ms, end_ms)
             result["funding_records"] = _normalise(
                 raw, ("fundingRate",), start_ms, end_ms
             )

@@ -195,6 +195,42 @@ def get_market_data(symbol, force_refresh=False, use_websocket=True, *, build_ev
         "open_interest": "UNAVAILABLE",
         "funding_rate": "UNAVAILABLE",
     }
+    # Slow history/peer requests must not age the order book or trade
+    # snapshot before the Orderflow model even starts.
+    for timeframe, c_limit in TIMEFRAMES.items():
+        data[timeframe] = fetch_candles(symbol, timeframe, c_limit, force_refresh=force_refresh)
+
+    # DataEngine normalizasyonu: _fetch yalnızca tamamen kapanmış, geçerli ve
+    # sıralı mumları tutar; oluşmakta olan mum analiz dışıdır.
+    candle_counts = {tf: len(data.get(tf) or []) for tf in TIMEFRAMES}
+    last_15m_age_ms = None
+    if data.get("15m"):
+        try:
+            last_15m_age_ms = max(0, int(exchange.milliseconds()) - (int(data["15m"][-1].time) + 15 * 60 * 1000))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            last_15m_age_ms = None
+    record_stage(
+        data,
+        "DATA_NORMALIZATION",
+        source="GATEIO_PUBLIC_REST",
+        timestamp_ms=int(exchange.milliseconds()),
+        freshness=("FRESH" if last_15m_age_ms is not None and last_15m_age_ms <= 30 * 60 * 1000
+                   else "STALE" if last_15m_age_ms is not None else "UNKNOWN"),
+        availability="AVAILABLE" if all(candle_counts.get(tf) for tf in ("1w", "1d", "4h", "15m")) else "UNAVAILABLE",
+        reason=None if all(candle_counts.get(tf) for tf in ("1w", "1d", "4h", "15m")) else "INCOMPLETE_OHLCV_TIMEFRAMES",
+        detail={"candle_counts": candle_counts, "last_closed_15m_age_ms": last_15m_age_ms},
+    )
+
+    data["sector_peer_universe"] = {}
+    for peer_symbol in configured_sector_peers(symbol):
+        try:
+            data["sector_peer_universe"][peer_symbol] = {
+                "4h": fetch_candles(peer_symbol, "4h", 200, force_refresh=force_refresh)
+            }
+        except Exception:
+            # Sector peers are optional; BTC/ETH benchmark remains available.
+            continue
+
     # Full-universe/background scans use REST snapshots; they must not leave
     # one persistent WebSocket connection/thread behind for every symbol.
     # Explicit manual analysis retains live WS history and liquidation events.
@@ -231,107 +267,6 @@ def get_market_data(symbol, force_refresh=False, use_websocket=True, *, build_ev
             "wait_ms": float(getattr(Config, "WS_FIRST_SNAPSHOT_TIMEOUT_MS", 2500.0)) if use_websocket else 0.0,
         },
     )
-    # Public GATEIO REST order-book snapshot; optional fallback.
-    data["snapshot_timestamp_ms"] = int(exchange.milliseconds())
-    data["orderbook_timestamp_ms"] = None
-    try:
-        data["orderbook"] = exchange.fetch_order_book(symbol, limit=50)
-        book_timestamp = data["orderbook"].get("timestamp") if isinstance(data["orderbook"], dict) else None
-        data["orderbook_timestamp_ms"] = int(book_timestamp) if book_timestamp is not None else int(exchange.milliseconds())
-        data["data_provenance"]["orderbook"] = "GATEIO_REST"
-        # Seed the local L2 book from the REST nonce, then replay buffered
-        # WebSocket deltas. Never label an unsynchronized book as WS data.
-        if stream is not None:
-            try:
-                if stream.set_orderbook_snapshot(data["orderbook"]):
-                    synchronized = stream.snapshot(int(exchange.milliseconds()))
-                    if synchronized.get("orderbook") is not None:
-                        stream_snapshot.update(synchronized)
-            except Exception:
-                pass
-    except Exception:
-        data["orderbook"] = None
-    book_age_ms = None
-    if data["orderbook_timestamp_ms"] is not None:
-        book_age_ms = max(0, data["snapshot_timestamp_ms"] - data["orderbook_timestamp_ms"])
-
-    # Recent executed trades provide taker buy/sell delta. This is a short
-    # rolling sample, not a historical cumulative-volume-delta series.
-    data["recent_trades_timestamp_ms"] = None
-    try:
-        data["recent_trades"] = exchange.fetch_trades(symbol, limit=200)
-        valid_trade_times = [
-            int(item["timestamp"]) for item in (data["recent_trades"] or [])
-            if isinstance(item, dict) and item.get("timestamp") is not None
-        ]
-        data["recent_trades_timestamp_ms"] = max(valid_trade_times) if valid_trade_times else None
-        if data["recent_trades"]:
-            data["data_provenance"]["recent_trades"] = "GATEIO_REST"
-    except Exception:
-        data["recent_trades"] = None
-    trades_age_ms = None
-    if data["recent_trades_timestamp_ms"] is not None:
-        trades_age_ms = max(0, data["snapshot_timestamp_ms"] - data["recent_trades_timestamp_ms"])
-
-    # Prefer fresh WebSocket L2/trades and actual liquidation events. Kaynak
-    # etiketi yalnızca gerçekten kullanılan taze veriden gelir; bağlantı
-    # kurulması tek başına WebSocket verisinin kullanıldığı anlamına gelmez.
-    if stream_snapshot.get("orderbook") is not None:
-        data["orderbook"] = stream_snapshot["orderbook"]
-        data["orderbook_timestamp_ms"] = stream_snapshot.get("orderbook_timestamp_ms")
-        data["data_provenance"]["orderbook"] = "GATEIO_FUTURES_PUBLIC_WEBSOCKET"
-        book_age_ms = (
-            max(0, data["snapshot_timestamp_ms"] - int(data["orderbook_timestamp_ms"]))
-            if data["orderbook_timestamp_ms"] is not None else None
-        )
-    if stream_snapshot.get("recent_trades"):
-        data["recent_trades"] = stream_snapshot["recent_trades"]
-        data["recent_trades_timestamp_ms"] = stream_snapshot.get("recent_trades_timestamp_ms")
-        data["data_provenance"]["recent_trades"] = "GATEIO_FUTURES_PUBLIC_WEBSOCKET"
-    data["trade_flow_history"] = stream_snapshot.get("trade_flow_history") or []
-    if data["trade_flow_history"]:
-        data["data_provenance"]["trade_flow_history"] = "GATEIO_FUTURES_PUBLIC_WEBSOCKET"
-    data["liquidation_events"] = stream_snapshot.get("liquidation_events") or []
-    if data["liquidation_events"]:
-        data["data_provenance"]["liquidations"] = "GATEIO_FUTURES_PUBLIC_WEBSOCKET"
-    # Keep the legacy aggregate field, but never use socket connection state
-    # as proof that every feed is live. Per-feed provenance is authoritative.
-    active_sources = {
-        value for value in data["data_provenance"].values()
-        if value not in {"UNAVAILABLE", "GATEIO_REST"}
-    }
-    data["microstructure_source"] = (
-        "MIXED" if active_sources and any(
-            value == "GATEIO_REST" for value in data["data_provenance"].values()
-        ) else "WEBSOCKET" if active_sources else "REST_FALLBACK"
-    )
-
-    # Uçtan uca izlenebilirlik: her feed'in gerçekten kullanılan kaynağı,
-    # yaşı ve eksikliği trace aşamasına yazılır. Etiket provenance'tan gelir;
-    # bağlantı kurulmuş olması tek başına kullanım anlamına gelmez.
-    provenance = data.get("data_provenance") or {}
-    for feed_name, provenance_key, age_ms, reason in (
-        ("orderbook", "orderbook", book_age_ms,
-         None if data.get("orderbook") else "NO_ORDERBOOK_SNAPSHOT"),
-        ("recent_trades", "recent_trades", trades_age_ms,
-         None if data.get("recent_trades") else "NO_RECENT_TRADES"),
-        ("trade_flow_history", "trade_flow_history", None,
-         None if data["trade_flow_history"] else "NO_TIMESTAMPED_TRADE_BATCHES"),
-        ("liquidation_events", "liquidations", None,
-         None if data["liquidation_events"] else "NO_EXCHANGE_LIQUIDATION_FEED"),
-    ):
-        record_stage(
-            data,
-            "DATA_COLLECTION",
-            source=provenance.get(provenance_key) or "UNAVAILABLE",
-            timestamp_ms=data["snapshot_timestamp_ms"],
-            freshness=("FRESH" if (age_ms is not None and age_ms <= 30000) else
-                       "STALE" if age_ms is not None else "UNKNOWN"),
-            availability=provenance.get(provenance_key) or "UNAVAILABLE",
-            reason=reason,
-            detail={"feed": feed_name, "age_ms": age_ms},
-        )
-
     # Derivatives context is optional: unsupported endpoints or exchange
     # hiccups must not break OHLCV analysis.
     data["open_interest"] = []
@@ -438,7 +373,7 @@ def get_market_data(symbol, force_refresh=False, use_websocket=True, *, build_ev
         data,
         "DATA_COLLECTION",
         source=(data.get("data_provenance") or {}).get("open_interest") or "UNAVAILABLE",
-        timestamp_ms=data["snapshot_timestamp_ms"],
+        timestamp_ms=int(exchange.milliseconds()),
         freshness="FRESH" if data["open_interest_timestamps_ms"] else "UNKNOWN",
         availability=("AVAILABLE" if len(data["open_interest"]) >= 2 and data["open_interest_timestamps_ms"] else
                       "INSUFFICIENT_OI_HISTORY" if data["open_interest"] else "UNAVAILABLE"),
@@ -451,46 +386,116 @@ def get_market_data(symbol, force_refresh=False, use_websocket=True, *, build_ev
         data,
         "DATA_COLLECTION",
         source=(data.get("data_provenance") or {}).get("funding_rate") or "UNAVAILABLE",
-        timestamp_ms=data["snapshot_timestamp_ms"],
+        timestamp_ms=int(exchange.milliseconds()),
         freshness="FRESH" if data["funding_rate"] else "UNKNOWN",
         availability="AVAILABLE" if data["funding_rate"] else "UNAVAILABLE",
         reason=None if data["funding_rate"] else "FUNDING_RATE_UNAVAILABLE",
         detail={"feed": "funding_rate", "samples": len(data["funding_rate"])},
     )
 
-    for timeframe, c_limit in TIMEFRAMES.items():
-        data[timeframe] = fetch_candles(symbol, timeframe, c_limit, force_refresh=force_refresh)
-
-    # DataEngine normalizasyonu: _fetch yalnızca tamamen kapanmış, geçerli ve
-    # sıralı mumları tutar; oluşmakta olan mum analiz dışıdır.
-    candle_counts = {tf: len(data.get(tf) or []) for tf in TIMEFRAMES}
-    last_15m_age_ms = None
-    if data.get("15m"):
+    # Public GATEIO REST order-book snapshot; optional fallback.
+    data["snapshot_timestamp_ms"] = int(exchange.milliseconds())
+    data["orderbook_timestamp_ms"] = None
+    try:
+        data["orderbook"] = exchange.fetch_order_book(symbol, limit=50)
+        book_timestamp = data["orderbook"].get("timestamp") if isinstance(data["orderbook"], dict) else None
+        data["orderbook_timestamp_ms"] = int(book_timestamp) if book_timestamp is not None else int(exchange.milliseconds())
+        data["data_provenance"]["orderbook"] = "GATEIO_REST"
+        # Seed the local L2 book from the REST nonce, then replay buffered
+        # WebSocket deltas. Never label an unsynchronized book as WS data.
+        if stream is not None:
+            try:
+                stream.set_orderbook_snapshot(data["orderbook"])
+            except Exception:
+                pass
+    except Exception:
+        data["orderbook"] = None
+    # Recent executed trades provide taker buy/sell delta. This is a short
+    # rolling sample, not a historical cumulative-volume-delta series.
+    data["recent_trades_timestamp_ms"] = None
+    try:
+        data["recent_trades"] = exchange.fetch_trades(symbol, limit=200)
+        valid_trade_times = [
+            int(item["timestamp"]) for item in (data["recent_trades"] or [])
+            if isinstance(item, dict) and item.get("timestamp") is not None
+        ]
+        data["recent_trades_timestamp_ms"] = max(valid_trade_times) if valid_trade_times else None
+        if data["recent_trades"]:
+            data["data_provenance"]["recent_trades"] = "GATEIO_REST"
+    except Exception:
+        data["recent_trades"] = None
+    # Snapshot again after slow requests and prefer only timestamped fresh WS
+    # data; a connected but stalled socket must not replace fresh REST.
+    now_ms = int(exchange.milliseconds())
+    data["snapshot_timestamp_ms"] = now_ms
+    if stream is not None:
         try:
-            last_15m_age_ms = max(0, int(exchange.milliseconds()) - (int(data["15m"][-1].time) + 15 * 60 * 1000))
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            last_15m_age_ms = None
-    record_stage(
-        data,
-        "DATA_NORMALIZATION",
-        source="GATEIO_PUBLIC_REST",
-        timestamp_ms=int(exchange.milliseconds()),
-        freshness=("FRESH" if last_15m_age_ms is not None and last_15m_age_ms <= 30 * 60 * 1000
-                   else "STALE" if last_15m_age_ms is not None else "UNKNOWN"),
-        availability="AVAILABLE" if all(candle_counts.get(tf) for tf in ("1w", "1d", "4h", "15m")) else "UNAVAILABLE",
-        reason=None if all(candle_counts.get(tf) for tf in ("1w", "1d", "4h", "15m")) else "INCOMPLETE_OHLCV_TIMEFRAMES",
-        detail={"candle_counts": candle_counts, "last_closed_15m_age_ms": last_15m_age_ms},
+            stream_snapshot = stream.snapshot(now_ms)
+        except Exception:
+            pass
+
+    def age(timestamp):
+        try:
+            return now_ms - int(timestamp)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    book_ws_age = age(stream_snapshot.get("orderbook_timestamp_ms"))
+    if stream_snapshot.get("orderbook") and book_ws_age is not None and 0 <= book_ws_age <= 15_000:
+        data["orderbook"] = stream_snapshot["orderbook"]
+        data["orderbook_timestamp_ms"] = stream_snapshot["orderbook_timestamp_ms"]
+        data["data_provenance"]["orderbook"] = "GATEIO_FUTURES_PUBLIC_WEBSOCKET"
+    trades_ws_age = age(stream_snapshot.get("recent_trades_timestamp_ms"))
+    if stream_snapshot.get("recent_trades") and trades_ws_age is not None and 0 <= trades_ws_age <= 30_000:
+        data["recent_trades"] = stream_snapshot["recent_trades"]
+        data["recent_trades_timestamp_ms"] = stream_snapshot["recent_trades_timestamp_ms"]
+        data["data_provenance"]["recent_trades"] = "GATEIO_FUTURES_PUBLIC_WEBSOCKET"
+    book_age_ms, trades_age_ms = age(data["orderbook_timestamp_ms"]), age(data["recent_trades_timestamp_ms"])
+    data["trade_flow_history"] = stream_snapshot.get("trade_flow_history") or []
+    if data["trade_flow_history"]:
+        data["data_provenance"]["trade_flow_history"] = "GATEIO_FUTURES_PUBLIC_WEBSOCKET"
+    data["liquidation_events"] = stream_snapshot.get("liquidation_events") or []
+    if data["liquidation_events"]:
+        data["data_provenance"]["liquidations"] = "GATEIO_FUTURES_PUBLIC_WEBSOCKET"
+    # Keep the legacy aggregate field, but never use socket connection state
+    # as proof that every feed is live. Per-feed provenance is authoritative.
+    active_sources = {
+        value for value in data["data_provenance"].values()
+        if value not in {"UNAVAILABLE", "GATEIO_REST"}
+    }
+    data["microstructure_source"] = (
+        "MIXED" if active_sources and any(
+            value == "GATEIO_REST" for value in data["data_provenance"].values()
+        ) else "WEBSOCKET" if active_sources else "REST_FALLBACK"
     )
 
-    data["sector_peer_universe"] = {}
-    for peer_symbol in configured_sector_peers(symbol):
-        try:
-            data["sector_peer_universe"][peer_symbol] = {
-                "4h": fetch_candles(peer_symbol, "4h", 200, force_refresh=force_refresh)
-            }
-        except Exception:
-            # Sector peers are optional; BTC/ETH benchmark remains available.
-            continue
+    # Uçtan uca izlenebilirlik: her feed'in gerçekten kullanılan kaynağı,
+    # yaşı ve eksikliği trace aşamasına yazılır. Etiket provenance'tan gelir;
+    # bağlantı kurulmuş olması tek başına kullanım anlamına gelmez.
+    provenance = data.get("data_provenance") or {}
+    for feed_name, provenance_key, age_ms, reason in (
+        ("orderbook", "orderbook", book_age_ms,
+         None if data.get("orderbook") else "NO_ORDERBOOK_SNAPSHOT"),
+        ("recent_trades", "recent_trades", trades_age_ms,
+         None if data.get("recent_trades") else "NO_RECENT_TRADES"),
+        ("trade_flow_history", "trade_flow_history", None,
+         None if data["trade_flow_history"] else "NO_TIMESTAMPED_TRADE_BATCHES"),
+        ("liquidation_events", "liquidations", None,
+         None if data["liquidation_events"] else "NO_EXCHANGE_LIQUIDATION_FEED"),
+    ):
+        record_stage(
+            data,
+            "DATA_COLLECTION",
+            source=provenance.get(provenance_key) or "UNAVAILABLE",
+            timestamp_ms=data["snapshot_timestamp_ms"],
+            freshness=("FRESH" if (age_ms is not None and 0 <= age_ms <=
+                                    (15_000 if feed_name == "orderbook" else 30_000)) else
+                       "INVALID_FUTURE_TIMESTAMP" if age_ms is not None and age_ms < 0 else
+                       "STALE" if age_ms is not None else "UNKNOWN"),
+            availability=provenance.get(provenance_key) or "UNAVAILABLE",
+            reason=reason,
+            detail={"feed": feed_name, "age_ms": age_ms},
+        )
 
     # Use a fresh ticker snapshot for MARKET reference entries. If unavailable,
     # the strategy lab explicitly falls back to the last closed 15m close.

@@ -629,3 +629,36 @@ def test_verified_killzone_limit_loses_break_before_fill():
         [Bar(104, 105, 101, 102), Bar(100, 101, 99, 100)], execution_timeframe="5m",
         verified_limit=True, execution_diagnostics=diagnostics)
     assert result is None and diagnostics["reason"] == "KILLZONE_5M_STRUCTURE_BREAK_LOST"
+
+
+def test_killzone_replay_rejects_uncovered_5m_warmup_or_execution():
+    from types import SimpleNamespace
+    import pytest
+    from strategy_backtest import _validate_killzone_replay_coverage
+
+    five = 300_000
+    decision, end = 200*five, 210*five
+    bars = [SimpleNamespace(time=i*five) for i in range(104, 210)]
+    check = lambda items: _validate_killzone_replay_coverage(
+        {"5m": items}, "BTC/USDT:USDT", decision, end)
+    check(bars)
+    for incomplete in ([], bars[1:], bars[:-1], bars[:50]+bars[51:]):
+        with pytest.raises(RuntimeError, match="kesintisiz 5m geçmişi yetersiz"):
+            check(incomplete)
+
+
+def test_replay_passes_tick_and_costs_to_shared_selector(monkeypatch):
+    from types import SimpleNamespace
+    import strategy_backtest as replay
+
+    monkeypatch.setattr(replay, "replay_candle_window", lambda *_: {
+        "15m": [SimpleNamespace(close=100)], "snapshot_timestamp_ms": 1_700_000_000_000})
+    monkeypatch.setattr(replay, "archived_microstructure_at", lambda *_: None)
+    costs = {"maker_fee_rate": .0002, "taker_fee_rate": .00055,
+             "spread_rate": .0004, "slippage_rate": .0006}
+    snapshot = replay._snapshot_at({"symbol": "BTC/USDT:USDT", "tick_size": .1,
+                                   "replay_execution_costs": costs}, 0)
+    assert snapshot["tick_size"] == .1
+    assert snapshot["maker_fee_rate"] == costs["maker_fee_rate"]
+    assert snapshot["taker_fee_rate"] == costs["taker_fee_rate"]
+    assert snapshot["replay_execution_costs"] == costs

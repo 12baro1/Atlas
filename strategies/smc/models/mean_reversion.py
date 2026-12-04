@@ -7,7 +7,7 @@ from shared.analysis_services import (
     _atr,
     _bollinger,
     _candle_quality,
-    _rsi,
+    _rsi_series,
     _vwap,
     _current_price,
     _entry_reference,
@@ -26,13 +26,15 @@ def generate(data, regime):
     closes = _series(candles)
     atr = _atr(candles)
     bands = _bollinger(closes)
-    rsi = _rsi(closes)
-    if len(candles) < 25 or atr is None or bands is None or rsi is None:
+    if len(candles) < 25 or len(closes) != len(candles):
+        return None
+    rsi_history = _rsi_series(closes)
+    rsi, previous_rsi = rsi_history[-1], rsi_history[-2]
+    if atr is None or bands is None or rsi is None:
         return None
     previous_bands = _bollinger(closes[:-1])
-    previous_rsi = _rsi(closes[:-1])
     deviation_evidence = statistical_deviation(closes, 20)
-    divergence_evidence = rsi_divergence(candles, [_rsi(closes[:i+1]) for i in range(len(closes))])
+    divergence_evidence = rsi_divergence(candles, rsi_history)
     if previous_bands is None or previous_rsi is None:
         return None
     lower, _, upper = bands

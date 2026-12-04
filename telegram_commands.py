@@ -143,7 +143,7 @@ def format_help_text() -> str:
         "KULLANIM NOTLARI",
         "• /eniyi5 ve /eniyi10 mevcut havuzu okur; yeni tarama başlatmaz.",
         "• /taramadurum yalnızca tarama kuyruğunu gösterir.",
-        "• /havuzdurum havuz sayılarını, /istatistik 5 strateji ve 2 analiz uzmanını gösterir.",
+        "• /havuzdurum havuz sayılarını, /istatistik SMC modellerini ve 2 analiz uzmanını gösterir.",
         "• /islemler bu sohbetin çağırdığı setupları ve sinyal sonuçlarını gösterir.",
         "• /performans toplam kazanç, toplam kayıp ve net sonucu R cinsinden raporlar.",
         "• Atlas otomatik emir göndermez.",

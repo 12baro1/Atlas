@@ -488,7 +488,7 @@ class AtlasEngine:
             taker_fee_rate=data.get("taker_fee_rate"),
         )
 
-        # Five strategies share one filter and one final selector.
+        # SMC models share one filter and one final selector.
         smc_raw = {
             "entry": execution_state.get("entry") or {},
             "risk": execution_state.get("risk") or {},
@@ -520,8 +520,8 @@ class AtlasEngine:
             reason=None if invoked_motors else "NO_SPECIALIST_MOTOR_INVOKED",
             detail={"invoked_motors": invoked_motors, "call_total": sum(self.main_engine.motor_call_counts.values())},
         )
-        # Publish the already-executed specialist outputs to every independent
-        # strategy as read-only evidence. SMC's own submotors remain in SMC.
+        # Publish the already-executed specialist outputs to every setup
+        # model as read-only evidence. SMC's own submotors remain in SMC.
         strategy_data = dict(data)
         strategy_data["specialist_evidence"] = self.main_engine.strategy_evidence_snapshot()
         strategy_report = self.strategy_lab.analyze(strategy_data, smc_result=smc_raw, market_preflight=market_preflight)
@@ -529,14 +529,21 @@ class AtlasEngine:
         if isinstance(selected, dict):
             selected_risk = dict(selected.get("risk_plan") or {})
             model = selected.get("model_id")
-            selected_entry = {} if model else dict(execution_state.get("entry") or {})
+            native = selected.get("strategy_id") == "smc" and not model
+            selected_entry = dict(execution_state.get("entry") or {}) if native else {}
+            model_identity = {
+                "strategy_family": selected.get("strategy_family") or "smc",
+                "trade_model_id": selected.get("trade_model_id") or model or (
+                    "native_smc" if native else selected.get("strategy_id")),
+            }
             selected_entry.update({
                 "valid": True,
                 "direction": selected["direction"],
                 "entry_type": selected["entry_type"],
                 "entry": selected["entry"],
                 "stop_loss": selected["stop_loss"],
-                "reason": "Selected by the shared five-strategy decision",
+                **model_identity,
+                "reason": "Selected by the shared SMC model decision",
                 "entry_reason_code": "SHARED_STRATEGY_SELECTION",
                 "setup_reasoning": {
                     "selected_id": selected.get("strategy_id"),
@@ -565,8 +572,14 @@ class AtlasEngine:
                     "reason": selected["killzone"]["confirmation"],
                     "execution_advisory": "LIMIT_ENTRY_WAITING",
                 }
-            elif selected.get("strategy_id") != "smc":
-                selected_entry.pop("poi_zone", None)
+            elif not native:
+                # The native POI/sweep confirmation belongs to a different
+                # candidate. Do not label a sibling's MARKET plan as pending.
+                execution_state["confirmation"] = {
+                    "confirmed": selected["entry_type"] == "MARKET",
+                    "direction": selected["direction"],
+                    "execution_advisory": "LIMIT_ENTRY_WAITING" if selected["entry_type"] == "LIMIT" else "MARKET_PLAN_READY",
+                }
             selected_risk.update({
                 "entry": selected["entry"], "stop_loss": selected["stop_loss"],
                 "tp1": selected["tp1"], "tp2": selected["tp2"], "tp3": selected["tp3"],
@@ -599,8 +612,9 @@ class AtlasEngine:
             decision_state = {
                 "action": "EXECUTE", "signal": selected["direction"],
                 "reason": "Best setup selected after the shared filter",
-                "decision_authority": "FIVE_STRATEGY_SELECTOR",
+                "decision_authority": "SMC_MODEL_SELECTOR",
                 "selected_strategy_id": selected.get("strategy_id"),
+                **model_identity,
             }
         else:
             execution_state["entry"] = {
@@ -619,7 +633,8 @@ class AtlasEngine:
             decision_state = {
                 "action": "SKIP", "signal": "WAIT",
                 "reason": "No setup passed the shared filter",
-                "decision_authority": "FIVE_STRATEGY_SELECTOR",
+                "decision_authority": "SMC_MODEL_SELECTOR",
+                "strategy_family": "smc", "trade_model_id": None,
                 "selected_strategy_id": None,
             }
         record_stage(

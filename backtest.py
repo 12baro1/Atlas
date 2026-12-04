@@ -280,7 +280,7 @@ def load_killzone_history(symbol, start_ms, end_ms, use_cache=True):
 
 
 def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
-                    use_cache=True):
+                    use_cache=True, *, include_contract_tick=False):
     """Load evaluation history, clamped to the market's actual listing date.
 
     Gerçek Gate.io OHLCV verisi CCXT üzerinden indirilir ve yerel cache'e
@@ -292,6 +292,18 @@ def load_historical(symbol, days=60, now_ms=None, listing_time_ms=None,
         raise ValueError("Backtest days must be greater than zero")
     now = time.time() * 1000 if now_ms is None else float(now_ms)
     data = {"symbol": symbol}
+    if include_contract_tick:
+        # Gate publishes current contract precision, not a timestamped tick-size
+        # history. Use it as a disclosed proxy instead of a generic price grid.
+        from price_precision import normalize_tick_size
+        try:
+            market = exchange.market(symbol)
+            raw = (market.get("precision") or {}).get("price")
+            if raw is None:
+                raw = (market.get("info") or {}).get("order_price_round")
+            data["tick_size"] = normalize_tick_size(raw)
+        except Exception:
+            data["tick_size"] = None
     for tf, limit in TIMEFRAMES.items():
         history_days = _history_days_for_timeframe(days, tf)
         requested_since = now - int(history_days * 86_400_000)
