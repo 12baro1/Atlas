@@ -81,6 +81,11 @@ def generate(data, regime):
     dummy_stop = entry - atr if direction == "LONG" else entry + atr
     plan = _raw_candidate(direction, entry, dummy_stop, atr, "mean_reversion", strength, entry_reference=_entry_reference(data))
     if plan:
+        field = "low" if direction == "LONG" else "high"
+        extremes = [_value(bar, field) for bar in (previous, last)]
+        if any(value is None or value <= 0 for value in extremes):
+            return None
+        plan["rejection_extreme"] = min(extremes) if direction == "LONG" else max(extremes)
         rejection_wick = quality["lower_wick_ratio"] if direction == "LONG" else quality["upper_wick_ratio"]
         plan["reasons"] = [
             f"15m Bollinger outside-close re-entry, 4H regime {regime_label or 'UNKNOWN'}",

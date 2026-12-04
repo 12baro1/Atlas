@@ -724,6 +724,15 @@ def test_raw_geometry_chooses_nearest_confirmed_stop_that_meets_atr_floor(direct
     )
     assert _risk_validate_candidate(raw)["eligible"] is True
 
+    # A two-bar rejection can extend beyond the nearest confirmed pivot.
+    wick = 97 if direction == "LONG" else 103
+    reversal = dict(raw, strategy_id="mean_reversion", rejection_extreme=wick)
+    assert _finalize_candidate_geometry(reversal, [candles]) is None
+    assert reversal["stop_loss"] == (96.95 if direction == "LONG" else 103.05)
+    assert reversal["rr_tp1"] == round(10 / 3.05, 4)
+    reversal["rejection_extreme"] = 90 if direction == "LONG" else 110
+    assert _finalize_candidate_geometry(reversal, [candles]) == "NEAREST_STRUCTURAL_TARGET_RR_TOO_LOW"
+
     sweep_stop = 96.0 if direction == "LONG" else 104.0
     raw["initial_stop_loss"] = sweep_stop
     assert _finalize_candidate_geometry(raw, [candles], preserve_initial_stop=True) is None

@@ -393,3 +393,5 @@ incelemesi negatiftir; kârlılık kanıtlanmış değildir.
 [Doğrulama sınırları ve stop sonrası fiyat denetimi](docs/VALIDATION_BOUNDARIES_2026_12.md):
 dönem sınırını aşan işlemler bağımsız doğrulama ve öğrenmeden ayrılır;
 `trade_path_audit.py` stop sonrası hedefe dönüşleri sonucu değiştirmeden ölçer.
+
+Mean Reversion stop düzeltmesinin Mart, Nisan ve Kasım dönemlerindeki işlem bazlı karşılaştırması [fitil ve stop incelemesinde](docs/REJECTION_WICK_AUDIT.md) yer alır.
