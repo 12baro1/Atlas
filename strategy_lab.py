@@ -1,19 +1,16 @@
-"""Five raw setup generators, one shared eligibility filter, one final selector.
-
-The five sources include one integrated SMC setup assembled by Atlas's SMC
-specialist world. Specialist motors are evidence producers inside that SMC world,
-not additional strategy candidates or independent trade-decision authorities.
-"""
+"""Evaluate SMC models through a common risk filter and a single selector."""
 from __future__ import annotations
 
 import logging
 import math
 from statistics import median
+from types import MappingProxyType
 
 from strategies.orderflow.strategy import _ORDERBOOK_ENGINE
 from strategies.candidate import STRATEGY_NAMES, _configured_partial_tp_weights, _raw_candidate
 from market_plan_safety import market_entry_distance_ok
-from strategy_catalog import TRADE_STRATEGY_IDS, SPECIALIST_IDS
+from strategy_catalog import SMC_MODEL_LABELS, SPECIALIST_IDS, KILLZONE_MODEL_NAMES, model_group
+from strategies.smc.model_evidence import collect_model_evidence, assess_model_context
 from shared.analysis_services import _current_price, _entry_reference
 from shared.microstructure_services import _trade_flow
 from risk_engine import RiskEngine
@@ -72,7 +69,7 @@ def _risk_validate_candidate(candidate):
         if not math.isfinite(atr) or atr <= 0:
             return {"eligible": False, "reason": "STOP_ATR_UNAVAILABLE", "weighted_net_rr": None, "risk_plan": None}
         multiplier = float(getattr(Config, "MIN_STOP_ATR_MULTIPLIER", 0.75))
-        if candidate.get("strategy_id") == "smc":
+        if model_group(candidate.get("strategy_id"), candidate.get("model_id")) == "smc":
             multiplier = max(multiplier, float(Config.SMC_MIN_STOP_ATR_MULTIPLIER))
         minimum_stop = atr * multiplier
         distance = abs(entry - stop)
@@ -208,7 +205,7 @@ def _finalize_candidate_geometry(
     if structural_stop is None:
         return "STOP_BELOW_ATR_FLOOR" if invalidation else "NO_CONFIRMED_STOP_INVALIDATION"
 
-    if candidate.get("strategy_id") == "mean_reversion" and candidate.get("rejection_extreme") is not None:
+    if model_group(candidate.get("strategy_id"), candidate.get("model_id")) == "mean_reversion" and candidate.get("rejection_extreme") is not None:
         wick = candidate["rejection_extreme"]
         if direction == "LONG":
             structural_stop = min(structural_stop, wick - buffer)
@@ -854,10 +851,11 @@ def _strategy_data_usage(strategy_id, data, smc_result=None):
     }
 
 
-class SevenStrategyLab:
-    """Run five independent setup generators with two evidence specialists."""
+class SMCModelLab:
+    """Run SMC model generators with two evidence specialists."""
 
-    def __init__(self, decision_engine=None):
+    def __init__(self, decision_engine=None, *, observe_models=collect_model_evidence):
+        self.observe_models = observe_models
         # The main engine injects its one decision authority. Standalone use
         # remains supported for strategy-lab tests and research tooling.
         self.decision_engine = decision_engine or DecisionEngine()
@@ -869,7 +867,7 @@ class SevenStrategyLab:
 
     @analysis_scope
     def analyze(self, data, smc_result=None, performance_by_strategy=None, *, market_preflight=None):
-        """Run five independent setup generators, one shared filter, one selector."""
+        """Run SMC model generators, one shared filter, one selector."""
         ensure_trace(data)
         if not isinstance(data.get("shared_market_evidence"), dict):
             from shared.market_data_services import build_shared_market_evidence
@@ -897,8 +895,8 @@ class SevenStrategyLab:
             "smc": lambda: _smc_candidate(smc_result, data),
         }
 
-        if set(evaluators) != TRADE_STRATEGY_IDS:
-            raise RuntimeError("Trade generator registry does not match the five approved strategies.")
+        if set(evaluators) != set(SMC_MODEL_LABELS):
+            raise RuntimeError("Trade generator registry does not match the approved SMC models.")
 
         # Evidence-only specialists never return trade candidates.
         from shared.specialist_metrics import analyze_relative_strength, analyze_liquidation_pressure
@@ -912,7 +910,9 @@ class SevenStrategyLab:
             evidence["role"] = "SHARED_SPECIALIST"
             evidence["setup_generation"] = False
             evidence["data_usage"] = _strategy_data_usage(specialist_id, data, smc_result)
-        data = dict(data, shared_specialist_evidence=specialist_evidence)
+        model_evidence = self.observe_models(data, smc_result)
+        shared_models = MappingProxyType({key: MappingProxyType(record) for key, record in model_evidence.items()})
+        data = dict(data, shared_specialist_evidence=specialist_evidence, model_evidence=shared_models)
 
         # Stage 1: each strategy only creates its own setup. No common risk,
         # edge, ranking, fee, or portfolio gate runs in these evaluators.
@@ -934,7 +934,7 @@ class SevenStrategyLab:
                         else "NO_SETUP"
                     )
                     results.append({
-                        "strategy_id": strategy_id,
+                        "strategy_id": "smc", "model_id": strategy_id,
                         "strategy": STRATEGY_NAMES[strategy_id],
                         "status": status,
                         "reason": reason,
@@ -960,7 +960,8 @@ class SevenStrategyLab:
                     key: {field: value for field, value in evidence.items() if field != "data_usage"}
                     for key, evidence in specialist_evidence.items()
                 }
-                candidate["strategy_id"] = strategy_id
+                candidate["strategy_id"] = "smc"
+                candidate["model_id"] = strategy_id
                 candidate["strategy"] = STRATEGY_NAMES[strategy_id]
                 candidate["status"] = "RAW_SETUP"
                 # Gözlemlenebilirlik: adayın kurulum kimliği (aynı analizde benzersiz).
@@ -982,7 +983,7 @@ class SevenStrategyLab:
                 )
             except Exception as exc:
                 results.append({
-                    "strategy_id": strategy_id,
+                    "strategy_id": "smc", "model_id": strategy_id,
                     "strategy": STRATEGY_NAMES[strategy_id],
                     "status": "ERROR",
                     "reason": f"{type(exc).__name__}: {exc}",
@@ -1020,7 +1021,7 @@ class SevenStrategyLab:
                 item["data_usage"] = _strategy_data_usage("smc", data, smc_result)
                 generated.append(item)
 
-        # Stage 2: the only shared eligibility gate. All five strategies
+        # Stage 2: the only shared eligibility gate. All SMC models
         # arrive here under identical rules. It owns geometry, stop-risk,
         # execution friction, and minimum net-RR checks.
         def _record_common_filter(candidate, filter_result, reason=None):
@@ -1050,7 +1051,7 @@ class SevenStrategyLab:
         session_events = set()
         native_smc = {}
         for candidate in generated:
-            # All five strategies share one structural geometry filter.
+            # All SMC models share one structural geometry filter.
             # Raw candidates must have valid entry/stop/three targets after
             # applying confirmed swing invalidation and opposing liquidity targets.
             if not all(
@@ -1090,8 +1091,9 @@ class SevenStrategyLab:
                 _record_common_filter(candidate, "REJECTED", "INVALID_OR_INCONSISTENT_SETUP_GEOMETRY")
                 continue
             model_id = candidate.get("model_id")
+            is_killzone = model_id in KILLZONE_MODEL_NAMES
             poi = candidate.get("killzone_poi")
-            if model_id and (not poi or not poi[0] <= entry <= poi[1]):
+            if is_killzone and (not poi or not poi[0] <= entry <= poi[1]):
                 candidate.update(status="BLOCKED_COMMON_FILTER", rejection_stage="COMMON_FILTER",
                                  rejection_reasons=["KILLZONE_ENTRY_OUTSIDE_TICK_ALIGNED_POI"])
                 _record_common_filter(candidate, "REJECTED", "KILLZONE_ENTRY_OUTSIDE_TICK_ALIGNED_POI")
@@ -1104,7 +1106,7 @@ class SevenStrategyLab:
             current_price = _current_price(data)
             # Preserve observable regime and proximity evidence for ranking.
             # These are heuristic context features, not win probabilities.
-            candidate["regime_fit"] = _regime_fit(candidate.get("strategy_id"), regime)
+            candidate["regime_fit"] = _regime_fit(model_group(candidate.get("strategy_id"), model_id), regime)
             execution_rejection = None
             if entry_type not in {"MARKET", "LIMIT"}:
                 execution_rejection = "UNSUPPORTED_ENTRY_TYPE"
@@ -1164,13 +1166,13 @@ class SevenStrategyLab:
             candidate["entry_type"] = entry_type
             geometry = (direction, entry, stop)
             session_event = (direction, (candidate.get("killzone") or {}).get("level_id"))
-            if model_id and (geometry in smc_geometries or session_event in session_events):
+            if is_killzone and (geometry in smc_geometries or session_event in session_events):
                 candidate.update(status="BLOCKED_COMMON_FILTER", rejection_stage="COMMON_FILTER",
                                  rejection_reasons=["KILLZONE_DUPLICATE_OPPORTUNITY"])
                 _record_common_filter(candidate, "REJECTED", "KILLZONE_DUPLICATE_OPPORTUNITY")
                 continue
             if candidate["strategy_id"] == "smc":
-                if model_id:
+                if is_killzone:
                     smc_geometries.add(geometry)
                     session_events.add(session_event)
                     duplicate = native_smc.pop(geometry, None)
@@ -1178,9 +1180,10 @@ class SevenStrategyLab:
                         eligible.remove(duplicate)
                         duplicate.update(status="FILTERED_NOT_SELECTED", rejection_stage="SINGLE_DECISION",
                                          rejection_reasons=["KILLZONE_DUPLICATE_NATIVE_PLAN"])
-                else:
+                elif model_id == "smc":
                     native_smc[geometry] = candidate
             candidate["status"] = "FILTERED_SETUP"
+            candidate["model_context"] = assess_model_context(model_evidence, model_id, direction)
             eligible.append(candidate)
             _record_common_filter(candidate, "PASSED")
 
@@ -1209,7 +1212,7 @@ class SevenStrategyLab:
             "BLOCKED_COMMON_FILTER": 1,
         }
         if alternatives:
-            smc_index = next(i for i, item in enumerate(results) if item["strategy_id"] == "smc")
+            smc_index = next(i for i, item in enumerate(results) if item.get("model_id") == "smc")
             results[smc_index] = max(
                 [results[smc_index], *alternatives],
                 key=lambda item: status_rank.get(item["status"], 0),
@@ -1225,7 +1228,7 @@ class SevenStrategyLab:
             if stage:
                 rejection_stage_counts[stage] = rejection_stage_counts.get(stage, 0) + 1
             diagnostic_rows.append({
-                "strategy_id": item["strategy_id"],
+                "strategy_id": item["strategy_id"], "model_id": item.get("model_id"),
                 "status": status,
                 "direction": item.get("direction"),
                 "entry_type": item.get("entry_type"),
@@ -1272,7 +1275,7 @@ class SevenStrategyLab:
             status = item.get("status")
             usage = item.get("data_usage") or {}
             row = {
-                "strategy_id": item["strategy_id"],
+                "strategy_id": item["strategy_id"], "model_id": item.get("model_id"),
                 "strategy": item.get("strategy") or STRATEGY_NAMES[item["strategy_id"]],
                 "status": status,
                 "setup_produced": _setup_produced(status),
@@ -1298,25 +1301,27 @@ class SevenStrategyLab:
             data_usage.append(row)
 
         return {
-            "version": 3,
+            "version": 4,
             "symbol": data.get("symbol"),
             "trace_id": trace_id(data),
-            "pipeline": ["FIVE_INDEPENDENT_GENERATORS", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"],
+            "pipeline": ["SMC_MODEL_GENERATORS", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"],
             "diagnostics": {
-                "strategy_count": len(diagnostic_rows),
+                "strategy_count": 1,
+                "model_generator_count": len(diagnostic_rows),
                 "raw_setup_count": len(generated),
                 "common_filter_passed_count": len(eligible),
                 "specialist_count": len(specialist_evidence),
                 "candidate_count": len(generated),
                 "validated_candidate_count": len(eligible),
                 "selected_strategy_id": selected.get("strategy_id") if selected else None,
+                "selected_model_id": selected.get("model_id") if selected else None,
                 "status_counts": status_counts,
                 "rejection_stage_counts": rejection_stage_counts,
                 "strategies": diagnostic_rows,
                 "killzone_models": killzone_models,
                 "killzone_evaluations": model_evaluations,
                 "native_strategies": [
-                    {"strategy_id": item["strategy_id"], "status": item["status"],
+                    {"strategy_id": item["strategy_id"], "model_id": item.get("model_id"), "status": item["status"],
                      "reason": item.get("reason"), "rejection_reasons": list(item.get("rejection_reasons") or []),
                      "selected": item is selected}
                     for item in native_results
@@ -1324,6 +1329,7 @@ class SevenStrategyLab:
             },
             "regime": regime,
             "specialist_evidence": specialist_evidence,
+            "model_evidence": model_evidence,
             "strategies": results,
             "data_usage": data_usage,
             "candidate_count": len(generated),
@@ -1337,3 +1343,7 @@ class SevenStrategyLab:
                 "Historical strategy performance is observational and does not suppress setup generation."
             ),
         }
+
+
+# Historical entry point used by standalone research tools.
+SevenStrategyLab = SMCModelLab

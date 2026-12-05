@@ -1,6 +1,6 @@
 # Atlas
 
-Atlas, Gate.io USDT perpetual piyasalarını terminal üzerinden analiz eder. Beş işlem stratejisi (Trend Pullback, Volatility Breakout, Mean Reversion, Order Flow Momentum, SMC) setup üretir. İki salt-okunur uzman (Relative Strength ve Liquidation Cascade) piyasa kanıtı sağlar, bağımsız işlem açmaz. Android UserLAnd/Ubuntu ve Linux üzerinde kullanılabilir.
+Atlas, Gate.io USDT perpetual piyasalarını terminal üzerinden analiz eder. SMC tek ana stratejidir. Native SMC, Killzone, Trend Pullback, Volatility Breakout, Mean Reversion ve Orderflow Momentum kendi kurallarıyla aday üretir. İki salt-okunur uzman (Relative Strength ve Liquidation Cascade) piyasa kanıtı sağlar, bağımsız işlem açmaz. Android UserLAnd/Ubuntu ve Linux üzerinde kullanılabilir.
 
 **Bu sürüm analiz aracıdır; otomatik al-sat yapmaz.** Borsaya emir veya pozisyon göndermez. Analiz için herkese açık piyasa verilerini kullanır. Gate.io public futures API anahtarı gerekmez.
 
@@ -57,7 +57,7 @@ Belirli bir sembolle doğrudan açmak için:
 
 ## VPS üzerinde sürekli canlı analiz servisi
 
-Sunucu servisi, terminal arayüzünü açmadan aynı `AtlasRuntime` ve `AtlasEngine` analiz hattını arka planda çalıştırır. Beş strateji, iki kanıt uzmanı ve tek karar mekanizması kullanılır. Gate.io USDT perpetual sözleşmeleri 24 saatlik USDT işlem hacmine göre sıralanır. Sunucuda varsayılan tarama 300 semboldür. `.env` içindeki `ATLAS_MAX_SYMBOLS` ile 1–300 arasında bir sınır seçilebilir. Daha küçük bir tarama sürüyorsa önce o döngü tamamlanır. Fırsat havuzu her 10 sonuçlanan sembolde güncellenir ve yayın işlem takibi işçisini uyandırır. Canlı işlem takibi ve geçmiş doğrulaması kendi işçilerinde sürer.
+Sunucu servisi, terminal arayüzünü açmadan aynı `AtlasRuntime` ve `AtlasEngine` analiz hattını arka planda çalıştırır. SMC modelleri, iki kanıt uzmanı ve tek karar mekanizması kullanılır. Gate.io USDT perpetual sözleşmeleri 24 saatlik USDT işlem hacmine göre sıralanır. Sunucuda varsayılan tarama 300 semboldür. `.env` içindeki `ATLAS_MAX_SYMBOLS` ile 1–300 arasında bir sınır seçilebilir. Daha küçük bir tarama sürüyorsa önce o döngü tamamlanır. Fırsat havuzu her 10 sonuçlanan sembolde güncellenir ve yayın işlem takibi işçisini uyandırır. Canlı işlem takibi ve geçmiş doğrulaması kendi işçilerinde sürer.
 
 ### Otomatik kurulum (önerilen)
 
@@ -102,7 +102,7 @@ journalctl --user -u atlas.service -n 100 --no-pager
 systemctl --user restart atlas.service
 ```
 
-Servis, beş stratejili işlem hattını ve iki kanıt uzmanını değiştirmez. VPS modunda eski otomatik Telegram sinyal bildirimi ve eski Telegram polling kapalı tutulur; yeni Telegram entegrasyonu yalnızca tanınan grup komutlarına cevap verir, kendi kendine sinyal göndermez. Otomatik emir gönderimi de kapalıdır.
+Servis, SMC işlem hattını ve iki kanıt uzmanını değiştirmez. VPS modunda eski otomatik Telegram sinyal bildirimi ve eski Telegram polling kapalı tutulur; yeni Telegram entegrasyonu yalnızca tanınan grup komutlarına cevap verir, kendi kendine sinyal göndermez. Otomatik emir gönderimi de kapalıdır.
 
 BotFather komut menüsü servis başlangıcında `setMyCommands` API'si ile otomatik yüklenir. Elle doğrulamak için:
 ```bash
@@ -170,7 +170,7 @@ Atlas açıldığında komut alanına sembol veya desteklenen komutlardan birini
 
 | Komut | İşlev |
 |---|---|
-| `BTC`, `ETH`, `SOL` | İlgili piyasayı 5 strateji + 2 uzmanla analiz eder; tek plan seçer |
+| `BTC`, `ETH`, `SOL` | İlgili piyasayı SMC modelleri ve iki uzmanla analiz eder; tek plan seçer |
 | `işlem ver` | Varsayılan taramayı çalıştırır ve uygun kurulum arar |
 | `50 analiz et` | 50 piyasayı tarar |
 | `100 analiz et` | 100 piyasayı tarar |
@@ -195,11 +195,11 @@ Tarama süresi piyasa sayısına ve internet bağlantısına göre değişir. Ge
 - WebSocket verisi yoksa Gate.io REST verisi kullanılabilir. Gate.io erişilemezse başka borsaya geçilmez; ilgili feed `UNAVAILABLE` kalır.
 - Absorption ve liquidity wall sonuçları kesin emir niyeti değildir: absorption bir çıkarım, wall ise iptal edilebilir görüntülenen derinliktir.
 
-## 5 işlem stratejisi + 2 kanıt uzmanı
+## SMC işlem modelleri + 2 kanıt uzmanı
 
-Tek coin analizinde ve Gate.io perpetual sözleşmelerinin 24 saatlik USDT işlem hacmine göre sıralandığı taramada yalnızca beş işlem stratejisi kendi ham planını üretir. Relative Strength ve Liquidation Cascade analiz kanıtı sağlar. Ortak filtre giriş yönünü, yapısal stop ve hedefleri, işlem maliyetlerini ve maliyet sonrası net RR eşiğini (varsayılan 2,0) kontrol eder. Hedefler fiyat adımına yuvarlandıktan sonra farklı seviyelerde kalmalıdır. Merkezi karar motoru uygun adayları önce rejim uyumuyla ağırlıklandırılan setup gücüne, eşitlikte net RR'a göre sıralar. SMC diğer dört işlem stratejisiyle aynı seçim aşamasına girer. `/motorlar` üretim sayaçlarını, `/istatistik` sık görülen eleme nedenlerini gösterir.
+Tek coin analizinde ve Gate.io perpetual sözleşmelerinin 24 saatlik USDT işlem hacmine göre sıralandığı taramada SMC modelleri kendi ham planlarını üretir. Relative Strength ve Liquidation Cascade analiz kanıtı sağlar. Ortak filtre giriş yönünü, yapısal stop ve hedefleri, işlem maliyetlerini ve maliyet sonrası net RR eşiğini (varsayılan 2,0) kontrol eder. Hedefler fiyat adımına yuvarlandıktan sonra farklı seviyelerde kalmalıdır. Merkezi karar motoru uygun adayları önce rejim uyumuyla ağırlıklandırılan setup gücüne, eşitlikte net RR'a göre sıralar. Killzone önceliği korunur. Güç ve net RR eşitse diğer modellerin yön desteği son eşitlik ölçütüdür. Her model setup üretmese de piyasa gözlemlerini aynı analizde paylaşır. `/motorlar` üretim sayaçlarını, `/istatistik` sık görülen eleme nedenlerini gösterir.
 
-**Önemli doğrulama sınırı:** SMC dışındaki dört işlem stratejisi deneysel aday üreticilerdir. Strateji replay'i kronolojik IS/OOS ayrımı ve 5 anchored walk-forward penceresi kullanır; maliyetler ve tarihsel funding verisi mevcut olduğunda aynı yürütme simülatöründen geçirilir. Bunlar gerçek borsa dolumu değildir. Eksik veya kısmi OI/funding verisi açıkça raporlanır; funding geçmişi tam kapsama sahip değilse --persist performans günlüğüne sonuç yazmaz. Order Flow Momentum yalnızca karar zamanından önce arşivlenmiş, taze order-book/trade örnekleri varsa tarihsel olarak ölçülebilir. Liquidation Cascade gerçek likidasyon akışı değil, OI/funding/işlem akışı proxy'sidir. Performans günlüğü aynı kod revizyonu, sembol ve rejim için IS/OOS sonuçlarını ayrı izler. Atlas emir göndermez.
+**Önemli doğrulama sınırı:** SMC altındaki dört deneysel model deneysel aday üreticilerdir. Strateji replay'i kronolojik IS/OOS ayrımı ve 5 anchored walk-forward penceresi kullanır; maliyetler ve tarihsel funding verisi mevcut olduğunda aynı yürütme simülatöründen geçirilir. Bunlar gerçek borsa dolumu değildir. Eksik veya kısmi OI/funding verisi açıkça raporlanır; funding geçmişi tam kapsama sahip değilse --persist performans günlüğüne sonuç yazmaz. Order Flow Momentum yalnızca karar zamanından önce arşivlenmiş, taze order-book/trade örnekleri varsa tarihsel olarak ölçülebilir. Liquidation Cascade gerçek likidasyon akışı değil, OI/funding/işlem akışı proxy'sidir. Performans günlüğü aynı kod revizyonu, sembol ve rejim için IS/OOS sonuçlarını ayrı izler. Atlas emir göndermez.
 
 ## Backtest
 
@@ -225,9 +225,9 @@ Walk-forward raporunda parametreler değiştirilmez. Eski parçalar eğitim/IS, 
 
 Backtest geçmiş veriyi simüle eder; gerçek piyasa dolumunu veya gelecekteki performansı garanti etmez.
 
-## 5 strateji backtesti
+## SMC model backtesti
 
-Beş işlem üreticisini ayrı ayrı tarihsel replay ile ölçmek için:
+İşlem modellerini ayrı ayrı tarihsel replay ile ölçmek için:
 
 ```bash
 python3 strategy_backtest.py --symbol BTC/USDT:USDT --days 30 --max-holding-bars 32 --limit-expiry-bars 8
@@ -297,7 +297,7 @@ Backtest ve motor ablation raporları gerçek zamanlı forward test yerine geçm
 
 ## Tarihsel doğrulama, funding ve mikro yapı arşivi
 
-Beş işlem stratejisinin tarihsel karşılaştırması:
+SMC modellerinin tarihsel karşılaştırması:
 
 ```bash
 python3 strategy_backtest.py --symbol BTC/USDT:USDT --days 30
@@ -329,7 +329,7 @@ Komisyon, spread ve slippage hâlâ parametreli yürütme varsayımlarıdır; ge
 
 New York yerel saatine göre Asia, London, NY AM, London Close, NY Lunch ve NY PM
 seanslarını izleyen isteğe bağlı SMC genişletmesini açmak için `.env` içinde
-`ATLAS_KILLZONE_ENABLED=1` kullan. Varsayılan değer `0`. Beş strateji ve iki
+`ATLAS_KILLZONE_ENABLED=1` kullan. Varsayılan değer `0`. SMC modelleri ve iki
 kanıt uzmanı hafta sonu dahil gün boyunca çalışır. Seans dışında normal
 fırsatlar ve daha önce oluşmuş seans likiditeleri izlenir.
 

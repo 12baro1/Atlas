@@ -6,6 +6,7 @@ legacy simulation contract remains available for comparing prior reports.
 """
 from __future__ import annotations
 
+from strategy_catalog import KILLZONE_MODEL_NAMES, model_group
 import argparse
 from bisect import bisect_left
 import hashlib
@@ -347,7 +348,7 @@ def _replay_selected(candidate, history, index, *, max_bars, limit_expiry_bars, 
                                   limit_expiry_bars=limit_expiry_bars * 3,
                                   signal_candle=bars[index], execution_timeframe="5m",
                                   verified_limit=verified_limit, **costs)
-    if candidate.get("model_id"):
+    if candidate.get("model_id") in KILLZONE_MODEL_NAMES:
         return None
     future = bars[index + 1:index + 1 + max_bars + limit_expiry_bars]
     return simulate_candidate(candidate, future, max_bars=max_bars,
@@ -444,7 +445,7 @@ def _accumulate_pipeline_metrics(metrics_by_strategy, report):
     for row in rows:
         if not isinstance(row, dict):
             continue
-        strategy_id = row.get("strategy_id")
+        strategy_id = model_group(row.get("strategy_id"), row.get("model_id"))
         if strategy_id not in metrics_by_strategy:
             continue
         metrics = metrics_by_strategy[strategy_id]
@@ -559,7 +560,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         candidate = report.get("selected")
         if not isinstance(candidate, dict) or decision_ms <= active_until:
             continue
-        strategy_id = candidate["strategy_id"]
+        strategy_id = model_group(candidate["strategy_id"], candidate.get("model_id"))
         execution_diagnostics = {}
         outcome = _replay_selected(
             candidate, history, index, execution_diagnostics=execution_diagnostics,
@@ -578,7 +579,8 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         active_until = int(outcome["closed_at_ms"])
         record = {
             **outcome,
-            "strategy_id": strategy_id,
+            "strategy_id": "smc",
+            "model_id": candidate.get("model_id") or strategy_id,
             "symbol": symbol,
             "split": split,
             "signal_time_ms": decision_ms,
@@ -588,7 +590,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         if persistence_enabled and split != "purged":
             trade_id = f"{run_id}|{strategy_id}|{fill_time}"
             journal.record_outcome(
-                strategy_id=strategy_id,
+                strategy_id=record["strategy_id"], model_id=record["model_id"],
                 trade_id=trade_id,
                 run_id=run_id,
                 run_created_at_ms=run_created_at_ms,
@@ -834,7 +836,7 @@ def main():
         persist_outcomes=args.persist,
     )
     print(
-        f"5 STRATEJİ BACKTEST | {report['symbol']} | istenen={report['days']} gün | "
+        f"SMC MODELLERİ BACKTEST | {report['symbol']} | istenen={report['days']} gün | "
         f"gerçekleşen={report['effective_days']} gün | analiz={report['analysis_calls']}"
     )
     print("İLK SL: TP almadan stop | TP+SL: kısmi TP sonrası stop")

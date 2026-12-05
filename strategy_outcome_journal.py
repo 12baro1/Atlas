@@ -11,12 +11,12 @@ import math
 import os
 import threading
 from collections import defaultdict
-from strategy_catalog import TRADE_STRATEGY_IDS
+from strategy_catalog import KILLZONE_MODEL_NAMES, SMC_MODEL_LABELS, setup_group
 
 
 # Legacy specialist outcomes may remain in old JSONL files, but they must
 # never enter the live performance gate or be written as new trade outcomes.
-VALID_STRATEGIES = TRADE_STRATEGY_IDS
+VALID_STRATEGIES = SMC_MODEL_LABELS
 
 
 class StrategyOutcomeJournal:
@@ -45,7 +45,7 @@ class StrategyOutcomeJournal:
 
     def record_outcome(self, *, strategy_id, trade_id, run_id, run_created_at_ms, split, net_r, gross_r, cost_r,
                        cost_model_id, closed_at_ms, costs_included, symbol="UNKNOWN", source_revision="unknown",
-                       regime="UNKNOWN", funding_pnl_r=0.0, exit_reason=None):
+                       regime="UNKNOWN", funding_pnl_r=0.0, exit_reason=None, model_id=None):
         strategy = str(strategy_id or "").strip()
         identifier = str(trade_id or "").strip()
         replay_id = str(run_id or "").strip()
@@ -61,19 +61,23 @@ class StrategyOutcomeJournal:
             return {"accepted": False, "reason": "invalid_numeric_outcome"}
         if strategy not in VALID_STRATEGIES or not identifier or not replay_id or sample not in {"is", "oos"}:
             return {"accepted": False, "reason": "invalid_strategy_trade_or_split"}
-        model_id = str(cost_model_id or "").strip()
+        model_id = model_id or strategy
+        if model_id not in SMC_MODEL_LABELS and model_id not in KILLZONE_MODEL_NAMES:
+            return {"accepted": False, "reason": "invalid_model"}
+        cost_model_id = str(cost_model_id or "").strip()
         if (
             not all(math.isfinite(value) for value in (result_r, gross_result_r, cost_result_r, funding_result_r))
             or closed_at <= 0
             or run_created <= 0
             or costs_included is not True
-            or not model_id
+            or not cost_model_id
             or abs(result_r - (gross_result_r - cost_result_r)) > 1e-5
         ):
             return {"accepted": False, "reason": "outcome_requires_reconciled_gross_cost_net_r_and_cost_model"}
 
         record = {
-            "strategy_id": strategy,
+            "strategy_id": "smc",
+            "model_id": model_id,
             "trade_id": identifier,
             "run_id": replay_id,
             "run_created_at_ms": run_created,
@@ -83,7 +87,7 @@ class StrategyOutcomeJournal:
             "cost_r": round(cost_result_r, 8),
             "trading_cost_r": round(cost_result_r + funding_result_r, 8),
             "funding_pnl_r": round(funding_result_r, 8),
-            "cost_model_id": model_id,
+            "cost_model_id": cost_model_id,
             "closed_at_ms": closed_at,
             "costs_included": True,
             "symbol": str(symbol or "UNKNOWN"),
@@ -129,7 +133,8 @@ class StrategyOutcomeJournal:
         root = os.path.dirname(os.path.abspath(__file__))
         digest = hashlib.sha256()
         for filename in (
-            "strategy_lab.py", "strategy_performance.py",
+            "strategy_lab.py", "strategy_performance.py", "decision_engine.py",
+            "strategies/smc/model_evidence.py", "strategy_catalog.py",
             "strategy_backtest.py", "strategy_outcome_journal.py",
             "historical_derivatives.py", "microstructure_archive.py",
             "sector_universe.py", "backtest.py",
@@ -170,7 +175,7 @@ class StrategyOutcomeJournal:
             if requested_run and str(item.get("run_id") or "") != requested_run:
                 continue
             split = item.get("split")
-            strategy = item.get("strategy_id")
+            strategy = setup_group(item)
             if split in {"is", "oos"} and strategy in VALID_STRATEGIES:
                 try:
                     value = float(item.get("net_r"))

@@ -113,7 +113,7 @@ def test_strategy_report_exposes_trace_id_and_five_data_usage_rows(engine):
         # Her satır jeneratör girdisi + paylaşılan kaynak durumunu taşır.
         assert isinstance(row["generator_inputs"], dict)
         assert isinstance(row["shared_source_status"], dict)
-    by_id = {row["strategy_id"]: row for row in rows}
+    by_id = {row["model_id"]: row for row in rows}
     # Trend yalnızca mum + güncel fiyat okur; mikroyapı girdisi hiç listelenmez.
     assert "orderbook" not in by_id["trend_pullback"]["generator_inputs"]
     # Orderflow orderbook okur; sentetik veride yok, açıkça raporlanır.

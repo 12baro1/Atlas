@@ -1,4 +1,5 @@
 """Shared raw setup contract used before common eligibility checks."""
+from strategy_catalog import SMC_MODEL_LABELS
 import math
 
 from config import Config
@@ -57,7 +58,8 @@ def _raw_candidate(direction, entry, stop, atr, source, strength, entry_type="MA
         return None
     return {
         "status": "RAW_SETUP",
-        "strategy_id": source,
+        "strategy_id": "smc" if source in SMC_MODEL_LABELS else source,
+        "model_id": source,
         "strategy": STRATEGY_NAMES[source],
         "direction": direction,
         "entry_type": str(entry_type or "MARKET").upper(),

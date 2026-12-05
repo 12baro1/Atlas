@@ -18,7 +18,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS
+from strategy_catalog import SMC_MODEL_LABELS, SPECIALIST_LABELS
 from data_engine import exchange
 from universe_engine import select_symbols
 from utils.signal_card import build_signal_card, build_selected_strategy_card, format_card_text
@@ -345,13 +345,13 @@ class AtlasTUIApp(App):
             else "[bright_cyan]● DONE[/bright_cyan]" if state == "DONE"
             else "[dim]○ IDLE[/dim]"
         )
-        for name in TRADE_STRATEGY_LABELS.values():
+        for name in SMC_MODEL_LABELS.values():
             table.add_row(name, cycle_label)
         for name in SPECIALIST_LABELS.values():
             table.add_row(name + " [dim](evidence)[/dim]", "[dim]◇ READ ONLY[/dim]")
         return Panel(
             table,
-            title="[bold bright_green]5 SETUP ENGINES + 2 SPECIALISTS[/bold bright_green]",
+            title="[bold bright_green]SMC MODELS + 2 SPECIALISTS[/bold bright_green]",
             subtitle="LED = overall analysis cycle, not individual motor execution",
             border_style="green", box=box.ROUNDED,
         )
@@ -734,7 +734,7 @@ class AtlasTUIApp(App):
         regime = report.get("regime") or {}
         trace = result.get("trace_id") or report.get("trace_id")
         lines = [
-            f"5 STRATEJİ + 2 UZMAN ANALİZİ | {result.get('symbol') or outcome.get('symbol') or 'UNKNOWN'}",
+            f"SMC MODELLERİ + 2 UZMAN ANALİZİ | {result.get('symbol') or outcome.get('symbol') or 'UNKNOWN'}",
             f"Trace: {trace or 'yok'}",
             f"Piyasa rejimi: {regime.get('label', 'UNKNOWN')} | Yön: {regime.get('trend', 'NEUTRAL')}",
             "",

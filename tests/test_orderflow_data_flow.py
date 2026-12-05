@@ -126,7 +126,7 @@ def test_orderflow_reaches_strategy_through_shared_evidence(monkeypatch):
     })
 
     report = SevenStrategyLab().analyze(data)
-    of_row = next(r for r in report["strategies"] if r["strategy_id"] == "orderflow_momentum")
+    of_row = next(r for r in report["strategies"] if r["model_id"] == "orderflow_momentum")
 
     # Order flow data must reach the strategy with FRESH states.
     assert received["book_state"] == "FRESH"
@@ -135,8 +135,8 @@ def test_orderflow_reaches_strategy_through_shared_evidence(monkeypatch):
     assert received["cvd_direction"] is not None
 
     # Strategy reports measurable data usage (not silently dropped).
-    assert of_row["strategy_id"] == "orderflow_momentum"
-    usage = next(u for u in report["data_usage"] if u["strategy_id"] == "orderflow_momentum")
+    assert of_row["model_id"] == "orderflow_momentum"
+    usage = next(u for u in report["data_usage"] if u["model_id"] == "orderflow_momentum")
     assert usage["setup_produced"] is False  # spy returned None
     assert usage["common_filter_result"] == "NOT_REACHED"
 
@@ -307,7 +307,7 @@ def test_orderflow_specialists_are_optional_and_cannot_veto_native_setup(monkeyp
     plan = of_module.generate(data)
 
     assert plan is not None, "native Orderflow rules must not require specialist approval"
-    assert plan["strategy_id"] == "orderflow_momentum"
+    assert (plan["strategy_id"], plan["model_id"]) == ("smc", "orderflow_momentum")
     assert plan["direction"] == "LONG"
     assert plan["specialist_evidence_count"] == 1
     assert plan["specialist_evidence"][0]["motor"] == "institutional"

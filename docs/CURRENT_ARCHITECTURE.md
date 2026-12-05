@@ -1,4 +1,4 @@
-# Atlas — Current Live Architecture (November 2026)
+# Atlas — Current Live Architecture (December 2026)
 
 This document describes the **current** live processing contract, not the
 historical seven-trade-strategy research design. Older audit reports and
@@ -10,12 +10,12 @@ historical seven-trade-strategy research design. Older audit reports and
 Gate.io public market feeds / synchronized candle + L2/trade/OI/funding inputs
   -> data_engine + shared market/structure/microstructure analysis
   -> AtlasMainEngine specialist motor evidence (read-only)
-  -> SevenStrategyLab (legacy class name, FIVE live generators)
+  -> SMCModelLab (SevenStrategyLab compatibility alias)
       ├─ trend_pullback
       ├─ volatility_breakout
       ├─ mean_reversion
       ├─ orderflow_momentum
-      └─ smc (its own submotors remain inside SMC)
+      └─ smc (native SMC and optional Killzone models)
       + relative_strength specialist (evidence only)
       + liquidation_cascade specialist (OI/funding proxy; evidence only)
   -> one common eligibility/risk/cost filter
@@ -25,9 +25,11 @@ Gate.io public market feeds / synchronized candle + L2/trade/OI/funding inputs
   -> TP/SL/invalidation/change notifications and history
 ```
 
+The observation phase records model evidence in AtlasMainEngine before any model is evaluated. Each generator reads the same snapshot. The report carries model observations even when all generators abstain. Peer agreement is a single tie-break after Killzone priority, native strength × regime fit, and net RR. It never changes eligibility or risk geometry. Historical pool and journal records resolve to their original generator using the legacy strategy ID when the model ID is absent.
+
 ## Invariants
 
-- Exactly five trade-generating strategy IDs, defined in
+- One live trade strategy ID, `smc`,, defined in
   `strategy_catalog.TRADE_STRATEGY_LABELS`.
 - `relative_strength` and `liquidation_cascade` are analysis specialists,
   defined in `strategy_catalog.SPECIALIST_LABELS`. They cannot generate
@@ -40,7 +42,7 @@ Gate.io public market feeds / synchronized candle + L2/trade/OI/funding inputs
 - SMC's structural submotors are SMC-owned; shared specialists never
   independently decide trades.
 - Telegram `/motorlar`, `/istatistik` and terminal TUI must distinguish
-  **five trade strategies** from **two evidence specialists**.
+  **SMC trade models** from **two evidence specialists**.
 - `/islemler` contains only user-requested follow-ups. Automatic pool
   publication may update an existing waiting trade but does not automatically
   enroll a new trade; terminal history stays separate.
@@ -74,7 +76,7 @@ request. A model-specific 15M opportunity can request Gate.io 5M candles once
 per analysis through the lazy data loader. The cache retains up to 24 series
 of 96 closed bars and refreshes at 5M boundaries. The optional request has a
 3-second timeout and one attempt. A missing feed leaves native analysis available. `SessionFilter` reads the same clock context and confluence applies
-the active clock at most once. The five native strategies keep their
+the active clock at most once. The five base generators keep their
 eligibility rules. Inactive sessions, weekends, missing session candles
 and a disabled flag introduce no entry gate or confidence penalty.
 
@@ -162,8 +164,8 @@ decision sampling, and `strategy_backtest.py` for transaction simulation,
 chronological IS/OOS and anchored walk-forward metrics. It makes no
 live API requests or journal writes.
 
-Gate.io cached BTC and BNB (22–27 November 2026 UTC) and TUT (14–21
-November 2026 UTC) were sampled at 24 decision closes per symbol per
+Gate.io cached BTC and BNB (22–27 December 2026 UTC) and TUT (14–21
+December 2026 UTC) were sampled at 24 decision closes per symbol per
 mode. Both modes selected one setup, a native BNB NY Lunch trade. Both
 closed that trade in IS for −1.4316R net with 0% win rate, profit
 factor 0.0000 and 1.4316R maximum drawdown. The trade appeared in the
@@ -190,7 +192,7 @@ coverage does not validate profitability, live timing, or load on a
 results even when a Killzone candidate represents the public SMC row.
 `killzone_evaluations` includes all eight enabled models, their time-window
 availability, opportunity counts and zero-production reasons. Neither field
-changes selection, scoring or the five-strategy contract.
+changes selection, scoring or the single-strategy contract.
 
 Continuation and Sweep & Reclaim can confirm a partially retested 5M OB.
 An OB touch is required evidence for these models, not automatic invalidation.

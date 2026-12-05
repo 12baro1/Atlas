@@ -16,7 +16,7 @@ def test_lab_reports_five_trade_strategies_and_two_specialists():
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "15m": [], "1h": [], "4h": []})
 
     assert len(report["strategies"]) == 5
-    assert {item["strategy_id"] for item in report["strategies"]} == {
+    assert {item["model_id"] for item in report["strategies"]} == {
         "trend_pullback", "volatility_breakout", "mean_reversion",
         "orderflow_momentum", "smc",
     }
@@ -43,7 +43,7 @@ def test_lab_isolates_strategy_errors_and_keeps_full_registry(monkeypatch):
     monkeypatch.setattr(strategy_lab, "_trend_pullback", lambda data: (_ for _ in ()).throw(RuntimeError("boom")))
     report = SevenStrategyLab().analyze({"symbol": "ETH/USDT:USDT"})
 
-    trend = next(item for item in report["strategies"] if item["strategy_id"] == "trend_pullback")
+    trend = next(item for item in report["strategies"] if item["model_id"] == "trend_pullback")
     assert trend["status"] == "ERROR"
     assert len(report["strategies"]) == 5
 
@@ -66,7 +66,7 @@ def test_smc_is_kept_as_independent_trade_strategy(monkeypatch):
     })
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"}, smc_result={"unchanged": True})
 
-    smc = next(item for item in report["strategies"] if item["strategy_id"] == "smc")
+    smc = next(item for item in report["strategies"] if item["model_id"] == "smc")
     assert smc["status"] == "SELECTED"
     assert smc["entry"] == 100.0
     assert smc["experimental"] is False
@@ -101,7 +101,7 @@ def test_selector_returns_one_original_candidate_without_mixing_levels(monkeypat
         {"symbol": "ETH/USDT:USDT"}, performance_by_strategy=validated
     )
 
-    assert report["selected"]["strategy_id"] == "trend_pullback"
+    assert report["selected"]["model_id"] == "trend_pullback"
     assert report["selected"]["entry"] == 200.0
     assert report["selected"]["stop_loss"] == 204.0
     assert report["selected"]["tp1"] == 192.0
@@ -144,11 +144,11 @@ def test_experimental_candidate_is_not_selected_without_validated_performance(mo
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
 
     assert report["candidate_count"] == 1
-    assert report["selected"]["strategy_id"] == "trend_pullback"
+    assert report["selected"]["model_id"] == "trend_pullback"
     assert report["validated_candidate_count"] == 1
-    trend = next(item for item in report["strategies"] if item["strategy_id"] == "trend_pullback")
+    trend = next(item for item in report["strategies"] if item["model_id"] == "trend_pullback")
     assert trend["status"] == "SELECTED"
-    assert report["diagnostics"]["selected_strategy_id"] == "trend_pullback"
+    assert report["diagnostics"]["selected_model_id"] == "trend_pullback"
 
 
 
@@ -223,7 +223,7 @@ def test_diagnostics_report_every_strategy_and_status_counts():
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "15m": [], "1h": [], "4h": []})
 
     diagnostics = report["diagnostics"]
-    assert diagnostics["strategy_count"] == 5
+    assert diagnostics["strategy_count"] == 1
     assert diagnostics["candidate_count"] == 0
     assert diagnostics["validated_candidate_count"] == 0
     assert diagnostics["selected_strategy_id"] is None
@@ -232,7 +232,7 @@ def test_diagnostics_report_every_strategy_and_status_counts():
         "INSUFFICIENT_HISTORY": 3,
         "MISSING_DATA": 2,
     }
-    by_id = {item["strategy_id"]: item for item in report["strategies"]}
+    by_id = {item["model_id"]: item for item in report["strategies"]}
     assert report["specialist_evidence"]["liquidation_cascade"]["setup_generation"] is False
     assert "orderbook" in by_id["orderflow_momentum"]["reason"]
     assert report["specialist_evidence"]["relative_strength"]["setup_generation"] is False
@@ -255,7 +255,7 @@ def test_risk_rejection_is_visible_in_strategy_diagnostics(monkeypatch):
     })
 
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
-    trend = next(item for item in report["strategies"] if item["strategy_id"] == "trend_pullback")
+    trend = next(item for item in report["strategies"] if item["model_id"] == "trend_pullback")
 
     assert trend["status"] == "BLOCKED_COMMON_FILTER"
     assert trend["rejection_stage"] == "COMMON_FILTER"
@@ -315,14 +315,14 @@ def test_execution_distance_gate_is_shared_and_preserves_far_limit_plans(monkeyp
                       "weighted_net_rr": 2.5, "weighted_rr": 2.7},
     })
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "current_price": 107.0})
-    trend = next(item for item in report["strategies"] if item["strategy_id"] == "trend_pullback")
+    trend = next(item for item in report["strategies"] if item["model_id"] == "trend_pullback")
     assert trend["status"] == "BLOCKED_COMMON_FILTER"
     assert trend["rejection_reasons"] == ["MARKET_ENTRY_TOO_FAR"]
 
     limit_plan = dict(market_plan, entry_type="LIMIT")
     monkeypatch.setattr(strategy_lab, "_trend_pullback", lambda data: dict(limit_plan))
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "current_price": 107.0})
-    trend = next(item for item in report["strategies"] if item["strategy_id"] == "trend_pullback")
+    trend = next(item for item in report["strategies"] if item["model_id"] == "trend_pullback")
     assert trend["status"] == "SELECTED"
     assert trend["entry_type"] == "LIMIT"
 
@@ -342,7 +342,7 @@ def test_diagnostics_distinguish_missing_live_inputs_from_pattern_mismatch():
         "orderbook": None,
         "correlation_universe": {},
     })
-    by_id = {item["strategy_id"]: item for item in report["strategies"]}
+    by_id = {item["model_id"]: item for item in report["strategies"]}
 
     assert report["specialist_evidence"]["liquidation_cascade"]["state"] == "UNAVAILABLE"
     assert report["specialist_evidence"]["liquidation_cascade"]["setup_generation"] is False
@@ -562,8 +562,8 @@ def test_seven_strategy_selector_uses_injected_decision_engine_once(monkeypatch)
 
     assert len(decision_engine.calls) == 1
     assert len(decision_engine.calls[0]) == 1
-    assert decision_engine.calls[0][0]["strategy_id"] == "trend_pullback"
-    assert report["selected"]["strategy_id"] == "trend_pullback"
+    assert decision_engine.calls[0][0]["model_id"] == "trend_pullback"
+    assert report["selected"]["model_id"] == "trend_pullback"
 
 
 def test_decision_engine_selects_only_common_filter_passed_candidates():
@@ -599,7 +599,7 @@ def test_each_strategy_reports_its_own_market_input_availability():
         "funding_rate_timestamps_ms": [1_700_000_000_000],
         "snapshot_timestamp_ms": 1_700_000_000_000,
     })
-    by_id = {item["strategy_id"]: item for item in report["strategies"]}
+    by_id = {item["model_id"]: item for item in report["strategies"]}
 
     assert by_id["trend_pullback"]["data_usage"]["generator_inputs"]["4h"] == "AVAILABLE"
     assert by_id["orderflow_momentum"]["data_usage"]["generator_inputs"]["orderbook"] == "UNAVAILABLE"
@@ -663,13 +663,13 @@ def test_strategy_native_setup_is_counted_before_common_geometry_rejection(monke
     })
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
 
-    trend = next(item for item in report["strategies"] if item["strategy_id"] == "trend_pullback")
+    trend = next(item for item in report["strategies"] if item["model_id"] == "trend_pullback")
     assert report["candidate_count"] == 1
     assert report["validated_candidate_count"] == 0
     assert trend["status"] == "BLOCKED_COMMON_FILTER"
     assert trend["rejection_stage"] == "COMMON_FILTER"
     assert trend["rejection_reasons"] == ["INVALID_OHLC_IN_STRUCTURE_DATA"]
-    usage = next(item for item in report["data_usage"] if item["strategy_id"] == "trend_pullback")
+    usage = next(item for item in report["data_usage"] if item["model_id"] == "trend_pullback")
     assert usage["setup_produced"] is True
     assert usage["common_filter_result"] == "REJECTED"
 
@@ -698,7 +698,7 @@ def test_common_filter_finalizes_raw_strategy_geometry_and_selects_complete_plan
         "symbol": "BTC/USDT:USDT", "current_price": 100.0, "15m": candles,
     })
     selected = report["selected"]
-    assert selected["strategy_id"] == "trend_pullback"
+    assert selected["model_id"] == "trend_pullback"
     assert selected["geometry_finalized_by"] == "COMMON_FILTER"
     assert selected["stop_loss"] < selected["entry"] < selected["tp1"] < selected["tp2"] < selected["tp3"]
     assert "initial_stop_loss" not in selected
@@ -726,7 +726,7 @@ def test_raw_geometry_chooses_nearest_confirmed_stop_that_meets_atr_floor(direct
 
     # A two-bar rejection can extend beyond the nearest confirmed pivot.
     wick = 97 if direction == "LONG" else 103
-    reversal = dict(raw, strategy_id="mean_reversion", rejection_extreme=wick)
+    reversal = dict(raw, strategy_id="smc", model_id="mean_reversion", rejection_extreme=wick)
     assert _finalize_candidate_geometry(reversal, [candles]) is None
     assert reversal["stop_loss"] == (96.95 if direction == "LONG" else 103.05)
     assert reversal["rr_tp1"] == round(10 / 3.05, 4)
@@ -776,7 +776,7 @@ def test_common_filter_rejects_targets_that_collapse_to_same_exchange_price(monk
     report = SevenStrategyLab().analyze({
         "symbol": "BTC/USDT:USDT", "current_price": 100.0, "tick_size": 1.0,
     })
-    trend = next(row for row in report["strategies"] if row["strategy_id"] == "trend_pullback")
+    trend = next(row for row in report["strategies"] if row["model_id"] == "trend_pullback")
     assert trend["status"] == "BLOCKED_COMMON_FILTER"
     assert trend["rejection_reasons"] == ["INVALID_OR_INCONSISTENT_SETUP_GEOMETRY"]
 
@@ -807,7 +807,7 @@ def test_common_filter_rejects_pending_limit_when_spot_has_reached_first_target(
     raw.update(stop_loss=100 - sign, tp1=100 + 2 * sign, tp2=100 + 4 * sign, tp3=100 + 6 * sign)
     monkeypatch.setattr(strategy_lab, "_trend_pullback", lambda data: dict(raw))
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT", "current_price": spot})
-    trend = next(row for row in report["strategies"] if row["strategy_id"] == "trend_pullback")
+    trend = next(row for row in report["strategies"] if row["model_id"] == "trend_pullback")
     assert trend["status"] == "BLOCKED_COMMON_FILTER"
     assert trend["rejection_reasons"] == ["TP1_ALREADY_REACHED"]
 
@@ -851,16 +851,16 @@ def test_market_preflight_rejects_top_candidate_before_final_choice(monkeypatch)
     checked = []
 
     def preflight(candidate):
-        checked.append(candidate["strategy_id"])
+        checked.append(candidate["model_id"])
         return False, "MARKET_1M_HISTORY_GAP"
 
     result = SevenStrategyLab().analyze(
         {"symbol": "BTC/USDT:USDT", "current_price": 100.0}, market_preflight=preflight,
     )
     assert checked == ["trend_pullback"]
-    assert result["selected"]["strategy_id"] == "volatility_breakout"
+    assert result["selected"]["model_id"] == "volatility_breakout"
     assert result["diagnostics"]["common_filter_passed_count"] == 2
-    blocked = next(row for row in result["diagnostics"]["strategies"] if row["strategy_id"] == "trend_pullback")
+    blocked = next(row for row in result["diagnostics"]["strategies"] if row["model_id"] == "trend_pullback")
     assert blocked["status"] == "BLOCKED_ENTRY_PREFLIGHT"
     assert blocked["rejection_reasons"] == ["MARKET_1M_HISTORY_GAP"]
 
@@ -878,7 +878,7 @@ def test_shared_risk_uses_fresh_observed_spread_for_native_strategies(monkeypatc
         "current_price": 100.0,
         "shared_market_evidence": {"orderbook": {"state": evidence_state, "spread_pct": 2.0}},
     })
-    trend = next(row for row in report["strategies"] if row["strategy_id"] == "trend_pullback")
+    trend = next(row for row in report["strategies"] if row["model_id"] == "trend_pullback")
     assert (trend["status"] == "SELECTED") is passes
     if not passes:
         assert "cost" in trend["rejection_reasons"][0].lower()

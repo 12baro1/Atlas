@@ -101,11 +101,11 @@ def test_active_setup_does_not_block_fresh_five_strategy_analysis(engine):
 
     # Sonuç, eski aktif setup DEĞİL: taze analiz üretildi.
     assert result.get("analysis") is not None
-    assert result["decision"]["decision_authority"] == "FIVE_STRATEGY_SELECTOR"
+    assert result["decision"]["decision_authority"] == "SMC_MODEL_SELECTOR"
     assert result["decision"]["action"] == "EXECUTE"
     report = result["strategy_lab"]
     assert len(report["diagnostics"]["strategies"]) == 5
-    assert report["selected"]["strategy_id"] == "trend_pullback"
+    assert report["selected"]["model_id"] == "trend_pullback"
 
     # Aktif setup ayrı blokta korunur; yeni sonuçla değiştirilmez.
     active = result["active_setup"]

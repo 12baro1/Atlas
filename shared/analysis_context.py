@@ -13,21 +13,25 @@ import math
 _CURRENT_CONTEXT = ContextVar("atlas_analysis_context", default=None)
 
 
-def _key_part(value):
+def _key_part(value, references):
     if value is None or isinstance(value, (str, bytes, int, bool)):
         return value
     if isinstance(value, float):
         return ("float", value.hex()) if math.isfinite(value) else ("float", repr(value))
     if isinstance(value, (list, tuple)):
         if all(item is None or isinstance(item, (str, bytes, int, float, bool)) for item in value):
-            return (type(value).__name__, tuple(_key_part(item) for item in value))
+            # Tuple equality checks the complete numeric window. Reuse its immutable
+            # elements so overlapping RSI/Bollinger windows do not copy every float.
+            return (type(value).__name__, tuple(value))
         # Candle/model collections are stable for the duration of one analysis
         # call. Identity avoids walking thousands of bars just to form a cache key.
+        references[id(value)] = value
         return (type(value).__name__, id(value), len(value),
                 id(value[0]) if value else None, id(value[-1]) if value else None)
     if isinstance(value, dict):
-        return ("dict", tuple(sorted((str(key), _key_part(item)) for key, item in value.items())))
+        return ("dict", tuple(sorted((str(key), _key_part(item, references)) for key, item in value.items())))
     # Candle/model instances are treated as immutable during one analysis pass.
+    references[id(value)] = value
     return ("identity", id(value))
 
 
@@ -36,6 +40,7 @@ class AnalysisContext:
 
     def __init__(self):
         self._cache = {}
+        self._references = {}
         self._token = None
 
     def __enter__(self):
@@ -47,6 +52,7 @@ class AnalysisContext:
             _CURRENT_CONTEXT.reset(self._token)
             self._token = None
         self._cache.clear()
+        self._references.clear()
         return False
 
     def get_or_compute(self, key, compute):
@@ -68,7 +74,8 @@ def cached_analysis(function):
         if context is None:
             return function(*args, **kwargs)
         key = (function.__module__, function.__qualname__,
-               _key_part(args), _key_part(kwargs))
+               tuple(_key_part(arg, context._references) for arg in args),
+               _key_part(kwargs, context._references))
         return context.get_or_compute(key, lambda: function(*args, **kwargs))
     return wrapped
 

@@ -58,3 +58,19 @@ def test_shared_atr_is_reused_for_same_candle_snapshot():
         second = _atr(candles, period=14)
         assert second == first
         assert context.computation_count == computations_after_first
+
+
+def test_indicator_cache_keys_include_every_argument_and_numeric_window():
+    marker = object()
+    calls = []
+
+    @cached_analysis
+    def total(first, prices, last):
+        calls.append(tuple(prices))
+        return sum(prices)
+
+    with AnalysisContext():
+        for price in range(20):
+            assert total(marker, [price, 10], marker) == price + 10
+            assert total(marker, [price, 10], marker) == price + 10
+    assert len(calls) == 20

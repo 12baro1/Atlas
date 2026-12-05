@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from strategy_catalog import KILLZONE_MODEL_NAMES
 from collections import Counter
 import logging
 from pathlib import Path
@@ -406,7 +407,7 @@ class ScanService:
         now = int(time.time() * 1000)
         for row in observations:
             setup = row.get("setup") or {}
-            if setup.get("strategy_id") == "smc" and setup.get("model_id"):
+            if setup.get("strategy_id") == "smc" and setup.get("model_id") in KILLZONE_MODEL_NAMES:
                 return True
             if setup.get("entry_type") == "MARKET" and setup.get("created_at_ms"):
                 age = now - setup["created_at_ms"]

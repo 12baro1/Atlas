@@ -699,7 +699,7 @@ def test_pr219_jobs_without_staged_evidence_are_repaired_before_publication(tmp_
 def test_smc_without_h4_and_invalid_generators_are_not_structural_invalidation(monkeypatch):
     import strategy_lab
     report=strategy_lab.SevenStrategyLab().analyze({"symbol":BTC})
-    smc=next(row for row in report["strategies"] if row["strategy_id"]=="smc")
+    smc=next(row for row in report["strategies"] if row["model_id"]=="smc")
     assert smc["status"]=="MISSING_DATA"
     monkeypatch.setattr(strategy_lab,"_setup_diagnostic",lambda *args,**kwargs:"INVALID_DATA: ATR unavailable")
     report=strategy_lab.SevenStrategyLab().analyze({"symbol":BTC})

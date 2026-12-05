@@ -10,6 +10,7 @@ Three distinct pools:
 
 from __future__ import annotations
 
+from strategy_catalog import KILLZONE_MODEL_NAMES, model_group
 from contextlib import contextmanager
 from copy import deepcopy
 
@@ -133,6 +134,10 @@ class SetupCandidate:
     regime_fit: Optional[float] = None
     model_id: Optional[str] = None
     killzone: dict = field(default_factory=dict)
+
+    @property
+    def generator_id(self):
+        return model_group(self.strategy_id, self.model_id)
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -363,7 +368,7 @@ class OpportunityPool:
                         continue
                     for setup_id in self._by_symbol.get(symbol, ()):
                         old = self._validated.get(setup_id)
-                        if old and old.strategy_id in row.get("blocked_strategies", ()):
+                        if old and old.generator_id in row.get("blocked_strategies", ()):
                             old.requires_revalidation = True
                     for strategy in row["broken"]:
                         self.invalidate_strategy_setup(symbol, strategy, evidence=row)
@@ -491,7 +496,7 @@ class OpportunityPool:
                 # A new setup replaces only the previous setup from the SAME
                 # strategy. Independent strategies keep their own live setup
                 # until their own generator reports that its structure failed.
-                if existing.strategy_id != candidate.strategy_id:
+                if existing.generator_id != candidate.generator_id:
                     continue
                 self._remove_candidate(existing_id)
                 self._remove_validated(existing_id)
@@ -555,7 +560,7 @@ class OpportunityPool:
                 if not existing:
                     continue
                 # Exact match: same direction and strategy
-                if existing.direction == candidate.direction and existing.strategy_id == candidate.strategy_id:
+                if existing.direction == candidate.direction and existing.generator_id == candidate.generator_id:
                     return cid
         return None
     
@@ -756,7 +761,7 @@ class OpportunityPool:
             pools = (self._candidates, self._validated, self._active)
             for pool in pools:
                 for setup_id, candidate in list(pool.items()):
-                    if candidate.symbol != symbol or candidate.strategy_id != strategy_id:
+                    if candidate.symbol != symbol or candidate.generator_id != strategy_id:
                         continue
                     if evidence and "structure_close" in evidence:
                         from trade_journal import breached_setup_stop
@@ -780,7 +785,7 @@ class OpportunityPool:
         return removed
 
     def _fresh_validation(self, candidate, now_ms):
-        if candidate.model_id:
+        if candidate.model_id in KILLZONE_MODEL_NAMES:
             from config import Config
             if not Config.KILLZONE_ENABLED:
                 return False
@@ -891,7 +896,7 @@ class OpportunityPool:
 
                     # Historical performance is only a ranking adjustment
                     # after independent cost-adjusted IS/OOS validation.
-                    stats = performance.get(c.strategy_id) if isinstance(performance, dict) else None
+                    stats = performance.get(c.generator_id) if isinstance(performance, dict) else None
                     if isinstance(stats, dict):
                         edge = evaluate_strategy_edge(stats)
                         if edge.get("eligible"):
@@ -908,7 +913,7 @@ class OpportunityPool:
                     return score
 
                 candidates.sort(key=lambda c: (
-                    c.strategy_id == "smc" and bool(c.model_id), composite(c), str(c.symbol), str(c.setup_id),
+                    c.strategy_id == "smc" and c.model_id in KILLZONE_MODEL_NAMES, composite(c), str(c.symbol), str(c.setup_id),
                 ), reverse=True)
             else:
                 # Sort by net RR after costs desc, then confidence desc, then RR desc

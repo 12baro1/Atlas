@@ -114,6 +114,10 @@ class AtlasMainEngine:
         })
         return output
 
+    def observe_models(self, data, smc_result):
+        from strategies.smc.model_evidence import collect_model_evidence
+        return self.execute_motor("smc_model_evidence", "observe", collect_model_evidence, data, smc_result)
+
     def reset_evidence(self):
         self.evidence_pool = []
         self.motor_errors = []

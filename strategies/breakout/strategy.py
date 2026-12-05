@@ -33,7 +33,7 @@ def generate(data):
             bandwidths.append((band[2] - band[0]) / max(band[1], 1e-12))
     prior_band = _bollinger(closes[-21:-1])
     volatility_evidence = volatility_regime(candles)
-    breakout_evidence = breakout_acceptance(candles, 20)
+    breakout_evidence = (data.get("model_evidence") or {}).get("volatility_breakout") or breakout_acceptance(candles, 20)
     if not bandwidths or prior_band is None:
         return None
     prior_width = (prior_band[2] - prior_band[0]) / max(prior_band[1], 1e-12)
@@ -89,7 +89,7 @@ def generate(data):
                                     "candle_body_ratio": round(quality["body_ratio"], 3),
                                     "candle_range_atr": round(quality["range"] / atr, 3),
                                     "breakout_distance_atr": round(breakout_distance, 3),
-                                    "acceptance": breakout_evidence, "volatility_regime": volatility_evidence}
+                                    "acceptance": dict(breakout_evidence), "volatility_regime": volatility_evidence}
     if plan:
         attach_strategy_evidence(plan, specialist_evidence)
     return plan

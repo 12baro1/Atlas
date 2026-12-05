@@ -277,7 +277,7 @@ def build_selected_strategy_card(result):
             "tp_levels": [],
             "rr": None,
             "net_rr": None,
-            "reason": "Beş işlem stratejisi içinde seçilebilir, doğrulanmış bir işlem planı yok.",
+            "reason": "SMC işlem modelleri içinde seçilebilir, doğrulanmış bir işlem planı yok.",
             "critical_blocks": ["NO_SELECTED_STRATEGY_PLAN"],
             "strategy_diagnostics": [
                 {
@@ -403,6 +403,7 @@ def build_selected_strategy_card(result):
         "reason": None,
         "summary": "",
         "strategy_id": strategy_id,
+        "model_id": selected.get("model_id"),
         "strategy": selected.get("strategy") or strategy_id,
         "experimental": bool(selected.get("experimental")),
         "target_model": selected.get("target_model"),

@@ -16,6 +16,7 @@ Design (PR #173, requirement E):
 
 from __future__ import annotations
 
+from strategy_catalog import setup_group
 import json
 from contextlib import nullcontext
 import logging
@@ -287,7 +288,7 @@ class PoolStore:
                 for row in decisions:
                     symbol = row["symbol"]
                     if row.get("new_validation"):
-                        counter = "validations:" + row["setup"]["strategy_id"]
+                        counter = "validations:" + setup_group(row["setup"])
                         conn.execute("INSERT INTO pool_meta VALUES(?, '1') ON CONFLICT(key) "
                                      "DO UPDATE SET value=CAST(value AS INTEGER)+1", (counter,))
                     if row.get("version"):
@@ -329,7 +330,7 @@ class PoolStore:
             if not plan:
                 return
             previous = json.loads(plan[0])
-            if previous.get("strategy_id") not in row["broken"]:
+            if setup_group(previous) not in row["broken"]:
                 return
             if "structure_close" in row and not breached_setup_stop(
                     previous["direction"], previous.get("stop_loss"), previous.get("opened_at"), row):
@@ -360,12 +361,12 @@ class PoolStore:
                 if not row.get("setup"):
                     continue
                 changes = []
-                strategies = {row["setup"]["strategy_id"]}
+                strategies = {setup_group(row["setup"])}
                 selected = self.get_meta("selected:"+symbol)
                 if selected:
                     latest = json.loads(selected)
                     changes.append(latest)
-                    strategies.add(latest["setup"]["strategy_id"])
+                    strategies.add(setup_group(latest["setup"]))
                 for sid in strategies:
                     broken = self.get_meta("broken:"+symbol+":"+sid)
                     if broken:

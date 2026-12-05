@@ -247,7 +247,9 @@ def generate(result, data=None):
     smc_candles = data.get("15m") or []
     htf_candles = data.get("4h") or data.get("1h") or []
     price = _value(smc_candles[-1], "close") if smc_candles else entry
-    structure_info = trend_structure(htf_candles)
+    structure_info = ((data.get("model_evidence") or {}).get("trend_pullback") if data.get("4h") else None)
+    if structure_info is None:
+        structure_info = trend_structure(htf_candles)
     range_info = dealing_range(htf_candles, price)
     draw_info = liquidity_draw(htf_candles, direction)
     analysis_zones = []
@@ -264,6 +266,7 @@ def generate(result, data=None):
     plan = {
         "status": "RAW_SETUP",
         "strategy_id": "smc",
+        "model_id": "smc",
         "strategy": STRATEGY_NAMES["smc"],
         "direction": direction,
         "entry_type": str(entry_state.get("entry_type") or "MARKET").upper(),
@@ -290,7 +293,7 @@ def generate(result, data=None):
         ),
         "atr": source_risk.get("atr"),
         "smc_evidence": {
-            "market_structure": structure_info,
+            "market_structure": dict(structure_info),
             "dealing_range": range_info,
             "liquidity_draw": draw_info,
             "poi_freshness": fresh_poi,

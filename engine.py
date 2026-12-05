@@ -6,6 +6,7 @@ Ana orkestrasyon katmanı: alt motorları modüler bir akışta birleştirir.
 Kod İngilizce, açıklamalar Türkçe tutulmuştur.
 """
 
+from strategy_catalog import KILLZONE_MODEL_NAMES
 from importlib import import_module
 import math
 import logging
@@ -139,12 +140,11 @@ class AtlasEngine:
 
     def __init__(self, structure_engine_cls=None):
         Config.refresh_from_env()
-        from strategy_lab import SevenStrategyLab
+        from strategy_lab import SMCModelLab
         # Testlerde sahte sınıf enjekte edebilmek için sınıf referansı tutulur.
         self.structure_engine_cls = structure_engine_cls or MarketStructureEngine
         self.logger = logging.getLogger("atlas.engine")
         self.decision = DecisionEngine()
-        self.strategy_lab = SevenStrategyLab(decision_engine=self.decision)
 
         # Structure ve seviye motorları
         self.bos = BOSEngine()
@@ -233,6 +233,7 @@ class AtlasEngine:
             setup_reasoner=self.setup_reasoner,
             decision_engine=self.decision,
         )
+        self.strategy_lab = SMCModelLab(decision_engine=self.decision, observe_models=self.main_engine.observe_models)
         for motor_name in specialist_motor_names:
             setattr(self, motor_name, self.main_engine.motors[motor_name])
 
@@ -529,17 +530,19 @@ class AtlasEngine:
         if isinstance(selected, dict):
             selected_risk = dict(selected.get("risk_plan") or {})
             model = selected.get("model_id")
-            selected_entry = {} if model else dict(execution_state.get("entry") or {})
+            selected_entry = {} if model in KILLZONE_MODEL_NAMES else dict(execution_state.get("entry") or {})
             selected_entry.update({
                 "valid": True,
                 "direction": selected["direction"],
                 "entry_type": selected["entry_type"],
                 "entry": selected["entry"],
                 "stop_loss": selected["stop_loss"],
-                "reason": "Selected by the shared five-strategy decision",
+                "reason": "Selected by the shared SMC model decision",
                 "entry_reason_code": "SHARED_STRATEGY_SELECTION",
                 "setup_reasoning": {
                     "selected_id": selected.get("strategy_id"),
+                    "model_id": model,
+                    "model_context": selected.get("model_context") or {},
                     "candidate_count": strategy_report.get("candidate_count", 0),
                     "thesis": selected.get("strategy") or selected.get("strategy_id"),
                     "supporting_evidence": list(selected.get("reasons") or []),
@@ -554,7 +557,7 @@ class AtlasEngine:
                                       stop_anchor=selected.get("stop_anchor"),
                                       stop_anchor_source=selected.get("stop_anchor_source"),
                                       stop_buffer=abs(selected["stop_loss"] - selected["stop_anchor"]))
-            if model:
+            if model in KILLZONE_MODEL_NAMES:
                 low, high = selected["killzone_poi"]
                 selected_entry.update(
                     poi_zone={"low": low, "high": high}, model_id=model,
@@ -565,7 +568,7 @@ class AtlasEngine:
                     "reason": selected["killzone"]["confirmation"],
                     "execution_advisory": "LIMIT_ENTRY_WAITING",
                 }
-            elif selected.get("strategy_id") != "smc":
+            elif model not in (None, "smc") or selected.get("strategy_id") != "smc":
                 selected_entry.pop("poi_zone", None)
             selected_risk.update({
                 "entry": selected["entry"], "stop_loss": selected["stop_loss"],
@@ -599,8 +602,9 @@ class AtlasEngine:
             decision_state = {
                 "action": "EXECUTE", "signal": selected["direction"],
                 "reason": "Best setup selected after the shared filter",
-                "decision_authority": "FIVE_STRATEGY_SELECTOR",
+                "decision_authority": "SMC_MODEL_SELECTOR",
                 "selected_strategy_id": selected.get("strategy_id"),
+                "selected_model_id": model,
             }
         else:
             execution_state["entry"] = {
@@ -619,7 +623,7 @@ class AtlasEngine:
             decision_state = {
                 "action": "SKIP", "signal": "WAIT",
                 "reason": "No setup passed the shared filter",
-                "decision_authority": "FIVE_STRATEGY_SELECTOR",
+                "decision_authority": "SMC_MODEL_SELECTOR",
                 "selected_strategy_id": None,
             }
         record_stage(
@@ -940,6 +944,7 @@ class AtlasEngine:
                         "setup_type": (analysis.get("setup") or {}).get("type")
                         or setup_quality.get("setup")
                         or None,
+                        "model_id": ((result_payload.get("strategy_lab") or {}).get("selected") or {}).get("model_id"),
                         "strategy_id": ((result_payload.get("strategy_lab") or {}).get("selected") or {}).get("strategy_id") or "smc",
                         "strategy": ((result_payload.get("strategy_lab") or {}).get("selected") or {}).get("strategy") or "SMC",
                         "setup_features": setup_features,

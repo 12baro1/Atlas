@@ -5,6 +5,7 @@ Atlas Trade Journal & Performance Analytics Engine
 
 from __future__ import annotations
 
+from strategy_catalog import model_group
 import copy
 import gzip
 import json
@@ -2402,7 +2403,8 @@ class TradeJournal:
             recorded_strategy = str(
                 payload.get("strategy_id") or outcome.get("strategy_id") or ""
             ).strip().lower() if isinstance(payload, dict) else str(outcome.get("strategy_id") or "").strip().lower()
-            if recorded_strategy != normalized_strategy:
+            model_id = (payload.get("model_id") if isinstance(payload, dict) else None) or outcome.get("model_id")
+            if model_group(recorded_strategy, model_id) != normalized_strategy:
                 continue
             if evidence and not breached_setup_stop(outcome.get("direction"), outcome.get("stop_loss"),
                                                     outcome.get("opened_at"), evidence):
