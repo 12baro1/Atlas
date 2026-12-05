@@ -108,6 +108,9 @@ def test_help_text_contains_all_commands():
         assert f"/{cmd.name}" in help_text, f"Missing {cmd.name} in help text"
     assert "Atlas otomatik emir göndermez" in help_text
     assert "Sıralama puanı kazanma olasılığı değildir" in help_text
+    assert "/havuz yalnızca listeler" in help_text
+    assert "/eniyi5 ve /eniyi10 uygun planları takibe alır" in help_text
+    assert "5 strateji ve 2 analiz uzmanı" not in help_text
 
 
 def test_command_count():

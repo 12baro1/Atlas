@@ -397,7 +397,9 @@ def confirm_opportunity(opportunity, micro, context, data):
                          "model": MODEL_NAMES[model], "liquidity": f"{level['source']} {level['side']}",
                          "liquidity_state": level["state"], "level_id": level["level_id"],
                          "confirmation": f"15m {level['state']} · 5m {confirmed}, displacement, {source}",
-                         "poi_source": source, "session_start_ms": context["session_start_ms"]},
+                         "poi_source": source, "session_start_ms": context["session_start_ms"],
+                         "silver_session": context.get("silver") if model == "SILVER_BULLET" else None,
+                         "silver_start_ms": context.get("silver_start_ms") if model == "SILVER_BULLET" else None},
         })
     if plans:
         return plans, None

@@ -1,6 +1,13 @@
 from datetime import datetime, timezone
 
+import pytest
+from config import Config
 from session_filter import SessionFilter
+
+
+@pytest.fixture(autouse=True)
+def legacy_utc_sessions(monkeypatch):
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
 
 
 def _timestamp(hour, weekday=1):

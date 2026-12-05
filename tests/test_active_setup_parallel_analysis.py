@@ -1,4 +1,4 @@
-"""Aktif setup, yeni analizi engellemez: 7 strateji yeniden çalışır, aktif
+"""Aktif setup, yeni analizi engellemez: SMC yeniden çalışır, aktif
 setup ayrı tutulur, üzerine asla yazılmaz."""
 import os
 import sys
@@ -42,12 +42,12 @@ def synthetic_data(symbol="BTC/USDT:USDT", current_price=100.0):
     }
 
 
-def selected_trend_candidate():
-    """Deterministik, ortak filtreyi geçebilen bir trend_pullback adayı."""
+def selected_smc_candidate():
+    """Deterministik, ortak filtreyi geçebilen bir SMC adayı."""
     return {
         "direction": "LONG", "entry_type": "MARKET", "entry": 100.0,
         "stop_loss": 98.0, "tp1": 102.5, "tp2": 104.0, "tp3": 106.0,
-        "strength": 85.0, "reasons": ["deterministic-test-candidate"],
+        "atr": 1.0, "strength": 85.0, "reasons": ["deterministic-test-candidate"],
     }
 
 
@@ -70,7 +70,7 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setattr(config_module.Config, "STATE_ENGINE_ENABLED", True, raising=False)
     monkeypatch.setattr(config_module.Config, "INCREMENTAL_ANALYSIS_ENABLED", False, raising=False)
     monkeypatch.setattr(strategy_lab, "_regime", lambda data: {"label": "TREND", "trend": "BULLISH", "strength": 1.0})
-    monkeypatch.setattr(strategy_lab, "_trend_pullback", lambda data: dict(selected_trend_candidate()))
+    monkeypatch.setattr(strategy_lab, "_smc_candidate", lambda result, data: dict(selected_smc_candidate()))
     monkeypatch.setattr(strategy_lab, "_risk_validate_candidate", lambda plan: {
         "eligible": True, "reason": None, "weighted_net_rr": 2.5,
         "risk_plan": {"final_geometry_reconciled": True, "risk_setup_valid": True,
@@ -92,7 +92,7 @@ def engine(tmp_path, monkeypatch):
     return eng
 
 
-def test_active_setup_does_not_block_fresh_five_strategy_analysis(engine):
+def test_active_setup_does_not_block_fresh_smc_analysis(engine):
     symbol = "BTC/USDT:USDT"
     engine.state_engine.store_active_setup(symbol, executable_active_setup())
     engine._test_store_calls["store"] = 0
@@ -101,11 +101,11 @@ def test_active_setup_does_not_block_fresh_five_strategy_analysis(engine):
 
     # Sonuç, eski aktif setup DEĞİL: taze analiz üretildi.
     assert result.get("analysis") is not None
-    assert result["decision"]["decision_authority"] == "FIVE_STRATEGY_SELECTOR"
+    assert result["decision"]["decision_authority"] == "SMC_SETUP_SELECTOR"
     assert result["decision"]["action"] == "EXECUTE"
     report = result["strategy_lab"]
-    assert len(report["diagnostics"]["strategies"]) == 5
-    assert report["selected"]["strategy_id"] == "trend_pullback"
+    assert len(report["diagnostics"]["strategies"]) == 1
+    assert report["selected"]["strategy_id"] == "smc"
 
     # Aktif setup ayrı blokta korunur; yeni sonuçla değiştirilmez.
     active = result["active_setup"]

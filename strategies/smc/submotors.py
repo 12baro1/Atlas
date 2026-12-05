@@ -18,6 +18,10 @@ def _zone(item):
     bottom = _v(item, "bottom")
     if top is None: top = _v(item, "high")
     if bottom is None: bottom = _v(item, "low")
+    if top is None and bottom is None:
+        a, b = _v(item, "from"), _v(item, "to")
+        if a is not None and b is not None:
+            top, bottom = max(a, b), min(a, b)
     if top is None or bottom is None or top < bottom:
         return None
     return top, bottom
@@ -62,6 +66,10 @@ def poi_freshness(zones, current_price, recent_candles=None):
         if bounds is None: continue
         top,bottom=bounds
         mitigated=bool(z.get("mitigated",False) if isinstance(z,dict) else getattr(z,"mitigated",False))
+        if isinstance(z, dict):
+            mitigated = mitigated or z.get("filled") is True
+        else:
+            mitigated = mitigated or getattr(z, "filled", False) is True
         touches=z.get("tested_count",z.get("touches",0)) if isinstance(z,dict) else getattr(z,"tested_count",getattr(z,"touches",0))
         try: touches=max(0,int(touches or 0))
         except (ValueError,TypeError,OverflowError): touches=0
@@ -89,7 +97,7 @@ def breaker_validation(zones, candles):
         bounds=_zone(z)
         if bounds is None: continue
         top,bottom=bounds
-        kind=str(z.get("kind",z.get("direction","")) if isinstance(z,dict) else getattr(z,"kind",getattr(z,"direction",""))).upper()
+        kind=str((z.get("kind") or z.get("direction") or z.get("type")) if isinstance(z,dict) else (getattr(z,"kind",None) or getattr(z,"direction",None) or getattr(z,"type",None))).upper()
         # A bullish OB becomes a bearish breaker only after a close below its
         # lower boundary; bearish OB becomes bullish only after a close above.
         if kind in ("BULLISH","BULL","LONG") and previous_close>=bottom and last_close<bottom:

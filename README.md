@@ -1,6 +1,6 @@
 # Atlas
 
-Atlas, Gate.io USDT perpetual piyasalarını terminal üzerinden analiz eder. Beş işlem stratejisi (Trend Pullback, Volatility Breakout, Mean Reversion, Order Flow Momentum, SMC) setup üretir. İki salt-okunur uzman (Relative Strength ve Liquidation Cascade) piyasa kanıtı sağlar, bağımsız işlem açmaz. Android UserLAnd/Ubuntu ve Linux üzerinde kullanılabilir.
+Atlas, Gate.io USDT perpetual piyasalarını analiz eder. VPS canlı taramasında yalnızca SMC setup üretir; araştırma ve eski karşılaştırma modları ayrı tutulur. Android UserLAnd/Ubuntu ve Linux üzerinde kullanılabilir.
 
 **Bu sürüm analiz aracıdır; otomatik al-sat yapmaz.** Borsaya emir veya pozisyon göndermez. Analiz için herkese açık piyasa verilerini kullanır. Gate.io public futures API anahtarı gerekmez.
 
@@ -57,7 +57,7 @@ Belirli bir sembolle doğrudan açmak için:
 
 ## VPS üzerinde sürekli canlı analiz servisi
 
-Sunucu servisi, terminal arayüzünü açmadan aynı `AtlasRuntime` ve `AtlasEngine` analiz hattını arka planda çalıştırır. Beş strateji, iki kanıt uzmanı ve tek karar mekanizması kullanılır. Gate.io USDT perpetual sözleşmeleri 24 saatlik USDT işlem hacmine göre sıralanır. Sunucuda varsayılan tarama 300 semboldür. `.env` içindeki `ATLAS_MAX_SYMBOLS` ile 1–300 arasında bir sınır seçilebilir. Daha küçük bir tarama sürüyorsa önce o döngü tamamlanır. Fırsat havuzu her 10 sonuçlanan sembolde güncellenir ve yayın işlem takibi işçisini uyandırır. Canlı işlem takibi ve geçmiş doğrulaması kendi işçilerinde sürer.
+Sunucu servisi, terminal arayüzünü açmadan aynı `AtlasRuntime` ve `AtlasEngine` analiz hattını arka planda çalıştırır. Beş strateji, iki kanıt uzmanı ve tek karar mekanizması kullanılır. Gate.io USDT perpetual sözleşmeleri 24 saatlik USDT işlem hacmine göre sıralanır. Sunucu en yüksek hacimli 50 sembolü tarar. `.env` içindeki `ATLAS_MAX_SYMBOLS` ile daha küçük bir sınır seçilebilir (1–50). Eski `ATLAS_MAX_SYMBOLS=300` ayarı 50’ye düşürülür. Yeniden başlatma sırasında sınırı aşan aktif kuyruk, hacme göre yeniden kurulur; önceki tarama ve işlem takibi kayıtları korunur. Fırsat havuzu her 10 sonuçlanan sembolde güncellenir ve yayın işlem takibi işçisini uyandırır. Canlı işlem takibi ve geçmiş doğrulaması kendi işçilerinde sürer.
 
 ### Otomatik kurulum (önerilen)
 
@@ -102,7 +102,11 @@ journalctl --user -u atlas.service -n 100 --no-pager
 systemctl --user restart atlas.service
 ```
 
-Servis, beş stratejili işlem hattını ve iki kanıt uzmanını değiştirmez. VPS modunda eski otomatik Telegram sinyal bildirimi ve eski Telegram polling kapalı tutulur; yeni Telegram entegrasyonu yalnızca tanınan grup komutlarına cevap verir, kendi kendine sinyal göndermez. Otomatik emir gönderimi de kapalıdır.
+VPS taraması Gate hacmine göre en likit en fazla 50 piyasayı tarar. SMC tek setup üreticisidir. Seans içinde ortak filtreleri ve giriş doğrulamasını geçen Killzone modeli SMC ailesi içinde öncelik alır; uygun model yoksa SMC’nin normal planı değerlendirilebilir. Seans dışında normal SMC çalışır.
+
+Trend Pullback, Volatility Breakout, Mean Reversion, Relative Strength ve Order Flow Momentum ayrı setup yayınlamaz. Filtreyi geçmiş SMC planına sınırlı puan katkısı verirler; giriş, stop, hedef ve net RR değişmez. Aynı fiyat bilgisini kullanan motorlar ayrı ayrı tam puan toplamaz. `/motorlar` veri durumunu ve seçilen planın puanına katkı sayısını gösterir.
+
+Havuz yayını takip başlatmaz. `/ekle`, `/eniyi5` veya `/eniyi10` gibi açık komutlar sanal takip oluşturabilir. `/islemler` takibi, `/gecmis` kapanan kayıtları gösterir. Otomatik emir gönderimi kapalıdır.
 
 BotFather komut menüsü servis başlangıcında `setMyCommands` API'si ile otomatik yüklenir. Elle doğrulamak için:
 ```bash

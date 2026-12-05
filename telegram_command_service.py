@@ -31,7 +31,7 @@ from types import SimpleNamespace
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS
+from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS, SMC_ADVISORY_MODELS
 from telegram_prices import confirmed_target_levels, format_price as _format_price, format_plan_levels, tracked_levels
 
 import requests
@@ -1325,19 +1325,22 @@ class TelegramCommandService:
         return "\n".join(lines)
 
     def handle_motors(self) -> str:
-        """Show five setup generators separately from two read-only specialists."""
+        """Show the one SMC setup family and advisory-only evidence."""
         status = self.runtime.scan_status()
         telemetry = status.get("strategy_telemetry") or {}
         validations = status.get("pool_validations") or {}
         rows = telemetry.get("per_strategy") or {}
-        specialists = telemetry.get("specialists") or {}
+        specialists = telemetry.get("smc_advisory") or {}
+        live = "smc_advisory" in telemetry
+        if not live:
+            specialists = telemetry.get("specialists") or {}
         lines = [
-            "ATLAS | 5 İŞLEM STRATEJİSİ + 2 ANALİZ UZMANI",
+            "ATLAS | TEK SETUP ÜRETİCİSİ: SMC" if live else "ATLAS | 5 İŞLEM STRATEJİSİ + 2 ANALİZ UZMANI",
             f"Toplam analiz: {telemetry.get('analyses', 0)}",
             "",
             "İŞLEM STRATEJİLERİ — setup üretir",
         ]
-        for key, label in TRADE_STRATEGY_LABELS.items():
+        for key, label in ({"smc": "SMC"} if live else TRADE_STRATEGY_LABELS).items():
             item = rows.get(key) or {}
             no_setup = sum(int(item.get(field, 0) or 0) for field in (
                 "no_setup", "condition_not_met", "missing_data",
@@ -1351,11 +1354,12 @@ class TelegramCommandService:
                 f"Setup yok: {no_setup} | Veri eksik: {item.get('missing_data', 0)} | Hata: {item.get('errors', 0)}",
             ])
         lines.extend(["", "ANALİZ UZMANLARI — yalnızca kanıt üretir"])
-        for key, label in SPECIALIST_LABELS.items():
+        for key, label in (SMC_ADVISORY_MODELS if live else SPECIALIST_LABELS).items():
             item = specialists.get(key) or {}
             lines.append(
                 f"{label.upper()}: analiz={item.get('analyses', 0)} | "
                 f"son veri durumu={item.get('last_state') or 'HENÜZ ÖLÇÜLMEDİ'} | işlem setup'ı=YOK"
+                + (f" | puana katkı={item.get('adjustments', 0)}" if live else "")
             )
         lines.extend(["", "Ortak filtre istatistiği: /istatistik"])
         lines.extend(_killzone_model_counts(telemetry))
@@ -2052,16 +2056,19 @@ class TelegramCommandService:
         status = self.runtime.scan_status()
         telemetry = status.get("strategy_telemetry") or {}
         rows = telemetry.get("per_strategy") or {}
-        specialists = telemetry.get("specialists") or {}
+        specialists = telemetry.get("smc_advisory") or {}
+        live = "smc_advisory" in telemetry
+        if not live:
+            specialists = telemetry.get("specialists") or {}
         lines = [
-            "ATLAS | 5 STRATEJİ + 2 ANALİZ UZMANI",
+            "ATLAS | TEK SETUP ÜRETİCİSİ: SMC" if live else "ATLAS | 5 STRATEJİ + 2 ANALİZ UZMANI",
             "",
             f"Analiz: {telemetry.get('analyses', 0)}",
             f"Ham setup: {telemetry.get('raw_setups_generated', 0)}",
             "",
             "İŞLEM STRATEJİLERİ",
         ]
-        for key, label in TRADE_STRATEGY_LABELS.items():
+        for key, label in ({"smc": "SMC"} if live else TRADE_STRATEGY_LABELS).items():
             item = rows.get(key) or {}
             no_setup = sum(int(item.get(k, 0) or 0) for k in (
                 "no_setup", "condition_not_met", "missing_data",
@@ -2075,7 +2082,7 @@ class TelegramCommandService:
             for reason in (item.get("top_reasons") or [])[:1]:
                 lines.append(f"  {reason['count']} kez · {reason['reason']}")
         lines.extend(["", "ANALİZ UZMANLARI (setup üretmez)"])
-        for key, label in SPECIALIST_LABELS.items():
+        for key, label in (SMC_ADVISORY_MODELS if live else SPECIALIST_LABELS).items():
             item = specialists.get(key) or {}
             lines.append(f"{label.upper()}: {item.get('last_state') or 'HENÜZ ÖLÇÜLMEDİ'} | analiz={item.get('analyses', 0)}")
         lines.extend([

@@ -209,26 +209,41 @@ def _efficiency_ratio(values, period=20):
     return result if math.isfinite(result) else None
 
 
+def _rsi_series(values, period=14):
+    """Aligned Wilder RSI history in one pass, using the original seed."""
+    sample = [float(value) for value in (values or [])]
+    result = [None] * len(sample)
+    if period <= 0 or len(sample) <= period:
+        return result
+    start = sample[:period + 1]
+    if not all(math.isfinite(v) for v in start):
+        return result
+    changes = [right - left for left, right in zip(start, start[1:])]
+    average_gain = sum(max(change, 0.0) for change in changes) / period
+    average_loss = sum(max(-change, 0.0) for change in changes) / period
+    for index in range(period, len(sample)):
+        if index > period:
+            right, left = sample[index], sample[index - 1]
+            # Once a bad input is encountered, subsequent prefixes would
+            # also fail the original Wilder RSI validity check.
+            if not math.isfinite(right):
+                break
+            change = right - left
+            average_gain = (average_gain * (period - 1) + max(change, 0.0)) / period
+            average_loss = (average_loss * (period - 1) + max(-change, 0.0)) / period
+        if average_loss <= 0:
+            result[index] = 100.0 if average_gain > 0 else 50.0
+        else:
+            relative_strength = average_gain / average_loss
+            result[index] = 100.0 - 100.0 / (1.0 + relative_strength)
+    return result
+
+
 @cached_analysis
 def _rsi(values, period=14):
-    """Return Wilder RSI, seeded by the first period and recursively smoothed."""
-    sample = [float(value) for value in (values or [])]
-    if period <= 0 or len(sample) < period + 1 or any(not math.isfinite(v) for v in sample):
-        return None
-    changes = [right - left for left, right in zip(sample, sample[1:])]
-    gains = [max(change, 0.0) for change in changes]
-    losses = [max(-change, 0.0) for change in changes]
-    average_gain = sum(gains[:period]) / period
-    average_loss = sum(losses[:period]) / period
-    for index in range(period, len(changes)):
-        average_gain = (average_gain * (period - 1) + gains[index]) / period
-        average_loss = (average_loss * (period - 1) + losses[index]) / period
-    if average_loss <= 0:
-        return 100.0 if average_gain > 0 else 50.0
-    relative_strength = average_gain / average_loss
-    return 100.0 - 100.0 / (1.0 + relative_strength)
-
-
+    """Return the most recent aligned Wilder RSI."""
+    series = _rsi_series(values, period)
+    return series[-1] if series else None
 
 
 @cached_analysis

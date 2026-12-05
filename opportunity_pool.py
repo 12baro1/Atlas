@@ -227,6 +227,7 @@ class OpportunityPool:
         freshness_hours: int = 2,
         auto_persist: bool = True,
         persist_interval: int = 30,
+        live_smc_only: bool = False,
     ):
         self.base_path = Path(base_path)
         self.base_path.mkdir(parents=True, exist_ok=True)
@@ -236,6 +237,7 @@ class OpportunityPool:
         self.max_history = max_history
         self.expiry_hours = expiry_hours
         self.freshness_hours = max(1, int(freshness_hours))
+        self.live_smc_only = bool(live_smc_only)
         
         self._lock = threading.RLock()
         self._batch_depth = 0
@@ -371,8 +373,11 @@ class OpportunityPool:
                         candidate = SetupCandidate.from_dict(row["setup"])
                         if candidate is None:
                             raise ValueError("Invalid staged setup")
-                        reason = ("MARKET_WINDOW_EXPIRED" if self._expired_market_identity(candidate)
-                                  else self._opportunity_expiry_reason(candidate, int(time.time() * 1000)))
+                        now_ms = int(time.time() * 1000)
+                        reason = self._live_rejection(candidate, now_ms) or (
+                            "MARKET_WINDOW_EXPIRED" if self._expired_market_identity(candidate)
+                            else self._opportunity_expiry_reason(candidate, now_ms)
+                        )
                         if reason:
                             outcome["reason"] = reason
                             rejected[reason] += 1
@@ -398,8 +403,11 @@ class OpportunityPool:
             return True
 
     def replace_selected(self, candidate):
-        # The seven generators remain independent. The runtime publishes one winner.
+        # The runtime publishes one winner. A retired or out-of-window
+        # candidate must never displace a still-valid opportunity.
         with self._lock:
+            if self._live_rejection(candidate, int(time.time() * 1000)):
+                return
             for old in list(self._validated.values()):
                 if old.symbol == candidate.symbol and old.setup_id != candidate.setup_id:
                     self.invalidate_setup(old.setup_id, "REPLACED_BY_NEW_ANALYSIS")
@@ -474,7 +482,7 @@ class OpportunityPool:
         Deduplication uses symbol + direction + strategy_id fingerprint.
         """
         with self._lock:
-            if self._expired_market_identity(candidate):
+            if self._live_rejection(candidate, int(time.time() * 1000)) or self._expired_market_identity(candidate):
                 return False
             # A new analysis supersedes only an older unaccepted setup from
             # the same strategy. Other strategies remain independent and are
@@ -779,7 +787,38 @@ class OpportunityPool:
                 )
         return removed
 
+    def _live_rejection(self, candidate, now_ms):
+        if not self.live_smc_only:
+            return None
+        from strategy_catalog import LIVE_SETUP_STRATEGY_IDS
+        if candidate.strategy_id not in LIVE_SETUP_STRATEGY_IDS:
+            return "LEGACY_STRATEGY_NOT_LIVE"
+        if not candidate.model_id:
+            return None
+        from killzone_engine import KillZoneEngine
+        from strategies.smc.killzone_models import MODEL_NAMES
+        if candidate.model_id not in MODEL_NAMES:
+            return "UNKNOWN_SMC_MODEL"
+        clock = KillZoneEngine()
+        current = clock.detect(now_ms)
+        meta = candidate.killzone or {}
+        if candidate.model_id == "SILVER_BULLET":
+            # Legacy rows predate the explicit Silver window metadata.
+            issued = clock.detect(int(candidate.created_at_ms or 0)) if not meta.get("silver_start_ms") else {}
+            name = meta.get("silver_session") or issued.get("silver")
+            start = meta.get("silver_start_ms") or issued.get("silver_start_ms")
+            match = bool(current.get("silver") and current["silver"] == name
+                         and current.get("silver_start_ms") == start)
+        else:
+            name, start = meta.get("session"), meta.get("session_start_ms")
+            match = any(row["name"] == name and row["start_ms"] == start
+                        and row["start_ms"] <= now_ms < row["end_ms"]
+                        for row in current.get("calendar", ()))
+        return None if match else "KILLZONE_WINDOW_CLOSED"
+
     def _fresh_validation(self, candidate, now_ms):
+        if self._live_rejection(candidate, now_ms):
+            return False
         if candidate.model_id:
             from config import Config
             if not Config.KILLZONE_ENABLED:
@@ -1393,6 +1432,7 @@ def get_opportunity_pool(**kwargs) -> OpportunityPool:
     global _pool_instance
     with _pool_lock:
         if _pool_instance is None:
+            kwargs.setdefault('live_smc_only', True)
             _pool_instance = OpportunityPool(**kwargs)
         return _pool_instance
 
