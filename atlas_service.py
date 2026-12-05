@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 
-DEFAULT_MAX_SYMBOLS = 300
+DEFAULT_MAX_SYMBOLS = 50
 DEFAULT_SCAN_INTERVAL_SECONDS = 900
 
 
@@ -29,8 +29,7 @@ def notify_systemd(message):
 
 
 def configured_max_symbols(raw_value: str | None) -> int:
-    """Use a bounded scan size, with 300 symbols as the default."""
-    from scan_service import MAX_SCAN_UNIVERSE_LIMIT
+    """Use at most 50 in the VPS loop, including legacy 300 overrides."""
 
     if raw_value is None or not str(raw_value).strip():
         return DEFAULT_MAX_SYMBOLS
@@ -42,7 +41,7 @@ def configured_max_symbols(raw_value: str | None) -> int:
         raise ValueError("ATLAS_MAX_SYMBOLS must be a non-negative integer")
     if value == 0:
         return DEFAULT_MAX_SYMBOLS
-    return min(value, MAX_SCAN_UNIVERSE_LIMIT)
+    return min(value, DEFAULT_MAX_SYMBOLS)
 
 
 def select_live_symbols(markets, max_symbols: int = DEFAULT_MAX_SYMBOLS, exchange_client=None):

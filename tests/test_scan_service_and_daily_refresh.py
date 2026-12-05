@@ -686,27 +686,31 @@ def test_stall_requires_two_lease_periods_without_gate_progress(tmp_path, monkey
         scanner.queue.close()
 
 
-def test_oversized_legacy_queue_is_superseded_by_top_50_without_deleting_history(tmp_path):
+def test_legacy_vps_300_override_migrates_queue_to_top_50_without_deleting_history(tmp_path):
+    from atlas_service import configured_max_symbols
     from scan_queue import ScanQueue
 
     queue = ScanQueue(tmp_path / "legacy-queue")
-    symbols = [f"COIN{i:03d}/USDT:USDT" for i in range(80)]
+    symbols = [f"COIN{i:03d}/USDT:USDT" for i in range(300)]
     ranked = list(reversed(symbols))
-    old = queue.rebuild(symbols, batch_tag="legacy_80")
-    assert old["progress"]["total"] == 80
-    assert queue.progress()["pending"] == 80
+    old = queue.rebuild(symbols, batch_tag="legacy_300")
+    assert old["progress"]["total"] == 300
+    assert queue.progress()["pending"] == 300
 
     service = ScanService(
         FakeRuntime(), queue, FakeInv(symbols, ranked_symbols=ranked),
-        worker_count=1, analysis_gap_seconds=0,
+        worker_count=1, analysis_gap_seconds=0, continuous=True,
+        universe_limit=configured_max_symbols("300"),
     )
     migration = service.enforce_universe_limit()
     assert migration["rebuilt"] is True
     assert queue.current_generation() == old["generation"] + 1
     assert set(queue.generation_symbols()) == set(ranked[:50])
     assert queue.generation_ranking()["symbols"] == ranked[:50]
+    assert queue.generation_ranking()["ranking_source"] == "gateio_24h_quote_volume"
     assert queue.progress()["total"] == 50
-    assert queue.progress(old["generation"])["total"] == 80
+    assert queue.progress(old["generation"])["total"] == 300
+    assert service.enforce_universe_limit() is None
     queue.close()
 
 
