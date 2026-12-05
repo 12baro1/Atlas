@@ -290,7 +290,8 @@ class AtlasEngine:
             if isinstance(cached, dict):
                 cached_context = (cached.get("analysis") or {}).get("killzone") or {}
                 current_timestamp = data.get("snapshot_timestamp_ms") or candles[-1].time + 900_000
-                if bool(cached_context.get("enabled")) != Config.KILLZONE_ENABLED or (
+                cached_selected = (cached.get("strategy_lab") or {}).get("selected") or {}
+                if cached_selected.get("model_id") or bool(cached_context.get("enabled")) != Config.KILLZONE_ENABLED or (
                     Config.KILLZONE_ENABLED
                     and int(cached_context.get("as_of_ms") or 0) // 60_000 != current_timestamp // 60_000
                 ):
@@ -450,6 +451,10 @@ class AtlasEngine:
         smc_advisory = self.strategy_lab.prepare_smc_advisory_evidence(
             data,
             specialist_evidence=self.main_engine.strategy_evidence_snapshot(),
+            killzone_analysis={
+                "killzone": context_state["killzone"],
+                "smc_15m_structure": structure_state["structure"],
+            },
         )
         if isinstance(smc_advisory.get("data"), dict):
             data = smc_advisory["data"]
@@ -543,15 +548,14 @@ class AtlasEngine:
         selected = strategy_report.get("selected")
         if isinstance(selected, dict):
             selected_risk = dict(selected.get("risk_plan") or {})
-            model = selected.get("model_id")
-            selected_entry = {} if model else dict(execution_state.get("entry") or {})
+            selected_entry = dict(execution_state.get("entry") or {})
             selected_entry.update({
                 "valid": True,
                 "direction": selected["direction"],
                 "entry_type": selected["entry_type"],
                 "entry": selected["entry"],
                 "stop_loss": selected["stop_loss"],
-                "reason": "Selected by the shared five-strategy decision",
+                "reason": "Selected by the shared setup decision",
                 "entry_reason_code": "SHARED_STRATEGY_SELECTION",
                 "setup_reasoning": {
                     "selected_id": selected.get("strategy_id"),
@@ -561,6 +565,7 @@ class AtlasEngine:
                     "opposing_evidence": list(selected.get("opposing_evidence") or []),
                     "supporting_event_ids": list(selected.get("supporting_event_ids") or []),
                     "opposing_event_ids": list(selected.get("opposing_event_ids") or []),
+                    "killzone_advisory": selected.get("killzone_advisory"),
                     "market_context": list(selected.get("market_context") or [strategy_report.get("regime", {}).get("label", "UNKNOWN")]),
                 },
             })
@@ -569,18 +574,7 @@ class AtlasEngine:
                                       stop_anchor=selected.get("stop_anchor"),
                                       stop_anchor_source=selected.get("stop_anchor_source"),
                                       stop_buffer=abs(selected["stop_loss"] - selected["stop_anchor"]))
-            if model:
-                low, high = selected["killzone_poi"]
-                selected_entry.update(
-                    poi_zone={"low": low, "high": high}, model_id=model,
-                    poi_source=selected["killzone"]["poi_source"], requires_pullback=True,
-                )
-                execution_state["confirmation"] = {
-                    "confirmed": True, "direction": selected["direction"],
-                    "reason": selected["killzone"]["confirmation"],
-                    "execution_advisory": "LIMIT_ENTRY_WAITING",
-                }
-            elif selected.get("strategy_id") != "smc":
+            if selected.get("strategy_id") != "smc":
                 selected_entry.pop("poi_zone", None)
             selected_risk.update({
                 "entry": selected["entry"], "stop_loss": selected["stop_loss"],

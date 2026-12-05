@@ -1278,13 +1278,20 @@ class AtlasRuntime:
                         model["model_id"], {"opportunities": 0, "produced": 0, "rejected": 0, "selected": 0}
                     )
                     counts["opportunities"] += 1
-                    counts["produced"] += int(bool(model.get("raw")))
+                    counts["produced"] += int(bool(model.get("verified")))
                     counts["selected"] += int(bool(model.get("selected")))
                     counts["rejected"] += int(model["status"].startswith(("UNCONFIRMED", "REJECTED", "BLOCKED")))
                 selected = lab.get("selected") or {}
                 groups = selected.get("smc_evidence_groups") or {}
                 applied = {row.get(side) for row in groups.values() for side in ("support", "oppose")
                            if row.get("points") and selected.get("smc_evidence_quality_adjustment")}
+                if selected.get("killzone_advisory"):
+                    applied.add("killzone")
+                    model_id = selected["killzone_advisory"]["model_id"]
+                    stats = telemetry.setdefault("killzone_models", {}).setdefault(
+                        model_id, {"opportunities": 0, "produced": 0, "rejected": 0, "selected": 0}
+                    )
+                    stats["applied"] = stats.get("applied", 0) + 1
                 for key, evidence in (lab.get("smc_advisory") or {}).items():
                     count = telemetry.setdefault("smc_advisory", {}).setdefault(
                         key, {"analyses": 0, "adjustments": 0, "last_state": None}

@@ -333,9 +333,9 @@ Komisyon, spread ve slippage hâlâ parametreli yürütme varsayımlarıdır; ge
 
 New York yerel saatine göre Asia, London, NY AM, London Close, NY Lunch ve NY PM
 seanslarını izleyen isteğe bağlı SMC genişletmesini açmak için `.env` içinde
-`ATLAS_KILLZONE_ENABLED=1` kullan. Varsayılan değer `0`. Beş strateji ve iki
-kanıt uzmanı hafta sonu dahil gün boyunca çalışır. Seans dışında normal
-fırsatlar ve daha önce oluşmuş seans likiditeleri izlenir.
+`ATLAS_KILLZONE_ENABLED=1` kullan. Varsayılan değer `0`. Canlı akışta
+tek setup üreticisi SMC’dir. Killzone etkin seans dışında karar vermez;
+normal SMC analizi ve geçmiş seans likiditesi görünümü devam eder.
 
 Saatleri 15 dakikalık mum sınırlarına hizalayarak değiştirebilirsin.
 
@@ -349,9 +349,12 @@ Telegram'da `/killzone` takvimi, `/killzone BTC` sembolün seans ve likidite
 durumunu Türkiye saatiyle gösterir. `/motorlar` ve `/istatistik`, Killzone'u
 SMC alt modeli olarak raporlar. İşlem takibi mevcut Telegram komutlarıyla
 başlar. Seans ve likidite analizi kapalı 15M mumları kullanır. Model koşulu
-bulunursa Atlas Gate.io'dan kapalı 5M mumları alır ve giriş yapısını doğrular.
-Geçerli Killzone planı ortak filtreden geçtikten sonra seçimde ve havuzda
-öncelik alır. Telegram takibi stopu TP2 sonrasında girişe taşır.
+bulunursa Atlas Gate.io’dan kapalı 5M mumlarla seans gözlemini doğrular.
+Aynı yöndeki seans seviyesi mevcut bir SMC bölgesinin içindeyse, SMC’nin
+LIMIT giriş fiyatına karar öncesi katkı verir. Killzone ayrı bir aday, yön,
+stop veya hedef üretmez ve risk kontrollerini değiştirmez. Önceki bağımsız
+Killzone teklifleri yeni takibe açılmaz; önceden takibe alınan işlemler korunur.
+Telegram takibi stopu TP2 sonrasında girişe taşır.
 
 Gate.io 5M ve 15M önbelleğiyle açık ve kapalı ayarları karşılaştır:
 

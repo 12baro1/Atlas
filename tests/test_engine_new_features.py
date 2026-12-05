@@ -139,3 +139,37 @@ def test_dynamic_tp_uses_trendline_liquidity_as_structural_targets(engine):
     assert result["tp1"] == pytest.approx(102.0)
     assert result["tp2"] == pytest.approx(103.0)
     assert result["tp3"] == pytest.approx(104.0)
+
+
+def test_killzone_observation_reaches_main_smc_before_entry_once(engine, monkeypatch):
+    from config import Config
+    from strategies.smc import strategy
+    from strategies.smc.models import killzone
+
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
+    events = []
+    observed = {"model_id": "JUDAS_SWING", "direction": "LONG", "price": 104.5}
+
+    def observe(data, analysis):
+        assert "killzone" in analysis
+        events.append("observe")
+        return "AVAILABLE", [observed], []
+
+    real_build = engine.main_engine.build_setup
+
+    def build(**kwargs):
+        assert kwargs["smc_advisory_evidence"]["killzone"]["observations"] == [observed]
+        events.append("build")
+        return real_build(**kwargs)
+
+    def legacy(*args):
+        pytest.fail("live Atlas must never call the legacy Killzone setup generator")
+
+    monkeypatch.setattr(killzone, "analyze_evidence", observe)
+    monkeypatch.setattr(engine.main_engine, "build_setup", build)
+    monkeypatch.setattr(strategy, "generate_killzone", legacy)
+    report = engine.analyze(synthetic_data(), track_signal=False)["strategy_lab"]
+    assert events == ["observe", "build"]
+    assert report["smc_advisory"]["killzone"]["observations"] == [observed]
+    assert report["candidate_count"] <= 1
+    assert not (report["selected"] or {}).get("model_id")

@@ -291,6 +291,7 @@ def generate(result, data=None):
         "opposing_event_ids": list(reasoning.get("opposing_event_ids") or []),
         "opposing_evidence": list(reasoning.get("opposing_evidence") or []),
         "market_context": list(reasoning.get("market_context") or []),
+        "killzone_advisory": entry_state.get("killzone_advisory"),
         "partial_exit_weights": (
             source_risk.get("target_rebased_weights")
             or source_risk.get("partial_exit_weights")

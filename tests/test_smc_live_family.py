@@ -19,40 +19,27 @@ def native_example():
     return data, smc
 
 
-def test_only_smc_and_session_model_have_setup_authority(monkeypatch):
+def test_only_native_smc_has_setup_authority_even_during_killzone(monkeypatch):
     monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
     def no_generator(*args, **kwargs):
         raise AssertionError("standalone generator called")
     for key in ("_trend_pullback", "_volatility_breakout", "_mean_reversion", "_orderflow_momentum"):
         monkeypatch.setattr(strategy_lab, key, no_generator)
-    suite = strategy_lab.SMCModelSuite()
+    monkeypatch.setattr(strategy, "generate_killzone", no_generator)
     data, smc = native_example()
+    suite = strategy_lab.SMCModelSuite()
     report = suite.analyze(data, smc_result=smc)
     assert {row["strategy_id"] for row in report["strategies"]} == {"smc"}
-    assert report["selected"]["model_id"]
-    assert len(report["smc_advisory"]) == 5 and "liquidation_cascade" not in report["specialist_evidence"]
-    smc["analysis"]["killzone"]["active"] = False
-    report = suite.analyze(data, smc_result=smc)
-    assert not report["selected"].get("model_id") and report["selected"]["entry"] == 100.3
-    assert suite.analyze(data, smc_result={})["selected"] is None
-
-
-def test_rejected_killzone_market_keeps_same_geometry_native_limit(monkeypatch):
-    monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
-    data, smc = native_example()
-    native = strategy.generate(smc, data)
-    assert native["entry_type"] == "LIMIT"
-    monkeypatch.setattr(strategy_lab, "market_entry_distance_ok", lambda *args: True)
-    monkeypatch.setattr(strategy, "generate_killzone", lambda *_: ([
-        {**native, "entry_type": "MARKET", "model_id": "JUDAS_SWING", "killzone_poi": (99, 101), "killzone": {"level_id": "test"}}
-    ], []))
-    def reject(plan):
-        assert plan["model_id"] == "JUDAS_SWING"
-        return False, "TEST_PREFLIGHT_REJECTED"
-    report = strategy_lab.SMCModelSuite().analyze(data, smc_result=smc, market_preflight=reject)
-    assert report["selected"]["entry_type"] == "LIMIT"
+    assert report["selected"]["entry"] == 100.3
     assert not report["selected"].get("model_id")
-    assert any(row["status"] == "BLOCKED_ENTRY_PREFLIGHT" for row in report["diagnostics"]["killzone_models"])
+    assert report["candidate_count"] == 1
+    assert report["smc_advisory"]["killzone"]["state"] == "AVAILABLE"
+    assert report["smc_advisory"]["killzone"]["setup_generation"] is False
+
+    # Keep real session evidence but remove the native plan.
+    assert suite.analyze(data, smc_result={"analysis": {
+        **smc["analysis"], "entry": {},
+    }})["selected"] is None
 
 
 def test_live_evidence_improves_score_not_geometry_or_eligibility(monkeypatch):
@@ -90,28 +77,26 @@ def test_native_smc_consumes_canonical_orderblock_and_fvg_shapes():
     assert evidence["breaker_validation"]["validated"][0]["kind"] == "BULLISH_BREAKER"
 
 
-def test_silver_pool_window_closes_without_auto_follow_or_retiring_followed_plan(tmp_path, monkeypatch):
+def test_legacy_silver_is_hidden_without_retiring_followed_plan(tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
     monkeypatch.setattr(Config, "KILLZONE_WINDOWS", "LONDON=02:00-05:00")
     monkeypatch.setattr(Config, "KILLZONE_SILVER_WINDOWS", "SILVER_LONDON=03:00-04:00")
     ts = [ms("2026-12-05T08:15", timezone.utc)]
     monkeypatch.setattr(time, "time", lambda: ts[0]/1000)
     clock = KillZoneEngine().detect(ts[0])
-    pool = opportunity_pool.OpportunityPool(tmp_path, auto_persist=False, live_smc_only=True)
+    pool = opportunity_pool.OpportunityPool(tmp_path, auto_persist=False, live_smc_only=False)
     monkeypatch.setattr(opportunity_pool, "_pool_instance", pool)
     try:
-        legacy = observation("ETH/USDT:USDT", stamp=ts[0])
         row = observation(stamp=ts[0])
         row["setup"].update(strategy_id="smc", setup_id="silver", model_id="SILVER_BULLET",
                             killzone={"silver_session": clock["silver"], "silver_start_ms": clock["silver_start_ms"]})
-        assert pool.publish_cycle(1, [legacy, row])
+        assert pool.publish_cycle(1, [row])
         assert [c.setup_id for c in pool.get_best_setups()] == ["silver"]
         bot = service()
         assert not pool.tracking.tracked(bot.chat_id)
         assert "BTC" in bot.execute_command("/eniyi5")
         assert "BTC" in bot.execute_command("/islemler")
-        ts[0] = ms("2026-12-05T09:01", timezone.utc)
-        assert KillZoneEngine().detect(ts[0])["active"]
+        pool.live_smc_only = True
         assert pool.get_validated_setups() == [] and pool.get_best_setups() == []
         assert "BTC" in bot.execute_command("/islemler")
     finally:
@@ -139,33 +124,31 @@ def test_advisory_models_publish_observations_only_never_candidates(monkeypatch)
     assert report["selected"]["strategy_id"] == "smc"
 
 
-def test_killzone_candidate_must_pass_common_risk_and_entry_checks(monkeypatch):
+def test_missing_killzone_microdata_keeps_native_smc(monkeypatch):
     monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
     data, smc = native_example()
-    native = strategy.generate(smc, data)
-    assert native["entry_type"] == "LIMIT"
-    # Killzone plan with impossible geometry: targets already behind entry for a LONG.
-    bad_killzone = {
-        **native, "entry_type": "LIMIT", "model_id": "JUDAS_SWING",
-        "entry": native["entry"] + 1000,
-        "stop_loss": native["stop_loss"],
-        "tp1": native["tp1"], "tp2": native["tp2"], "tp3": native["tp3"],
-        "killzone_poi": (native["entry"] + 900, native["entry"] + 1100),
-        "killzone": {"level_id": "test", "poi_source": "OB"},
-    }
-    import strategies.smc.strategy as smc_strategy
-    monkeypatch.setattr(smc_strategy, "generate_killzone", lambda *_: ([bad_killzone], []))
+    data["5m"] = []
     report = strategy_lab.SMCModelSuite().analyze(data, smc_result=smc)
-    killzone_rows = report["diagnostics"]["killzone_models"]
-    # Killzone is inside the SMC family and runs through the same common filter;
-    # an impossible geometry candidate is rejected, never executed.
-    assert len(killzone_rows) >= 1
-    assert all(not row.get("selected") for row in killzone_rows)
-    assert any(row["status"] == "BLOCKED_COMMON_FILTER" for row in killzone_rows)
-    # The native SMC candidate remains the only selectable setup.
-    assert report["selected"]["strategy_id"] == "smc"
-    assert report["selected"].get("entry") == native["entry"]
-    assert report["selected"].get("model_id") is None
+    assert report["selected"]["entry"] == 100.3
+    assert not report["selected"].get("model_id")
+    assert report["smc_advisory"]["killzone"]["state"] == "NO_CONFIRMATION"
+
+
+def test_active_legacy_killzone_queue_cannot_replace_native(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
+    now = int(time.time() * 1000)
+    native = observation(stamp=now)
+    native["setup"].update(strategy_id="smc", setup_id="native", model_id=None)
+    queued = dict(native, observed=now+1, setup=dict(native["setup"], setup_id="queued",
+                       model_id="SILVER_BULLET"))
+    pool = opportunity_pool.OpportunityPool(tmp_path, auto_persist=False, live_smc_only=True)
+    try:
+        assert pool.publish_cycle(1, [native])
+        assert pool.publish_cycle(2, [queued])
+        assert [row.setup_id for row in pool.get_best_setups()] == ["native"]
+        assert "KILLZONE_IS_ADVISORY_ONLY" in pool.tracking.get_meta("last_opportunity_batch_outcomes")
+    finally:
+        pool.stop()
 
 
 def test_disabled_killzone_queue_row_preserves_native_opportunity(tmp_path, monkeypatch):

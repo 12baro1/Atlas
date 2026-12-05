@@ -9,6 +9,7 @@ import math
 from config import Config
 from dynamic_tp_engine import DynamicTPEngine
 from execution_costs import estimate_plan_cost, estimate_stop_cost
+from strategies.smc.models.killzone import entry_hint as killzone_entry_hint
 from strategies.smc.models.evidence import (
     advisory_entry_evidence,
     advisory_labels,
@@ -504,6 +505,13 @@ class SetupReasoningEngine:
                 # touches the entry (post-filter strength channel remains).
                 if advisory_enabled:
                     entry_evidence.extend(advisory_entry)
+                killzone_hint = None
+                if Config.KILLZONE_ENABLED and not (inside and market_confirmed):
+                    killzone_hint = killzone_entry_hint(
+                        direction, low, high, (advisory_pool.get("killzone") or {}).get("observations"),
+                    )
+                    if killzone_hint:
+                        entry_evidence.append(killzone_hint)
                 candidate_optimization = {"evidence": entry_evidence}
                 if direction == "LONG":
                     if inside and market_confirmed:
@@ -543,7 +551,7 @@ class SetupReasoningEngine:
                     and self._number(base_zone.get("high")) == high
                 )
                 if not (inside and market_confirmed):
-                    if optimized_price is not None and same_base_poi and low <= optimized_price <= high:
+                    if not killzone_hint and optimized_price is not None and same_base_poi and low <= optimized_price <= high:
                         entry_price = optimized_price
                     elif entry_evidence:
                         entry_price = self._entry_from_evidence(
@@ -624,6 +632,8 @@ class SetupReasoningEngine:
                 # channel is enabled; otherwise advisory is post-filter only.
                 if advisory_enabled:
                     market_context.extend(advisory_support + advisory_opposition)
+                if killzone_hint:
+                    market_context.append(killzone_hint["source"] + " (SMC giriş kanıtı)")
                 # Counterpressure is already reflected in the evidence-weighted
                 # price above; do not overwrite it with the same fixed 38% level.
                 entry_depth_reason = None
@@ -782,6 +792,7 @@ class SetupReasoningEngine:
                     "execution_economics_valid": bool(net_first_target_rr is not None and net_first_target_rr > 0),
                     "structure_aligned": structure_aligned,
                     "orderflow_supportive": orderflow_supportive,
+                    "killzone_advisory": killzone_hint,
                     "smc_advisory_supporting_motors": list(scored_advisory["supporting_motors"]),
                     "smc_advisory_opposing_motors": list(scored_advisory["opposing_motors"]),
                     "smc_advisory_motor_points": dict(scored_advisory["motor_points"]),

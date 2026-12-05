@@ -677,3 +677,37 @@ def test_advisory_evidence_is_recorded_in_selected_candidate_provenance():
     assert "trend_pullback" in selected["smc_advisory_motor_points"]
     assert "orderflow" in selected["smc_advisory_groups"]
     assert selected["smc_advisory_net_points"] > 0
+
+
+def test_killzone_evidence_reprices_only_matching_native_limit(monkeypatch):
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
+    monkeypatch.setattr(Config, "SMC_ADVISORY_ENTRY_EVIDENCE", False)
+    base = dict(
+        mtf={"entry": "LONG", "weekly": "NEUTRAL", "daily": "BULLISH", "h4": "BULLISH"},
+        current_price=103,
+        fvg=[{"type": "BULLISH", "from": 100, "to": 105, "filled": False}],
+        liquidity_sweep={"is_sweep": False, "sell_side": False, "buy_side": False},
+        liquidity=[{"type": "BUY_SIDE", "price": 120}],
+        structure=[],
+    )
+    neutral = _run(**base)["selected"]
+    observation = {"model_id": "JUDAS_SWING", "direction": "LONG", "price": 101.0}
+
+    def run(observations, **overrides):
+        return _run(**{**base, **overrides}, smc_advisory_evidence={
+            "killzone": {"observations": observations},
+        })["selected"]
+
+    aligned = run([observation, observation])
+    assert aligned["valid"] and neutral["valid"]
+    assert aligned["direction"] == neutral["direction"] == "LONG"
+    assert aligned["poi_zone"] == neutral["poi_zone"]
+    assert 100 < aligned["entry"] < neutral["entry"]
+    assert aligned["entry"] == run([observation])["entry"]
+    assert aligned["killzone_advisory"]["model_id"] == "JUDAS_SWING"
+    assert aligned["smc_advisory_net_points"] == 0
+    assert run([{**observation, "direction": "SHORT"}])["entry"] == neutral["entry"]
+    assert run([{**observation, "price": 99}])["entry"] == neutral["entry"]
+    assert run([observation], fvg=[])["direction"] == "WAIT"
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
+    assert run([observation])["entry"] == neutral["entry"]

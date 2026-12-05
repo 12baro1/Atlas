@@ -220,8 +220,13 @@ def test_telegram_calendar_and_symbol_without_following_a_trade():
     service = TelegramCommandService(runtime, "offline", "123")
     assert "TSİ" in service.execute_command("/killzone")
     assert any(cmd["command"] == "killzone" for cmd in get_botfather_commands())
-    assert "Seçilmiş Killzone giriş planı yok" in service.execute_command("/killzone BTC")
-    runtime.analyze_symbol.assert_called_once_with("BTC", force_refresh=False, track_signal=False)
+    assert "Killzone verisi SMC girişinde kullanılmadı" in service.execute_command("/killzone BTC")
+    runtime.analyze_symbol.return_value["result"]["strategy_lab"] = {
+        "selected": {"strategy_id": "smc", "killzone_advisory": {"model_id": "JUDAS_SWING"}}
+    }
+    assert "JUDAS_SWING seviyesi SMC girişinde kullanıldı" in service.execute_command("/killzone BTC")
+    assert runtime.analyze_symbol.call_count == 2
+    runtime.analyze_symbol.assert_called_with("BTC", force_refresh=False, track_signal=False)
 
 
 def test_killzone_pool_metadata_survives_sqlite_restart_without_migrating_old_plans(tmp_path, monkeypatch):

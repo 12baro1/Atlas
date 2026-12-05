@@ -798,26 +798,9 @@ class OpportunityPool:
         from config import Config
         if not Config.KILLZONE_ENABLED:
             return "KILLZONE_DISABLED"
-        from killzone_engine import KillZoneEngine
-        from strategies.smc.killzone_models import MODEL_NAMES
-        if candidate.model_id not in MODEL_NAMES:
-            return "UNKNOWN_SMC_MODEL"
-        clock = KillZoneEngine()
-        current = clock.detect(now_ms)
-        meta = candidate.killzone or {}
-        if candidate.model_id == "SILVER_BULLET":
-            # Legacy rows predate the explicit Silver window metadata.
-            issued = clock.detect(int(candidate.created_at_ms or 0)) if not meta.get("silver_start_ms") else {}
-            name = meta.get("silver_session") or issued.get("silver")
-            start = meta.get("silver_start_ms") or issued.get("silver_start_ms")
-            match = bool(current.get("silver") and current["silver"] == name
-                         and current.get("silver_start_ms") == start)
-        else:
-            name, start = meta.get("session"), meta.get("session_start_ms")
-            match = any(row["name"] == name and row["start_ms"] == start
-                        and row["start_ms"] <= now_ms < row["end_ms"]
-                        for row in current.get("calendar", ()))
-        return None if match else "KILLZONE_WINDOW_CLOSED"
+        # Old standalone session plans must not replace native opportunities
+        # during rollout. Existing explicitly followed trades are separate.
+        return "KILLZONE_IS_ADVISORY_ONLY"
 
     def _fresh_validation(self, candidate, now_ms):
         if self._live_rejection(candidate, now_ms):

@@ -869,7 +869,8 @@ class SevenStrategyLab:
         """Expose the same regime classifier used by analyze for scoped statistics."""
         return _regime(data)
 
-    def prepare_smc_advisory_evidence(self, data, *, regime=None, specialist_evidence=None):
+    def prepare_smc_advisory_evidence(self, data, *, regime=None, specialist_evidence=None,
+                                      killzone_analysis=None):
         """Run read-only advisory models before SMC builds its entry/risk plan.
 
         The returned snapshot is reused by ``analyze`` so each model runs once.
@@ -938,9 +939,21 @@ class SevenStrategyLab:
                     "SMC advisory motor %s failed: %s", key, type(exc).__name__
                 )
             record_stage(scope, "SMC_MOTOR_EVIDENCE", source=key, availability=motor_status[key])
+        killzone_models = []
+        if Config.KILLZONE_ENABLED:
+            from strategies.smc.models.killzone import analyze_evidence
+            try:
+                state, observations, killzone_models = analyze_evidence(scope, killzone_analysis)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Killzone evidence unavailable | %s", type(exc).__name__)
+                state, observations = "ERROR", []
+            model_evidence["killzone"] = {"observations": observations, "setup_generation": False}
+            motor_status["killzone"] = state
+            record_stage(scope, "SMC_MOTOR_EVIDENCE", source="killzone", availability=state)
         return {
             "data": scope,
             "regime": regime,
+            "killzone_models": killzone_models,
             "model_evidence": model_evidence,
             "motor_status": motor_status,
             "specialist_evidence": specialist_snapshot,
@@ -951,7 +964,9 @@ class SevenStrategyLab:
         """Run five independent setup generators, one shared filter, one selector."""
         ensure_trace(data)
         if not isinstance(smc_advisory, dict):
-            smc_advisory = self.prepare_smc_advisory_evidence(data)
+            smc_advisory = self.prepare_smc_advisory_evidence(
+                data, killzone_analysis=(smc_result or {}).get("analysis")
+            )
         if isinstance(smc_advisory.get("data"), dict):
             data = smc_advisory["data"]
         if not isinstance(data.get("shared_market_evidence"), dict):
@@ -1107,13 +1122,13 @@ class SevenStrategyLab:
                     filter_result="NOT_REACHED",
                 )
 
-        # Preserve native results before the public SMC row is represented by
-        # its best submodel. References retain their final shared-filter status.
+        # The legacy research lab can still reproduce historical comparisons.
+        # The live SMC suite never calls the legacy Killzone plan generator.
         native_results = list(results)
-        killzone_models = []
+        killzone_models = list(smc_advisory.get("killzone_models") or [])
         alternatives = []
         killzone_error = None
-        if Config.KILLZONE_ENABLED:
+        if Config.KILLZONE_ENABLED and not self.live_smc_only:
             from strategies.smc.strategy import generate_killzone
 
             try:
@@ -1436,7 +1451,8 @@ class SevenStrategyLab:
             "candidate_count": len(generated),
             "validated_candidate_count": len(eligible),
             "selected": selected,
-            "selection_method": "single_common_filter_then_killzone_priority_strength_net_rr_rank",
+            "selection_method": ("native_smc_with_session_evidence_then_common_filter" if self.live_smc_only
+                                 else "single_common_filter_then_killzone_priority_strength_net_rr_rank"),
             "performance_status": "OBSERVATIONAL_ONLY_NOT_AN_ELIGIBILITY_GATE",
             "warning": (
                 "Strategy-native setup rules remain inside each generator. All shared risk, "

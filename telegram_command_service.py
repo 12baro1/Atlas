@@ -482,11 +482,11 @@ def _killzone_model_counts(telemetry):
     from strategies.smc.killzone_models import MODEL_NAMES
 
     models = telemetry.get("killzone_models") or {}
-    lines = ["", "KILLZONE · SMC ALT MODELLERİ"]
+    lines = ["", "KILLZONE · SMC KARAR DESTEĞİ"]
     for key, name in MODEL_NAMES.items():
         row = models.get(key) or {}
         lines.append(f"{name} · {row.get('opportunities', 0)} fırsat · {row.get('produced', 0)} 5M doğrulandı · "
-                     f"{row.get('rejected', 0)} elendi · {row.get('selected', 0)} seçildi")
+                     f"{row.get('rejected', 0)} elendi · {row.get('applied', 0)} SMC girişinde kullanıldı")
     return lines
 
 
@@ -1935,18 +1935,19 @@ class TelegramCommandService:
         if targets:
             lines.append("İzlenen alınmamış seviyeler · " + ", ".join(dict.fromkeys(targets)))
         lines.append(f"Piyasa yapısı · {(analysis.get('mtf') or {}).get('entry', '—')}")
-        card = build_selected_strategy_card(result)
-        if card.get("killzone"):
-            lines.extend(["", _format_telegram_card(card)])
+        report = result.get("strategy_lab") or {}
+        applied = (report.get("selected") or {}).get("killzone_advisory") or {}
+        if applied:
+            lines.append(f"Karar · {applied['model_id']} seviyesi SMC girişinde kullanıldı.")
         else:
             from strategies.smc.killzone_models import MODEL_NAMES
-            diagnostics = ((result.get("strategy_lab") or {}).get("diagnostics") or {}).get("killzone_models") or []
-            model = next(iter(diagnostics), None)
+            diagnostics = (report.get("diagnostics") or {}).get("killzone_models") or []
+            model = next((item for item in diagnostics if item.get("verified")), None) or next(iter(diagnostics), None)
             if model:
                 lines.append(f"Model · {MODEL_NAMES.get(model['model_id'], model['model_id'])}")
                 if model.get("reason"):
                     lines.append(f"Doğrulama · {model['reason']}")
-            lines.append("Karar · Seçilmiş Killzone giriş planı yok.")
+            lines.append("Karar · Killzone verisi SMC girişinde kullanılmadı.")
         return "\n".join(lines)
 
     def handle_liquidity(self, symbol: str) -> str:
