@@ -97,7 +97,7 @@ def test_five_strategy_lab_exposes_two_read_only_specialists():
     assert set(report["specialist_evidence"]) == {"relative_strength", "liquidation_cascade"}
     assert all(row["setup_generation"] is False for row in report["specialist_evidence"].values())
     assert not {"relative_strength", "liquidation_cascade"} & {
-        row["strategy_id"] for row in report["strategies"]
+        row["model_id"] for row in report["strategies"]
     }
 
 

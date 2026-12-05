@@ -60,7 +60,7 @@ def generate(data):
         return None
     trend_separation = abs(e20 - e50) / atr
     pullback_distance = abs(entry - e1) / atr
-    structure_evidence = trend_structure(h4)
+    structure_evidence = (data.get("model_evidence") or {}).get("trend_pullback") or trend_structure(h4)
     impulse_evidence = displacement(h1, atr)
     if (direction == "LONG" and trend_slope <= 0) or (direction == "SHORT" and trend_slope >= 0):
         return None
@@ -84,7 +84,7 @@ def generate(data):
         ]
         plan["trend_metrics"] = {"adx": round(adx_value, 2), **{key: round(value, 2) for key, value in directional.items() if isinstance(value, (int, float))},
                                  "efficiency_ratio": round(efficiency, 3), "pullback_distance_atr": round(pullback_distance, 3),
-                                 "structure": structure_evidence, "displacement": impulse_evidence}
+                                 "structure": dict(structure_evidence), "displacement": impulse_evidence}
         plan["reasons"].append(f"Structure motor={structure_evidence['state']} (quality={structure_evidence['quality']:.2f}); displacement={impulse_evidence.get('state')}")
     if plan:
         attach_strategy_evidence(plan, specialist_evidence)

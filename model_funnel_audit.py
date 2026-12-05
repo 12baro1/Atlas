@@ -17,7 +17,7 @@ import strategy_backtest as sb
 from config import Config
 from data_engine import TIMEFRAMES
 from motor_ablation import _sample_indices
-from strategy_catalog import TRADE_STRATEGY_IDS
+from strategy_catalog import SMC_MODEL_LABELS
 from strategies.smc.killzone_models import MODEL_NAMES
 from timing import TF_PERIOD_MS
 
@@ -59,7 +59,7 @@ def audit(symbol, start, end, samples, cache_dir, *, killzone=True):
     previous_flag = Config.KILLZONE_ENABLED
     Config.KILLZONE_ENABLED = killzone
     engine = sb.AtlasEngine()
-    counts = {name: Counter() for name in sorted(TRADE_STRATEGY_IDS | set(MODEL_NAMES))}
+    counts = {name: Counter() for name in sorted(set(SMC_MODEL_LABELS) | set(MODEL_NAMES))}
     reasons = {name: Counter() for name in counts}
     trades, decisions = [], []
     unresolved = Counter()
@@ -85,7 +85,7 @@ def audit(symbol, start, end, samples, cache_dir, *, killzone=True):
             report = engine.analyze(snap, track_signal=False)['strategy_lab']
             diag = report['diagnostics']
             for row in diag.get('native_strategies', diag['strategies']):
-                name, status = row['strategy_id'], row['status']
+                name, status = row.get('model_id') or row['strategy_id'], row['status']
                 counts[name]['analyses'] += 1
                 counts[name][status] += 1
                 reasons[name].update(row.get('rejection_reasons') or ([row['reason']] if row.get('reason') else []))

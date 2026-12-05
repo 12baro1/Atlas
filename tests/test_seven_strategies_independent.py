@@ -101,11 +101,11 @@ def test_each_strategy_valid_long_setup(monkeypatch):
         plan = _raw_plan(sid, direction="LONG")
         _make_lab(monkeypatch, sid, plan)
         report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
-        row = next(r for r in report["strategies"] if r["strategy_id"] == sid)
+        row = next(r for r in report["strategies"] if r["model_id"] == sid)
         assert row["status"] in ("SELECTED", "FILTERED_NOT_SELECTED"), (
             f"{sid}: expected setup through common filter, got {row['status']}: {row.get('rejection_reasons')}"
         )
-        usage = next(u for u in report["data_usage"] if u["strategy_id"] == sid)
+        usage = next(u for u in report["data_usage"] if u["model_id"] == sid)
         assert usage["setup_produced"] is True
 
 
@@ -116,11 +116,11 @@ def test_each_strategy_valid_short_setup(monkeypatch):
                          tp1=98.0, tp2=96.0, tp3=94.0)
         _make_lab(monkeypatch, sid, plan)
         report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
-        row = next(r for r in report["strategies"] if r["strategy_id"] == sid)
+        row = next(r for r in report["strategies"] if r["model_id"] == sid)
         assert row["status"] in ("SELECTED", "FILTERED_NOT_SELECTED"), (
             f"{sid}: expected setup through common filter, got {row['status']}: {row.get('rejection_reasons')}"
         )
-        usage = next(u for u in report["data_usage"] if u["strategy_id"] == sid)
+        usage = next(u for u in report["data_usage"] if u["model_id"] == sid)
         assert usage["setup_produced"] is True
 
 
@@ -130,7 +130,7 @@ def test_each_strategy_rejects_bad_direction(monkeypatch):
         plan = _raw_plan(sid, direction="NEUTRAL")
         _make_lab(monkeypatch, sid, plan)
         report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
-        row = next(r for r in report["strategies"] if r["strategy_id"] == sid)
+        row = next(r for r in report["strategies"] if r["model_id"] == sid)
         assert row["status"] in ("BLOCKED_COMMON_FILTER", "CONDITION_NOT_MET", "MISSING_DATA"), (
             f"{sid}: invalid direction must be rejected, got {row['status']}"
         )
@@ -141,11 +141,11 @@ def test_each_strategy_no_setup_when_generator_returns_none(monkeypatch):
     for sid in ALL_STRATEGY_IDS:
         _make_lab(monkeypatch, sid, None)
         report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
-        row = next(r for r in report["strategies"] if r["strategy_id"] == sid)
+        row = next(r for r in report["strategies"] if r["model_id"] == sid)
         assert row["status"] not in ("SELECTED", "FILTERED_SETUP", "FILTERED_NOT_SELECTED"), (
             f"{sid}: None generator must not produce a setup, got {row['status']}"
         )
-        usage = next(u for u in report["data_usage"] if u["strategy_id"] == sid)
+        usage = next(u for u in report["data_usage"] if u["model_id"] == sid)
         assert usage["setup_produced"] is False
 
 
@@ -155,7 +155,7 @@ def test_each_strategy_common_filter_rejection_is_measurable(monkeypatch):
         plan = _raw_plan(sid)
         _make_lab(monkeypatch, sid, plan, risk=_ineligible_risk)
         report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
-        row = next(r for r in report["strategies"] if r["strategy_id"] == sid)
+        row = next(r for r in report["strategies"] if r["model_id"] == sid)
         assert row["status"] == "BLOCKED_COMMON_FILTER", (
             f"{sid}: expected BLOCKED_COMMON_FILTER, got {row['status']}"
         )
@@ -169,8 +169,8 @@ def test_each_strategy_strategy_id_written_to_pool(monkeypatch):
         plan = _raw_plan(sid)
         _make_lab(monkeypatch, sid, plan, risk=_eligible_risk)
         report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
-        row = next(r for r in report["strategies"] if r["strategy_id"] == sid)
-        assert row["strategy_id"] == sid
+        row = next(r for r in report["strategies"] if r["model_id"] == sid)
+        assert row["model_id"] == sid
         assert row["strategy"] == STRATEGY_NAMES[sid]
 
 
@@ -186,18 +186,18 @@ def test_decision_engine_is_single_authority(monkeypatch):
     if selected is not None:
         assert selected["status"] == "SELECTED"
         assert report["diagnostics"]["selected_strategy_id"] == selected["strategy_id"]
-        assert selected["strategy_id"] in ALL_STRATEGY_IDS
+        assert selected["model_id"] in ALL_STRATEGY_IDS
 
 
 def test_all_five_strategies_independent_registry():
     """Yedi strateji ba\u015f\u0131ms\u0131r, ortak analiz servisleri kullanmadan kendi setup'ini \u00fcreter."""
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
-    ids = {r["strategy_id"] for r in report["strategies"]}
+    ids = {r["model_id"] for r in report["strategies"]}
     assert ids == ALL_STRATEGY_IDS
-    assert report["diagnostics"]["strategy_count"] == 5
+    assert report["diagnostics"]["strategy_count"] == 1
     for row in report["strategies"]:
-        assert row["strategy_id"] in ALL_STRATEGY_IDS
-        assert row["strategy"] == STRATEGY_NAMES[row["strategy_id"]]
+        assert row["model_id"] in ALL_STRATEGY_IDS
+        assert row["strategy"] == STRATEGY_NAMES[row["model_id"]]
         # Her strateji kendi data_usage raporuna sahip olmalidir.
-        usage = next(u for u in report["data_usage"] if u["strategy_id"] == row["strategy_id"])
-        assert usage["strategy_id"] == row["strategy_id"]
+        usage = next(u for u in report["data_usage"] if u["model_id"] == row["model_id"])
+        assert usage["model_id"] == row["model_id"]

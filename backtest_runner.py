@@ -12,6 +12,7 @@ Bu motor ise sinyali FİYAT GEÇMİŞİNDE oynatır:
 Amacı: "Bu sinyal filtresi gerçekten edge (beklenti) üretiyor mu?" sorusunu yanıtlamak.
 """
 
+from strategy_catalog import setup_group
 import logging
 import math
 
@@ -550,7 +551,7 @@ class BacktestRunner:
         for row in diagnostics.get("strategies") or []:
             if not isinstance(row, dict):
                 continue
-            strategy_id = str(row.get("strategy_id") or "UNKNOWN")
+            strategy_id = str(setup_group(row) or "UNKNOWN")
             item = self.strategy_observations.setdefault(strategy_id, {
                 "evaluations": 0, "raw_setups": 0, "common_filter_passed": 0,
                 "selected": 0, "common_filter_rejected": 0, "no_setup": 0,
@@ -574,7 +575,7 @@ class BacktestRunner:
         output = {}
         for strategy_id, observations in self.strategy_observations.items():
             trades = [trade for trade in self.history
-                      if str(trade.get("strategy_id") or "UNKNOWN") == strategy_id]
+                      if str(setup_group(trade) or "UNKNOWN") == strategy_id]
             output[strategy_id] = {
                 **dict(observations),
                 "filled_trades": len(trades),
@@ -582,10 +583,10 @@ class BacktestRunner:
             }
         # Preserve visibility for selected/traded strategies even if no diagnostics were emitted.
         for trade in self.history:
-            strategy_id = str(trade.get("strategy_id") or "UNKNOWN")
+            strategy_id = str(setup_group(trade) or "UNKNOWN")
             if strategy_id not in output:
                 trades = [item for item in self.history
-                          if str(item.get("strategy_id") or "UNKNOWN") == strategy_id]
+                          if str(setup_group(item) or "UNKNOWN") == strategy_id]
                 output[strategy_id] = {
                     "evaluations": 0, "raw_setups": 0, "common_filter_passed": 0,
                     "selected": 0, "common_filter_rejected": 0, "no_setup": 0,
@@ -1145,6 +1146,7 @@ class BacktestRunner:
         )
         return {
             "strategy_id": str(selected_strategy_id),
+            "model_id": (strategy_report.get("selected") or {}).get("model_id"),
             "signal_index": signal_index,
             "signal_time": int(candles[signal_index].time),
             "entry_index": fill_index,

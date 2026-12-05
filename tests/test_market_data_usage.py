@@ -138,7 +138,7 @@ def test_data_usage_lists_only_fields_the_strategy_reads():
     data["4h"] = []
 
     report = SevenStrategyLab().analyze(data)
-    rows = {row["strategy_id"]: row for row in report["data_usage"]}
+    rows = {row["model_id"]: row for row in report["data_usage"]}
 
     # Trend yalnızca 4h/1h/current_price okur: mikroyapı girdisi hiç listelenmez.
     assert set(rows["trend_pullback"]["generator_inputs"]) <= {"4h", "1h", "current_price"}
@@ -179,7 +179,7 @@ def test_data_usage_reports_filter_rejection_and_missing_reason(monkeypatch):
 
     data = {"symbol": SYMBOL, "15m": [], "1h": [], "4h": []}
     report = SevenStrategyLab().analyze(data)
-    row = next(r for r in report["data_usage"] if r["strategy_id"] == "trend_pullback")
+    row = next(r for r in report["data_usage"] if r["model_id"] == "trend_pullback")
 
     assert row["status"] == "BLOCKED_COMMON_FILTER"
     assert row["setup_produced"] is True
@@ -190,7 +190,7 @@ def test_data_usage_reports_filter_rejection_and_missing_reason(monkeypatch):
 
 def test_data_usage_reports_missing_reason_when_no_setup_produced():
     empty = SevenStrategyLab().analyze({"symbol": SYMBOL, "15m": [], "1h": [], "4h": []})
-    empty_row = next(r for r in empty["data_usage"] if r["strategy_id"] == "trend_pullback")
+    empty_row = next(r for r in empty["data_usage"] if r["model_id"] == "trend_pullback")
 
     assert empty_row["setup_produced"] is False
     assert empty_row["common_filter_result"] == "NOT_REACHED"
@@ -287,7 +287,7 @@ def test_liquidation_setup_passes_common_filter_and_is_selected(monkeypatch):
     assert specialist["state"] == "AVAILABLE"
     assert specialist["oi_change_pct"] == pytest.approx(-5.0)
     assert specialist["setup_generation"] is False
-    assert not any(row["strategy_id"] == "liquidation_cascade" for row in report["strategies"])
+    assert not any(row["model_id"] == "liquidation_cascade" for row in report["strategies"])
 
 
 def _usage_row(strategy_id, strategy, **overrides):

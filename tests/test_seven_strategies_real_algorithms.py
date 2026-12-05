@@ -107,7 +107,7 @@ def test_trend_pullback_real_data_produces_long():
     plan = trend_generate(data)
     assert plan is not None, "trend_pullback must produce a setup from its positive fixture"
     if plan is not None:
-        assert plan["strategy_id"] == "trend_pullback"
+        assert (plan["strategy_id"], plan["model_id"]) == ("smc", "trend_pullback")
         assert plan["direction"] in ("LONG", "SHORT")
         # Strategy generators return raw setups; the common filter later
         # finalizes structural stop and three opposing-liquidity targets.
@@ -162,7 +162,7 @@ def test_volatility_breakout_real_data():
     plan = breakout_generate(data)
     assert plan is not None, "volatility_breakout must produce a setup from its positive fixture"
     if plan is not None:
-        assert plan["strategy_id"] == "volatility_breakout"
+        assert (plan["strategy_id"], plan["model_id"]) == ("smc", "volatility_breakout")
         assert plan["direction"] in ("LONG", "SHORT")
         assert plan["entry"] > 0
         # No specialist_evidence is supplied in this fixture: specialist motors
@@ -217,7 +217,7 @@ def test_mean_reversion_real_data_range_regime():
     assert plan is not None, "mean_reversion must produce a setup from its positive fixture"
     assert plan["rejection_extreme"] == min(bar.low for bar in data["15m"][-2:])
     if plan is not None:
-        assert plan["strategy_id"] == "mean_reversion"
+        assert (plan["strategy_id"], plan["model_id"]) == ("smc", "mean_reversion")
         assert plan["direction"] in ("LONG", "SHORT")
         # No specialist outputs are supplied: native strategy rules suffice.
         assert plan["specialist_evidence"] == []
@@ -234,7 +234,7 @@ def test_mean_reversion_specialist_disagreement_does_not_block_setup():
     ]
     plan = mean_reversion_generate(data, {"label": "RANGE", "adx": 15})
     assert plan is not None, "specialist disagreement must not veto a valid native setup"
-    assert plan["strategy_id"] == "mean_reversion"
+    assert (plan["strategy_id"], plan["model_id"]) == ("smc", "mean_reversion")
     assert plan["specialist_evidence_count"] == 2
     assert {row["motor"] for row in plan["specialist_evidence"]} == {
         "market_phase", "market_regime",
@@ -370,7 +370,7 @@ def test_orderflow_real_data_buy_side():
     plan = orderflow_generate(data)
     assert plan is not None, "orderflow_momentum must produce a setup from its positive fixture"
     if plan is not None:
-        assert plan["strategy_id"] == "orderflow_momentum"
+        assert (plan["strategy_id"], plan["model_id"]) == ("smc", "orderflow_momentum")
         assert plan["direction"] == "LONG"
         metrics = plan.get("orderflow_metrics", {})
         assert metrics.get("trade_delta", 0) > 0

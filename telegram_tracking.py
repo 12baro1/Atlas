@@ -1,4 +1,5 @@
 """Chat-scoped theoretical signals. All transitions share the pool transaction."""
+from strategy_catalog import setup_group
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -78,7 +79,7 @@ def _same_trade_setup(previous, setup, previous_id):
     """Closed plans must not be reopened by republishing identical trade geometry."""
     if previous_id == setup.get("setup_id"):
         return True
-    if previous.get("strategy_id") != setup.get("strategy_id"):
+    if setup_group(previous) != setup_group(setup):
         return False
     if previous.get("direction") != setup.get("direction"):
         return False

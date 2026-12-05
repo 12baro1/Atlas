@@ -31,7 +31,7 @@ from types import SimpleNamespace
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS
+from strategy_catalog import SMC_MODEL_LABELS, SPECIALIST_LABELS
 from telegram_prices import confirmed_target_levels, format_price as _format_price, format_plan_levels, tracked_levels
 
 import requests
@@ -1332,12 +1332,12 @@ class TelegramCommandService:
         rows = telemetry.get("per_strategy") or {}
         specialists = telemetry.get("specialists") or {}
         lines = [
-            "ATLAS | 5 İŞLEM STRATEJİSİ + 2 ANALİZ UZMANI",
+            "ATLAS | SMC MODELLERİ + 2 ANALİZ UZMANI",
             f"Toplam analiz: {telemetry.get('analyses', 0)}",
             "",
-            "İŞLEM STRATEJİLERİ — setup üretir",
+            "SMC İŞLEM MODELLERİ — setup üretir",
         ]
-        for key, label in TRADE_STRATEGY_LABELS.items():
+        for key, label in SMC_MODEL_LABELS.items():
             item = rows.get(key) or {}
             no_setup = sum(int(item.get(field, 0) or 0) for field in (
                 "no_setup", "condition_not_met", "missing_data",
@@ -2027,7 +2027,7 @@ class TelegramCommandService:
         shown = False
         if isinstance(evidence, dict):
             from strategy_performance import DEFAULT_GATES
-            for strategy, label in TRADE_STRATEGY_LABELS.items():
+            for strategy, label in SMC_MODEL_LABELS.items():
                 sample = evidence.get(strategy) or {}
                 count = sample.get("oos_trades") or 0
                 if not count:
@@ -2054,14 +2054,14 @@ class TelegramCommandService:
         rows = telemetry.get("per_strategy") or {}
         specialists = telemetry.get("specialists") or {}
         lines = [
-            "ATLAS | 5 STRATEJİ + 2 ANALİZ UZMANI",
+            "ATLAS | SMC MODELLERİ + 2 ANALİZ UZMANI",
             "",
             f"Analiz: {telemetry.get('analyses', 0)}",
             f"Ham setup: {telemetry.get('raw_setups_generated', 0)}",
             "",
-            "İŞLEM STRATEJİLERİ",
+            "SMC İŞLEM MODELLERİ",
         ]
-        for key, label in TRADE_STRATEGY_LABELS.items():
+        for key, label in SMC_MODEL_LABELS.items():
             item = rows.get(key) or {}
             no_setup = sum(int(item.get(k, 0) or 0) for k in (
                 "no_setup", "condition_not_met", "missing_data",

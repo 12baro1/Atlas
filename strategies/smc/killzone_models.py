@@ -14,16 +14,8 @@ from price_precision import normalize_tick_size, snap_price_to_tick
 from strategies.smc.stop_geometry import structural_stop
 from shared.analysis_services import _atr, _current_price
 
-MODEL_NAMES = {
-    "SESSION_REVERSAL": "Session Reversal",
-    "SESSION_CONTINUATION": "Session Continuation",
-    "JUDAS_SWING": "Judas Swing",
-    "AMD": "Power of Three / AMD",
-    "SESSION_RANGE_BREAKOUT": "Session Range Breakout",
-    "LIQUIDITY_SWEEP_RECLAIM": "Liquidity Sweep & Reclaim",
-    "VOLATILITY_EXPANSION": "Volatility Expansion",
-    "SILVER_BULLET": "ICT Silver Bullet",
-}
+from strategy_catalog import KILLZONE_MODEL_NAMES as MODEL_NAMES
+
 _REVERSAL = {"SWEPT", "RECLAIMED"}
 FIVE_MS = TF_PERIOD_MS["5m"]
 _RETEST_MODELS = {"SESSION_CONTINUATION", "LIQUIDITY_SWEEP_RECLAIM"}

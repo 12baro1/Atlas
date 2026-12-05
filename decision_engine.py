@@ -3,6 +3,7 @@ decision_engine.py
 Atlas Decision Engine v3
 """
 
+from strategy_catalog import KILLZONE_MODEL_NAMES
 import math
 
 from config import Config
@@ -40,11 +41,13 @@ class DecisionEngine:
             net_rr = finite(item.get("estimated_net_rr"))
             strength = finite(item.get("strength"))
             regime_fit = finite(item.get("regime_fit"))
+            killzone = item.get("strategy_id") == "smc" and item.get("model_id") in KILLZONE_MODEL_NAMES
             return (
-                int(item.get("strategy_id") == "smc" and bool(item.get("model_id"))),
+                int(killzone),
                 round(strength * regime_fit, 4),
                 round(net_rr, 6),
-                str(item.get("strategy_id") or ""),
+                not killzone and bool((item.get("model_context") or {}).get("corroborated")),
+                "smc" if killzone else str(item.get("model_id") or item.get("strategy_id") or ""),
             )
 
         return max(eligible, key=rank)

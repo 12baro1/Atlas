@@ -130,7 +130,7 @@ def test_killzone_candidate_uses_5m_without_h4_choch():
     data, smc = smc_snapshot()
     smc["analysis"]["smc_h4_structure"] = []
     report = SevenStrategyLab().analyze(data, smc_result=smc)
-    assert report["diagnostics"]["strategy_count"] == 5
+    assert report["diagnostics"]["strategy_count"] == 1
     assert report["diagnostics"]["specialist_count"] == 2
     selected = report["selected"]
     assert selected["strategy_id"] == "smc"
@@ -141,7 +141,7 @@ def test_killzone_candidate_uses_5m_without_h4_choch():
     assert any(event.startswith("5m:structure:") for event in selected["supporting_event_ids"])
     assert "5m" in selected["killzone"]["confirmation"]
     assert len([row for row in report["diagnostics"]["killzone_models"] if row["selected"]]) == 1
-    smc_row = next(row for row in report["diagnostics"]["strategies"] if row["strategy_id"] == "smc")
+    smc_row = next(row for row in report["diagnostics"]["strategies"] if row["model_id"] == selected["model_id"])
     assert smc_row["status"] == "SELECTED"
 
     # Empty or failed 5m evidence never turns a 15m hypothesis into a plan.
@@ -597,7 +597,7 @@ def test_model_diagnostics_include_zeroes_and_preserve_native_smc_failure():
     diag = report['diagnostics']
     assert report['selected']['model_id']
     assert len(diag['native_strategies']) == 5
-    native_smc = next(row for row in diag['native_strategies'] if row['strategy_id'] == 'smc')
+    native_smc = next(row for row in diag['native_strategies'] if row['model_id'] == 'smc')
     assert not native_smc['selected'] and native_smc['status'] != 'SELECTED'
     assert len(diag['killzone_evaluations']) == 8
     silver = next(row for row in diag['killzone_evaluations'] if row['model_id'] == 'SILVER_BULLET')

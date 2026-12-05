@@ -61,13 +61,13 @@ TELEGRAM_COMMANDS = [
 
     # Performans ve öğrenme
     TelegramCommand("performans", "Otomatik sinyal ve manuel işlem performansı", "handle_performance", "performance"),
-    TelegramCommand("istatistik", "Beş işlem stratejisi, iki uzman ve ortak filtre", "handle_statistics", "performance"),
+    TelegramCommand("istatistik", "SMC işlem modelleri, iki uzman ve ortak filtre", "handle_statistics", "performance"),
     TelegramCommand("ogrenme", "Öğrenme motoru verisi", "handle_learning", "performance"),
 
     # Sistem ve yardım
     TelegramCommand("start", "Atlas komutlarını göster", "handle_start", "system"),
     TelegramCommand("durum", "Bot ve servis durumu (VPS, tarama, bağlantı)", "handle_status", "system"),
-    TelegramCommand("motorlar", "Beş işlem stratejisi ve iki kanıt uzmanı", "handle_motors", "system"),
+    TelegramCommand("motorlar", "SMC işlem modelleri ve iki kanıt uzmanı", "handle_motors", "system"),
     TelegramCommand("veri", "Gate.io piyasa envanteri ve veri bağlantısı", "handle_data_status", "system"),
     TelegramCommand("sistem", "Sunucu CPU, RAM ve disk kullanımı", "handle_system", "system"),
     TelegramCommand("yardim", "Komut listesi ve kullanım", "handle_help", "system"),

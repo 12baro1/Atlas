@@ -30,7 +30,7 @@ def generate(data, regime):
         return None
     previous_bands = _bollinger(closes[:-1])
     previous_rsi = _rsi(closes[:-1])
-    deviation_evidence = statistical_deviation(closes, 20)
+    deviation_evidence = (data.get("model_evidence") or {}).get("mean_reversion") or statistical_deviation(closes, 20)
     divergence_evidence = rsi_divergence(candles, [_rsi(closes[:i+1]) for i in range(len(closes))])
     if previous_bands is None or previous_rsi is None:
         return None
@@ -97,7 +97,7 @@ def generate(data, regime):
                                           "directional_regime": directional_regime,
                                           "vwap_distance_atr": round(vwap_distance_atr, 3),
                                           "rejection_wick_ratio": round(rejection_wick, 3),
-                                          "statistical_deviation": deviation_evidence, "rsi_divergence": divergence_evidence}
+                                          "statistical_deviation": dict(deviation_evidence), "rsi_divergence": divergence_evidence}
     if plan:
         attach_strategy_evidence(plan, specialist_evidence)
     return plan

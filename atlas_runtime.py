@@ -11,7 +11,7 @@ import traceback
 from weakref import WeakValueDictionary
 import time
 from collections import defaultdict, deque
-from strategy_catalog import TRADE_STRATEGY_IDS, SPECIALIST_IDS
+from strategy_catalog import SMC_MODEL_LABELS, SPECIALIST_IDS, model_group
 from typing import Any, Dict, Optional
 from config import Config
 from data_engine import exchange, get_correlation_universe, get_market_data, get_smt_universe
@@ -312,7 +312,7 @@ class AtlasRuntime:
     def _strategy_telemetry_locked(self):
         per_strategy = {}
         for strategy_id, raw_counts in self._strategy_telemetry["per_strategy"].items():
-            if strategy_id not in TRADE_STRATEGY_IDS:
+            if strategy_id not in SMC_MODEL_LABELS:
                 continue
             counts = {
                 key: value for key, value in raw_counts.items()
@@ -933,9 +933,9 @@ class AtlasRuntime:
                                         for reason in item.get("rejection_reasons") or []
                                     ],
                                 },
-                                "blocked_strategies": [row["strategy_id"] for row in diagnostics["strategies"]
+                                "blocked_strategies": [model_group(row["strategy_id"], row.get("model_id")) for row in diagnostics["strategies"]
                                                        if row.get("strategy_id") and row.get("status") == "BLOCKED_COMMON_FILTER"],
-                                "broken": [row["strategy_id"] for row in diagnostics.get("strategies", [])
+                                "broken": [model_group(row["strategy_id"], row.get("model_id")) for row in diagnostics.get("strategies", [])
                                            if row.get("strategy_id") and row.get("status") in
                                            {"NO_SETUP", "CONDITION_NOT_MET"}]}
                     self._register_result(result)
@@ -1202,7 +1202,7 @@ class AtlasRuntime:
         # Deterministic id: re-scans of an unchanged setup produce the same id,
         # so the pool stays idempotent and dedup can never merge two strategies.
         setup_id = "setup:{}:{}:{}:{}:{}:{}:{}:{}:{}".format(
-            symbol, strategy_id, direction, entry_type, entry, stop, tp1, tp2, tp3
+            symbol, model_group(strategy_id, selected.get("model_id")), direction, entry_type, entry, stop, tp1, tp2, tp3
         )
 
         reasons = [str(r) for r in (selected.get("reasons") or []) if r]
@@ -1284,8 +1284,8 @@ class AtlasRuntime:
                     counts["analyses"] += 1
                     counts["last_state"] = str(evidence.get("state") or "UNKNOWN")
                 for row in diagnostics.get("strategies") or []:
-                    strategy_id = str(row.get("strategy_id") or "unknown")
-                    if strategy_id not in TRADE_STRATEGY_IDS:
+                    strategy_id = model_group(row.get("strategy_id"), row.get("model_id"))
+                    if strategy_id not in SMC_MODEL_LABELS:
                         continue
                     counts = telemetry["per_strategy"][strategy_id]
                     counts["analyses"] = counts.get("analyses", 0) + 1
