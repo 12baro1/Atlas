@@ -20,7 +20,9 @@ def _key_part(value, references):
         return ("float", value.hex()) if math.isfinite(value) else ("float", repr(value))
     if isinstance(value, (list, tuple)):
         if all(item is None or isinstance(item, (str, bytes, int, float, bool)) for item in value):
-            return (type(value).__name__, tuple(_key_part(item, references) for item in value))
+            # Tuple equality checks the complete numeric window. Reuse its immutable
+            # elements so overlapping RSI/Bollinger windows do not copy every float.
+            return (type(value).__name__, tuple(value))
         # Candle/model collections are stable for the duration of one analysis
         # call. Identity avoids walking thousands of bars just to form a cache key.
         references[id(value)] = value
