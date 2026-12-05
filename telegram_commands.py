@@ -44,8 +44,8 @@ TELEGRAM_COMMANDS = [
     TelegramCommand("taramadurdur", "Arka plan taramasını durdur", "handle_scan_stop", "scan"),
     TelegramCommand("taramadevam", "Duraklatılmış taramayı kaldığı yerden sürdür", "handle_scan_resume", "scan"),
     TelegramCommand("yenile", "Gate.io piyasa envanterini yenile", "handle_refresh", "scan"),
-    TelegramCommand("eniyi5", "Havuzdan en iyi 5 güncel setup ve takip durumu", "handle_best_five", "scan"),
-    TelegramCommand("eniyi10", "Havuzdan en iyi 10 güncel setup ve takip durumu", "handle_best_ten", "scan"),
+    TelegramCommand("eniyi5", "Havuzdaki en iyi 5 güncel setup’ı göster ve takibe al", "handle_best_five", "scan"),
+    TelegramCommand("eniyi10", "Havuzdaki en iyi 10 güncel setup’ı göster ve takibe al", "handle_best_ten", "scan"),
     TelegramCommand("havuz", "Havuzdaki doğrulanmış setup listesini göster", "handle_pool", "setup"),
     TelegramCommand("havuzdurum", "Kalıcı setup havuzu durumu", "handle_pool_status", "setup"),
     TelegramCommand("setup", "Belirtilen sembolün havuz setup detayları (örn: /setup BTC)", "handle_setup_symbol", "setup", True, "symbol"),
@@ -61,13 +61,13 @@ TELEGRAM_COMMANDS = [
 
     # Performans ve öğrenme
     TelegramCommand("performans", "Otomatik sinyal ve manuel işlem performansı", "handle_performance", "performance"),
-    TelegramCommand("istatistik", "Beş işlem stratejisi, iki uzman ve ortak filtre", "handle_statistics", "performance"),
+    TelegramCommand("istatistik", "Setup, alt motor ve ortak filtre istatistikleri", "handle_statistics", "performance"),
     TelegramCommand("ogrenme", "Öğrenme motoru verisi", "handle_learning", "performance"),
 
     # Sistem ve yardım
     TelegramCommand("start", "Atlas komutlarını göster", "handle_start", "system"),
     TelegramCommand("durum", "Bot ve servis durumu (VPS, tarama, bağlantı)", "handle_status", "system"),
-    TelegramCommand("motorlar", "Beş işlem stratejisi ve iki kanıt uzmanı", "handle_motors", "system"),
+    TelegramCommand("motorlar", "SMC setup üretimi ve alt motorların kanıt katkısı", "handle_motors", "system"),
     TelegramCommand("veri", "Gate.io piyasa envanteri ve veri bağlantısı", "handle_data_status", "system"),
     TelegramCommand("sistem", "Sunucu CPU, RAM ve disk kullanımı", "handle_system", "system"),
     TelegramCommand("yardim", "Komut listesi ve kullanım", "handle_help", "system"),
@@ -141,9 +141,9 @@ def format_help_text() -> str:
         lines.append("")
     lines.extend([
         "KULLANIM NOTLARI",
-        "• /eniyi5 ve /eniyi10 mevcut havuzu okur; yeni tarama başlatmaz.",
+        "• /havuz yalnızca listeler; /eniyi5 ve /eniyi10 uygun planları takibe alır, tarama başlatmaz.",
         "• /taramadurum yalnızca tarama kuyruğunu gösterir.",
-        "• /havuzdurum havuz sayılarını, /istatistik 5 strateji ve 2 analiz uzmanını gösterir.",
+        "• /havuzdurum havuz sayılarını, /istatistik setup ve ortak filtre sonuçlarını gösterir.",
         "• /islemler bu sohbetin çağırdığı setupları ve sinyal sonuçlarını gösterir.",
         "• /performans toplam kazanç, toplam kayıp ve net sonucu R cinsinden raporlar.",
         "• Atlas otomatik emir göndermez.",

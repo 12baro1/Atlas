@@ -907,7 +907,18 @@ class SevenStrategyLab:
 
         # Evidence-only specialists never return trade candidates.
         from shared.specialist_metrics import analyze_relative_strength, analyze_liquidation_pressure
-        specialist_evidence = {"relative_strength": analyze_relative_strength(data)}
+        try:
+            relative = analyze_relative_strength(data)
+            if not isinstance(relative, dict):
+                raise TypeError("Relative strength evidence must be a mapping")
+        except Exception as exc:
+            if not self.live_smc_only:
+                raise
+            logging.getLogger(__name__).warning(
+                "SMC advisory motor relative_strength failed: %s", type(exc).__name__
+            )
+            relative = {"state": "ERROR", "direction": None}
+        specialist_evidence = {"relative_strength": relative}
         if not self.live_smc_only:
             # OI/funding change alone cannot identify a directional liquidation.
             specialist_evidence["liquidation_cascade"] = analyze_liquidation_pressure(data)
@@ -934,6 +945,8 @@ class SevenStrategyLab:
                 key: relative[key] for key in ("state", "direction", "sample_count", "relative_alpha_12x4h") if key in relative
             }
             motor_status["relative_strength"] = relative.get("state") or "UNAVAILABLE"
+            record_stage(data, "SMC_MOTOR_EVIDENCE", source="relative_strength",
+                         availability=motor_status["relative_strength"])
             # Advisory modules can publish directional observations only.
             for key, run in motors.items():
                 try:
