@@ -14,7 +14,7 @@ olarak kullan\u0131l\u0131r. T\u00fcm testler offline ve fixture tabanl\u0131d\u
 """
 import pytest
 
-from strategy_lab import SevenStrategyLab, STRATEGY_NAMES
+from strategy_lab import LegacyResearchModelSuite as SevenStrategyLab, STRATEGY_NAMES
 import strategy_lab
 
 

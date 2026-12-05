@@ -38,7 +38,7 @@ def test_no_setup_trend_evidence_can_change_final_selection(monkeypatch, with_tr
     data = _trend_without_pullback()
     if not with_trend:
         data["4h"] = []
-    report = strategy_lab.SevenStrategyLab().analyze(data)
+    report = strategy_lab.LegacyResearchModelSuite().analyze(data)
     rows = {row["strategy_id"]: row for row in report["strategies"]}
     assert rows["trend_pullback"]["status"] not in {"SELECTED", "FILTERED_NOT_SELECTED"}
     assert report["selected"]["strategy_id"] == expected

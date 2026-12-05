@@ -17,7 +17,7 @@ from strategies.candidate import _raw_candidate
 from shared.specialist_evidence import evidence_for_strategy, attach_strategy_evidence
 
 
-def generate(data, regime):
+def _evaluate(data, regime, *, evidence_only):
     # Specialist motors are optional, read-only context. Their absence or
     # directional disagreement must never gate a setup; native mean-reversion
     # rules below exclusively determine strategy eligibility.
@@ -51,6 +51,8 @@ def generate(data, regime):
     vwap = _vwap(candles[-20:])
     publish(data, "mean_reversion", reentry, zscore=zscore, rsi=rsi,
             divergence=divergence_evidence.get("state"), vwap=vwap)
+    if evidence_only:
+        return None
     direction = None
     if (prev_close < prev_lower and close > lower and rsi <= 45
             and rsi > previous_rsi and quality["direction"] == "BULLISH"
@@ -110,3 +112,12 @@ def generate(data, regime):
     if plan:
         attach_strategy_evidence(plan, specialist_evidence)
     return plan
+
+def analyze_evidence(data, regime):
+    """Publish observations only; never reach setup construction."""
+    _evaluate(data, regime, evidence_only=True)
+
+
+def generate(data, regime):
+    """Legacy standalone setup, for explicitly isolated research only."""
+    return _evaluate(data, regime, evidence_only=False)

@@ -18,7 +18,7 @@ from strategies.candidate import _raw_candidate
 from shared.specialist_evidence import evidence_for_strategy, attach_strategy_evidence
 
 
-def generate(data):
+def _evaluate(data, *, evidence_only):
     specialist_evidence = evidence_for_strategy(data, "trend_pullback")
     h4, h1 = data.get("4h") or [], data.get("1h") or []
     c4, c1 = _series(h4), _series(h1)
@@ -50,6 +50,8 @@ def generate(data):
     trend_direction = ("LONG" if e20 > e50 and bullish_dmi and trend_slope > 0 else
                        "SHORT" if e20 < e50 and bearish_dmi and trend_slope < 0 else None)
     publish(data, "trend_pullback", trend_direction, adx=adx_value, slope_atr=trend_slope)
+    if evidence_only:
+        return None
     if (e20 > e50 and bullish_dmi and entry > e1 and entry <= e1 + 1.50 * atr
             and (low <= e1 * 1.005 or prev_low <= e1 * 1.003)
             and close > prev_close and quality["direction"] == "BULLISH"
@@ -93,3 +95,12 @@ def generate(data):
     if plan:
         attach_strategy_evidence(plan, specialist_evidence)
     return plan
+
+def analyze_evidence(data):
+    """Publish observations only; never reach setup construction."""
+    _evaluate(data, evidence_only=True)
+
+
+def generate(data):
+    """Legacy standalone setup, for explicitly isolated research only."""
+    return _evaluate(data, evidence_only=False)

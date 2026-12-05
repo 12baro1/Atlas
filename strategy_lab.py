@@ -12,10 +12,10 @@ from statistics import median
 
 from strategies.smc.models.orderflow import _ORDERBOOK_ENGINE
 from strategies.smc.models import setup_models
-from strategies.smc.models.evidence import apply_peer_evidence, publish_native
+from strategies.smc.models.evidence import apply_peer_evidence, apply_support_to_smc, publish_native
 from strategies.candidate import STRATEGY_NAMES, _configured_partial_tp_weights, _raw_candidate
 from market_plan_safety import market_entry_distance_ok
-from strategy_catalog import TRADE_STRATEGY_IDS, SPECIALIST_IDS
+from strategy_catalog import TRADE_STRATEGY_IDS, HISTORICAL_STRATEGY_IDS, SMC_EVIDENCE_LABELS, SPECIALIST_IDS
 from shared.analysis_services import _current_price, _entry_reference
 from shared.microstructure_services import _trade_flow
 from risk_engine import RiskEngine
@@ -858,7 +858,9 @@ def _strategy_data_usage(strategy_id, data, smc_result=None):
 
 
 class SMCModelSuite:
-    """Run the SMC model suite with two evidence-only specialists."""
+    """Run the sole SMC candidate with evidence-only supporting motors."""
+
+    _legacy_research = False
 
     def __init__(self, decision_engine=None):
         # The main engine injects its one decision authority. Standalone use
@@ -892,16 +894,16 @@ class SMCModelSuite:
                 "note": "Shared services produce market evidence only; strategy decisions stay in each generator.",
             },
         )
-        evaluators = setup_models(
-            trend=lambda: _trend_pullback(data),
-            breakout=lambda: _volatility_breakout(data),
-            reversion=lambda: _mean_reversion(data, regime),
-            orderflow=lambda: _orderflow_momentum(data),
-            native=lambda: _smc_candidate(smc_result, data),
-        )
-
-        if set(evaluators) != TRADE_STRATEGY_IDS:
-            raise RuntimeError("Trade generator registry does not match the approved SMC model keys.")
+        evaluators = {"smc": lambda: _smc_candidate(smc_result, data)}
+        if self._legacy_research:
+            evaluators = setup_models(
+                trend=lambda: _trend_pullback(data), breakout=lambda: _volatility_breakout(data),
+                reversion=lambda: _mean_reversion(data, regime), orderflow=lambda: _orderflow_momentum(data),
+                native=lambda: _smc_candidate(smc_result, data),
+            )
+        active_ids = HISTORICAL_STRATEGY_IDS if self._legacy_research else TRADE_STRATEGY_IDS
+        if set(evaluators) != active_ids:
+            raise RuntimeError("Candidate registry does not match role policy.")
 
         # Evidence-only specialists never return trade candidates.
         from shared.specialist_metrics import analyze_relative_strength, analyze_liquidation_pressure
@@ -919,9 +921,40 @@ class SMCModelSuite:
         data = dict(data, shared_specialist_evidence=specialist_evidence,
                     _smc_model_evidence=model_evidence)
         publish_native(data, smc_result)
+        motor_rows, killzone_models, killzone_error = {}, [], None
+        if not self._legacy_research:
+            from strategies.smc.models import trend, breakout, mean_reversion, orderflow, killzone_evidence
+            motors = {
+                "trend_pullback": lambda: trend.analyze_evidence(data),
+                "volatility_breakout": lambda: breakout.analyze_evidence(data),
+                "mean_reversion": lambda: mean_reversion.analyze_evidence(data, regime),
+                "orderflow_momentum": lambda: orderflow.analyze_evidence(data),
+                "killzone": lambda: killzone_evidence.analyze_evidence(data, smc_result),
+            }
+            for motor, analyze_motor in motors.items():
+                state, reason = "UNAVAILABLE", None
+                try:
+                    result = analyze_motor()
+                    if motor == "killzone":
+                        killzone_models, state = result
+                    elif motor in model_evidence:
+                        state = "AVAILABLE"
+                except Exception as exc:
+                    model_evidence.pop(motor, None)
+                    state, reason = "ERROR", f"{type(exc).__name__}: {exc}"
+                    if motor == "killzone":
+                        killzone_error = "KILLZONE_EVIDENCE_ERROR"
+                    logging.getLogger(__name__).warning("SMC advisory motor %s failed: %s", motor, type(exc).__name__)
+                motor_rows[motor] = {
+                    "name": SMC_EVIDENCE_LABELS[motor], "role": "SMC_EVIDENCE",
+                    "state": state, "setup_generation": False,
+                    "direction": (model_evidence.get(motor) or {}).get("direction"), "reason": reason,
+                    "data_usage": _strategy_data_usage(motor, data, smc_result) if motor != "killzone" else {
+                        "generator_inputs": {"15m": "CLOSED_CANDLES", "5m": "LAZY_CONFIRMATION"}},
+                }
+                record_stage(data, "SMC_MOTOR_EVIDENCE", source=motor, availability=state, reason=reason)
 
-        # Stage 1: each strategy only creates its own setup. No common risk,
-        # edge, ranking, fee, or portfolio gate runs in these evaluators.
+        # Stage 1: only the native SMC can propose live trade geometry.
         generated = []
         results = []
         for strategy_id, evaluator in evaluators.items():
@@ -966,6 +999,11 @@ class SMCModelSuite:
                     key: {field: value for field, value in evidence.items() if field != "data_usage"}
                     for key, evidence in specialist_evidence.items()
                 }
+                if not self._legacy_research:
+                    # The sole producer's output never carries a standalone
+                    # model tag into risk, pool, or tracking.
+                    candidate.pop("model_id", None)
+                    candidate.pop("killzone", None)
                 candidate["strategy_id"] = strategy_id
                 candidate["strategy_family"] = "smc"
                 candidate["trade_model_id"] = (
@@ -1014,15 +1052,14 @@ class SMCModelSuite:
                 )
 
         for candidate in generated:
-            apply_peer_evidence(candidate, model_evidence)
+            if self._legacy_research:
+                apply_peer_evidence(candidate, model_evidence)
+            else:
+                apply_support_to_smc(candidate, model_evidence)
 
-        # Preserve native results before the public SMC row is represented by
-        # its best submodel. References retain their final shared-filter status.
         native_results = list(results)
-        killzone_models = []
         alternatives = []
-        killzone_error = None
-        if Config.KILLZONE_ENABLED:
+        if self._legacy_research and Config.KILLZONE_ENABLED:
             from strategies.smc.strategy import generate_killzone
 
             try:
@@ -1321,12 +1358,15 @@ class SMCModelSuite:
             data_usage.append(row)
 
         return {
-            "version": 3,
+            "version": 4 if not self._legacy_research else 3,
             "symbol": data.get("symbol"),
             "trace_id": trace_id(data),
-            "pipeline": ["SMC_MODEL_SUITE", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"],
+            "pipeline": (["RESEARCH_MODEL_SUITE", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"]
+                         if self._legacy_research else
+                         ["EVIDENCE_MOTORS", "SMC_ONLY_SETUP", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"]),
             "strategy_family": "smc",
             "smc_model_evidence": model_evidence,
+            "evidence_motors": motor_rows,
             "diagnostics": {
                 "strategy_count": 1,
                 "model_group_count": len(diagnostic_rows),
@@ -1356,15 +1396,20 @@ class SMCModelSuite:
             "candidate_count": len(generated),
             "validated_candidate_count": len(eligible),
             "selected": selected,
-            "selection_method": "single_common_filter_then_killzone_priority_strength_net_rr_rank",
+            "selection_method": ("legacy_research_competition" if self._legacy_research else "native_smc_only"),
             "performance_status": "OBSERVATIONAL_ONLY_NOT_AN_ELIGIBILITY_GATE",
             "warning": (
-                "Strategy-native setup rules remain inside each generator. All shared risk, "
-                "execution-cost and minimum-net-RR checks run once in the common filter. "
-                "Historical strategy performance is observational and does not suppress setup generation."
+                "Live setup geometry belongs only to native SMC. Motor evidence adjusts quality, "
+                "never bypassing structural entry requirements or the shared risk and net-RR checks."
+                if not self._legacy_research else "Historical standalone models: paper research only."
             ),
         }
 
 
-# Keep third-party research scripts and existing test hooks compatible.
+class LegacyResearchModelSuite(SMCModelSuite):
+    """Historical comparison only; never used by AtlasEngine or its live runtime."""
+    _legacy_research = True
+
+
+# Backwards-compatible import uses the production policy.
 SevenStrategyLab = SMCModelSuite

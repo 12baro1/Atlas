@@ -48,3 +48,28 @@ def apply_peer_evidence(candidate, pool):
              and item.get("direction") in ("LONG", "SHORT")]
     candidate["smc_peer_evidence"] = peers
     candidate["smc_peer_rank_adjustment"] = sum(votes) / len(votes) if votes else 0.0
+
+
+def apply_support_to_smc(candidate, pool):
+    """Attach bounded advisory confluence to the actual SMC quality score."""
+    direction = candidate.get("direction")
+    peers = {key: item for key, item in pool.items() if key != "smc"}
+    aligns, opposes = [], []
+    for key, item in peers.items():
+        peer_direction = item.get("direction")
+        if direction in ("LONG", "SHORT") and peer_direction in ("LONG", "SHORT"):
+            (aligns if peer_direction == direction else opposes).append(key)
+    candidate["smc_peer_evidence"] = peers
+    candidate["smc_supporting_motors"] = aligns
+    candidate["smc_opposing_motors"] = opposes
+    total_votes = len(aligns) + len(opposes)
+    raw_strength = candidate.get("strength")
+    adjustment = 0.0
+    if total_votes and isinstance(raw_strength, (int, float)) and math.isfinite(raw_strength) and 0 < raw_strength <= 100:
+        vote = (len(aligns) - len(opposes)) / total_votes
+        strength = min(100.0, max(0.0, raw_strength + vote))
+        adjustment = round(strength - raw_strength, 4)
+        candidate["strength"] = strength
+        candidate["reasons"] = [*(candidate.get("reasons") or []),
+            f"SMC analiz kanıtı: destek={', '.join(aligns) or 'yok'}; karşı={', '.join(opposes) or 'yok'}; kalite {adjustment:+.2f}"]
+    candidate["smc_evidence_quality_adjustment"] = adjustment

@@ -8,7 +8,7 @@ from core.candle import Candle
 from killzone_engine import BAR_MS, KillZoneEngine, _liquidity_state, _session_metrics
 from session_filter import SessionFilter
 from strategies.smc.killzone_models import _model_matches
-from strategy_lab import SevenStrategyLab
+from strategy_lab import LegacyResearchModelSuite as SevenStrategyLab
 
 NY = ZoneInfo("America/New_York")
 
@@ -687,3 +687,14 @@ def test_last_closed_micro_candle_must_hold_confirming_structural_break():
     failed = [*bars[:-1], candle(bars[-1].time, o=level, h=level+1, low=level-1, c=level)]
     assert confirm_opportunity(opportunity, (failed, atr, pivots, events, zones), context, data) == (
         [], "KILLZONE_5M_STRUCTURE_BREAK_LOST")
+
+
+def test_live_killzone_reports_structure_but_cannot_open_a_setup():
+    from strategy_lab import SMCModelSuite
+    data, smc = smc_snapshot()
+    report = SMCModelSuite().analyze(data, smc_result=smc)
+    assert report["selected"] is None
+    assert report["candidate_count"] == 0
+    assert any(row["verified"] for row in report["diagnostics"]["killzone_models"])
+    assert not any(row["raw"] or row["selected"] for row in report["diagnostics"]["killzone_models"])
+    assert report["smc_model_evidence"]["killzone"]["direction"] == "LONG"

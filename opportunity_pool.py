@@ -406,9 +406,9 @@ class OpportunityPool:
             self.add_candidate(candidate)
             self.validate_candidate(candidate.setup_id)
 
-    def prepare_best_reply(self, chat, count, *, performance=None, correlations=None, market_check=None):
+    def prepare_best_reply(self, chat, count, *, performance=None, correlations=None, market_check=None, native_only=False):
         items = self.follow_best(chat, count, subscribe=False, performance=performance,
-                                 correlations=correlations, market_check=market_check)
+                                 correlations=correlations, market_check=market_check, native_only=native_only)
         return items, self.tracking.displayed_observations(items)
 
     def follow_best_reply(self, chat, displayed, requested_at):
@@ -432,9 +432,9 @@ class OpportunityPool:
                     and self._fresh_validation(candidate, int(time.time() * 1000)))
 
     def follow_best(self, chat, count, symbol=None, setup_id=None, *, subscribe=True,
-                    performance=None, correlations=None, market_check=None):
+                    performance=None, correlations=None, market_check=None, native_only=False):
         with self._lock:
-            ranked = self.get_best_setups(limit=len(self._validated), performance=performance)
+            ranked = self.get_best_setups(limit=len(self._validated), performance=performance, native_only=native_only)
             if market_check is not None:
                 ranked = deepcopy(ranked)
         selected = {}
@@ -801,12 +801,14 @@ class OpportunityPool:
         direction: Optional[str] = None,
         min_rr: float = 0.0,
         min_confidence: float = 0.0,
-        limit: int = 50
+        limit: int = 50,
+        *, native_only=False,
     ) -> List[SetupCandidate]:
         """Get validated setups with optional filters."""
         with self._lock:
             now_ms = int(time.time()*1000)
-            candidates = [c for c in self._validated.values() if self._fresh_validation(c, now_ms)]
+            candidates = [c for c in self._validated.values() if self._fresh_validation(c, now_ms)
+                          and (not native_only or (c.strategy_id == "smc" and not c.model_id))]
             
             if symbol:
                 candidates = [c for c in candidates if c.symbol == symbol]
@@ -823,7 +825,7 @@ class OpportunityPool:
             candidates.sort(key=lambda c: (c.net_rr_after_costs, c.confidence), reverse=True)
             return deepcopy(candidates[:limit])
     
-    def get_best_setups(self, limit: int = 5, rank: str = "composite", *, performance=None) -> List[SetupCandidate]:
+    def get_best_setups(self, limit: int = 5, rank: str = "composite", *, performance=None, native_only=False) -> List[SetupCandidate]:
         """Read-only ranking of the validated pool.
 
         rank="composite" (default) uses a transparent heuristic score built
@@ -847,6 +849,8 @@ class OpportunityPool:
             now_ms = int(time.time() * 1000)
             candidates = []
             for c in self._validated.values():
+                if native_only and (c.strategy_id != "smc" or c.model_id):
+                    continue
                 if c.status != SetupStatus.VALIDATED.value or not self._fresh_validation(c, now_ms):
                     continue
                 # RR validity (finite and strictly positive)

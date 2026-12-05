@@ -277,7 +277,7 @@ def build_selected_strategy_card(result):
             "tp_levels": [],
             "rr": None,
             "net_rr": None,
-            "reason": "SMC modellerinde seçilebilir, doğrulanmış bir işlem planı yok.",
+            "reason": "SMC doğrulanmış bir işlem planı üretmedi.",
             "critical_blocks": ["NO_SELECTED_STRATEGY_PLAN"],
             "strategy_diagnostics": [
                 {
@@ -407,7 +407,7 @@ def build_selected_strategy_card(result):
         "strategy_family": selected.get("strategy_family"),
         "trade_model_id": selected.get("trade_model_id"),
         "smc_peer_evidence": selected.get("smc_peer_evidence") or {},
-        "smc_peer_rank_adjustment": selected.get("smc_peer_rank_adjustment"),
+        "smc_evidence_quality_adjustment": selected.get("smc_evidence_quality_adjustment"),
         "experimental": bool(selected.get("experimental")),
         "target_model": selected.get("target_model"),
         "estimated_net_rr_tp1": estimated_net_rr,

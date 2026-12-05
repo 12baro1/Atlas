@@ -11,7 +11,7 @@ import traceback
 from weakref import WeakValueDictionary
 import time
 from collections import defaultdict, deque
-from strategy_catalog import TRADE_STRATEGY_IDS, SPECIALIST_IDS
+from strategy_catalog import TRADE_STRATEGY_IDS, SPECIALIST_IDS, SMC_EVIDENCE_LABELS
 from typing import Any, Dict, Optional
 from config import Config
 from data_engine import exchange, get_correlation_universe, get_market_data, get_smt_universe
@@ -336,6 +336,7 @@ class AtlasRuntime:
             "killzone_models": {key: dict(value) for key, value in
                                 self._strategy_telemetry.get("killzone_models", {}).items()},
             "per_strategy": per_strategy,
+            "evidence_motors": {k: dict(v) for k, v in self._strategy_telemetry.get("evidence_motors", {}).items()},
             "specialists": {
                 key: dict(value)
                 for key, value in self._strategy_telemetry.get("specialists", {}).items()
@@ -914,6 +915,8 @@ class AtlasRuntime:
                     if not diagnostics.get("strategies"):
                         return {"ok": False, "error": "missing_strategy_evaluations"}
                     if selected:
+                        if selected.get("strategy_id") not in TRADE_STRATEGY_IDS or selected.get("model_id"):
+                            return {"ok": False, "symbol": symbol, "error": "NON_SMC_SETUP_REJECTED"}
                         from utils.signal_card import build_selected_strategy_card
                         if build_selected_strategy_card(result).get("decision_action") != "EXECUTE":
                             return {"ok": False, "error": "invalid_selected_plan"}
@@ -1261,17 +1264,29 @@ class AtlasRuntime:
             with self._lock:
                 telemetry = self._strategy_telemetry
                 telemetry["analyses"] += 1
-                telemetry["raw_setups_generated"] += int(diagnostics.get("raw_setup_count") or 0)
-                passed = int(diagnostics.get("common_filter_passed_count") or 0)
+                live_rows = [row for row in diagnostics.get("strategies") or ()
+                             if row.get("strategy_id") in TRADE_STRATEGY_IDS and not row.get("model_id")]
+                statuses = [row.get("status") for row in live_rows]
+                passed = sum(value in {"SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_ENTRY_PREFLIGHT",
+                                       "FILTERED_SETUP"} for value in statuses)
+                rejected = statuses.count("BLOCKED_COMMON_FILTER")
+                telemetry["raw_setups_generated"] += passed + rejected + statuses.count("RAW_SETUP")
                 telemetry["common_filter_passed"] += passed
-                raw = int(diagnostics.get("raw_setup_count") or 0)
-                telemetry["common_filter_rejected"] += max(0, raw - passed)
+                telemetry["common_filter_rejected"] += rejected
+                for name, row in (lab.get("evidence_motors") or {}).items():
+                    if name not in SMC_EVIDENCE_LABELS:
+                        continue
+                    counts = telemetry.setdefault("evidence_motors", {}).setdefault(
+                        name, {"analyses": 0, "last_state": None, "last_direction": None})
+                    counts.update(analyses=counts["analyses"] + 1, last_state=row.get("state"),
+                                  last_direction=row.get("direction"))
                 for model in diagnostics.get("killzone_models") or []:
                     counts = telemetry.setdefault("killzone_models", {}).setdefault(
                         model["model_id"], {"opportunities": 0, "produced": 0, "rejected": 0, "selected": 0}
                     )
                     counts["opportunities"] += 1
                     counts["produced"] += int(bool(model.get("raw")))
+                    counts["verified"] = counts.get("verified", 0) + int(bool(model.get("verified")))
                     counts["selected"] += int(bool(model.get("selected")))
                     counts["rejected"] += int(model["status"].startswith(("UNCONFIRMED", "REJECTED", "BLOCKED")))
                 for specialist_id in SPECIALIST_IDS:
@@ -1283,10 +1298,8 @@ class AtlasRuntime:
                     )
                     counts["analyses"] += 1
                     counts["last_state"] = str(evidence.get("state") or "UNKNOWN")
-                for row in diagnostics.get("strategies") or []:
-                    strategy_id = str(row.get("strategy_id") or "unknown")
-                    if strategy_id not in TRADE_STRATEGY_IDS:
-                        continue
+                for row in live_rows:
+                    strategy_id = row["strategy_id"]
                     counts = telemetry["per_strategy"][strategy_id]
                     counts["analyses"] = counts.get("analyses", 0) + 1
                     status = str(row.get("status") or "")

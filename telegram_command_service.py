@@ -31,7 +31,7 @@ from types import SimpleNamespace
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS
+from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS, SMC_EVIDENCE_LABELS
 from telegram_prices import confirmed_target_levels, format_price as _format_price, format_plan_levels, tracked_levels
 
 import requests
@@ -482,11 +482,10 @@ def _killzone_model_counts(telemetry):
     from strategies.smc.killzone_models import MODEL_NAMES
 
     models = telemetry.get("killzone_models") or {}
-    lines = ["", "KILLZONE · SMC ALT MODELLERİ"]
+    lines = ["", "KILLZONE · SMC’YE KANIT GÖNDERİR"]
     for key, name in MODEL_NAMES.items():
         row = models.get(key) or {}
-        lines.append(f"{name} · {row.get('opportunities', 0)} fırsat · {row.get('produced', 0)} 5M doğrulandı · "
-                     f"{row.get('rejected', 0)} elendi · {row.get('selected', 0)} seçildi")
+        lines.append(f"{name} · {row.get('opportunities', 0)} gözlem · {row.get('verified', 0)} 5M kanıtı")
     return lines
 
 
@@ -1273,7 +1272,7 @@ class TelegramCommandService:
             return "KULLANIM: /setup BTC"
         normalized = self.runtime.normalize_symbol(symbol)
         pool = get_opportunity_pool()
-        items = pool.get_validated_setups(symbol=normalized, limit=1)
+        items = pool.get_validated_setups(symbol=normalized, limit=1, native_only=True)
         if not items:
             return f"{normalized} — Doğrulanmış setup yok."
         item = items[0]
@@ -1325,17 +1324,17 @@ class TelegramCommandService:
         return "\n".join(lines)
 
     def handle_motors(self) -> str:
-        """Show five setup generators separately from two read-only specialists."""
+        """Show one setup producer and the evidence motors that feed it."""
         status = self.runtime.scan_status()
         telemetry = status.get("strategy_telemetry") or {}
         validations = status.get("pool_validations") or {}
         rows = telemetry.get("per_strategy") or {}
         specialists = telemetry.get("specialists") or {}
         lines = [
-            "ATLAS | SMC İŞLEM MODELLERİ + 2 ANALİZ UZMANI",
+            "ATLAS | TEK SETUP ÜRETİCİSİ: SMC",
             f"Toplam analiz: {telemetry.get('analyses', 0)}",
             "",
-            "SMC İŞLEM MODELLERİ — setup üretir",
+            "SMC — setup üretir",
         ]
         for key, label in TRADE_STRATEGY_LABELS.items():
             item = rows.get(key) or {}
@@ -1350,6 +1349,11 @@ class TelegramCommandService:
                 f"Setup: {item.get('setups', 0)} | Filtreyi geçti: {item.get('passed', 0)} | Elendi: {item.get('rejected', 0)}",
                 f"Setup yok: {no_setup} | Veri eksik: {item.get('missing_data', 0)} | Hata: {item.get('errors', 0)}",
             ])
+        lines.extend(["", "SMC ALT MOTORLARI — yalnızca kanıt"])
+        for name, label in SMC_EVIDENCE_LABELS.items():
+            row = (telemetry.get("evidence_motors") or {}).get(name) or {}
+            lines.append(f"{label}: {row.get('last_state') or 'HENÜZ ÖLÇÜLMEDİ'} · "
+                         f"yön={row.get('last_direction') or 'NÖTR'} · setup=YOK")
         lines.extend(["", "ANALİZ UZMANLARI — yalnızca kanıt üretir"])
         for key, label in SPECIALIST_LABELS.items():
             item = specialists.get(key) or {}
@@ -1386,7 +1390,7 @@ class TelegramCommandService:
         """Show only persistent opportunity-pool contents."""
         pool = get_opportunity_pool()
         stats = pool.get_stats()
-        best = pool.get_best_setups(limit=1)
+        best = pool.get_best_setups(limit=1, native_only=True)
         lines = [
             "ATLAS | FIRSAT HAVUZU",
             "",
@@ -1537,7 +1541,7 @@ class TelegramCommandService:
         except Exception as exc:
             self.logger.warning("Opportunity performance snapshot unavailable | type=%s", type(exc).__name__)
         if count == 20:
-            best = pool.get_best_setups(limit=pool.max_validated, performance=performance)
+            best = pool.get_best_setups(limit=pool.max_validated, performance=performance, native_only=True)
         else:
             correlations = None
             try:
@@ -1556,7 +1560,7 @@ class TelegramCommandService:
                 return self._verify_market_proposal(item)
 
             best, shown = pool.prepare_best_reply(
-                self.chat_id, count, performance=performance, correlations=correlations, market_check=check_market
+                self.chat_id, count, performance=performance, correlations=correlations, market_check=check_market, native_only=True
             )
             if best:
                 # Persist the user's explicit selection before replying. The
@@ -1631,7 +1635,7 @@ class TelegramCommandService:
 
         preference = f"{base} için takip açıldı." if changed else f"{base} için takip zaten açık."
         requested_at = int(time.time() * 1000)
-        items = pool.get_validated_setups(symbol=symbol, limit=1)
+        items = pool.get_validated_setups(symbol=symbol, limit=1, native_only=True)
         if not items:
             return f"{preference}\nHavuzda güncel doğrulanmış setup yok. Yeni analiz için /analiz {base}"
         item = items[0]
@@ -1799,7 +1803,7 @@ class TelegramCommandService:
     def handle_setuplar(self) -> str:
         """List validated pool setups separately from signal-outcome tracking."""
         pool = get_opportunity_pool()
-        validated = pool.get_best_setups(limit=20)
+        validated = pool.get_best_setups(limit=20, native_only=True)
         active = pool.get_active_setups()
         if not validated and not active:
             return "ATLAS | SETUPLAR\n\nDoğrulanmış veya kabul edilmiş setup yok."
@@ -2054,7 +2058,7 @@ class TelegramCommandService:
         rows = telemetry.get("per_strategy") or {}
         specialists = telemetry.get("specialists") or {}
         lines = [
-            "ATLAS | SMC İŞLEM MODELLERİ + 2 ANALİZ UZMANI",
+            "ATLAS | TEK SETUP ÜRETİCİSİ: SMC",
             "",
             f"Analiz: {telemetry.get('analyses', 0)}",
             f"Ham setup: {telemetry.get('raw_setups_generated', 0)}",
@@ -2074,6 +2078,10 @@ class TelegramCommandService:
             )
             for reason in (item.get("top_reasons") or [])[:1]:
                 lines.append(f"  {reason['count']} kez · {reason['reason']}")
+        lines.extend(["", "SMC ALT MOTORLARI (setup üretmez)"])
+        for key, label in SMC_EVIDENCE_LABELS.items():
+            item = (telemetry.get("evidence_motors") or {}).get(key) or {}
+            lines.append(f"{label.upper()}: {item.get('last_state') or 'HENÜZ ÖLÇÜLMEDİ'}")
         lines.extend(["", "ANALİZ UZMANLARI (setup üretmez)"])
         for key, label in SPECIALIST_LABELS.items():
             item = specialists.get(key) or {}

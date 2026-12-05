@@ -19,6 +19,7 @@ DAY = 86_400_000
 
 def observation(symbol=BTC, stamp=1, *, setup=True, broken=False):
     result = engine_shaped_result(symbol)
+    result["strategy_lab"]["selected"].update(strategy_id="smc", strategy="SMC")
     candidate = make_runtime()._setup_to_candidate(result["strategy_lab"]["selected"], symbol)
     return dict(symbol=symbol, cutoff=stamp, observed=stamp,
                 setup=candidate.to_dict() if setup else None,
@@ -535,7 +536,7 @@ def test_runtime_market_input_to_stage_and_manual_portfolio(pool, monkeypatch, r
     runtime.engine.analyze.return_value = engine_shaped_result(entry_type="MARKET" if reject_market else "LIMIT")
     selected = runtime.engine.analyze.return_value["strategy_lab"]["selected"]
     runtime.engine.analyze.return_value["strategy_lab"]["regime"]={"label":"TREND"}
-    selected.update(risk_validation={"eligible": True}, risk_plan={
+    selected.update(strategy_id="smc", strategy="SMC", risk_validation={"eligible": True}, risk_plan={
         "final_geometry_reconciled": True, "risk_setup_valid": True})
     runtime._scanner_stats = {}
     runtime._strategy_telemetry = {}
@@ -1083,3 +1084,19 @@ def test_valid_killzone_is_published_before_the_batch_fills_and_ranks_first(tmp_
         assert not pool.tracking.tracked("chat")
     finally:
         queue.close()
+
+
+def test_user_pool_does_not_offer_old_standalone_motor_setups(pool, monkeypatch):
+    from config import Config
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
+    native = observation(BTC, stamp=1)
+    legacy = observation("ETH/USDT:USDT", stamp=1)
+    legacy["setup"].update(strategy_id="trend_pullback", strategy_name="Trend Pullback")
+    killzone = observation("SOL/USDT:USDT", stamp=1)
+    killzone["setup"].update(model_id="JUDAS_SWING", killzone={"session": "LONDON"})
+    pool.publish_cycle(1, [native, legacy, killzone])
+    assert {x.symbol for x in pool.get_best_setups()} == {BTC, "ETH/USDT:USDT", "SOL/USDT:USDT"}
+    assert [x.symbol for x in pool.get_best_setups(native_only=True)] == [BTC]
+    bot = service()
+    reply = bot.execute_command("/havuz")
+    assert "BTC" in reply and "ETH" not in reply and "SOL" not in reply

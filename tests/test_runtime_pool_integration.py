@@ -130,21 +130,14 @@ def test_strategy_telemetry_accumulates_funnel(tmp_path):
 
     telemetry = runtime.strategy_telemetry()
     assert telemetry["analyses"] == 1
-    assert telemetry["raw_setups_generated"] == 4
-    assert telemetry["common_filter_passed"] == 2
-    assert telemetry["common_filter_rejected"] == 2
-    assert telemetry["rejection_reasons"]["MARKET_ENTRY_TOO_FAR"] == 1
+    assert telemetry["raw_setups_generated"] == 1
+    assert telemetry["common_filter_passed"] == 1
+    assert telemetry["common_filter_rejected"] == 0
+    assert "MARKET_ENTRY_TOO_FAR" not in telemetry["rejection_reasons"]
     per_strategy = telemetry["per_strategy"]
-    assert per_strategy["smc"]["setups"] == 1
-    assert per_strategy["smc"]["selected"] == 1
-    assert per_strategy["orderflow_momentum"]["setups"] == 1
-    assert per_strategy["orderflow_momentum"]["passed"] == 1
-    assert per_strategy["trend_pullback"]["setups"] == 1
-    assert per_strategy["trend_pullback"]["rejected"] == 1
-    assert per_strategy["mean_reversion"]["condition_not_met"] == 1
-    assert per_strategy["mean_reversion"]["top_reasons"][0]["count"] == 1
-    assert "REGIME_MISMATCH" in per_strategy["mean_reversion"]["top_reasons"][0]["reason"]
-    assert "liquidation_cascade" not in per_strategy  # evidence-only
+    assert set(per_strategy) == {"smc"}
+    assert per_strategy["smc"]["setups"] == per_strategy["smc"]["selected"] == 1
+
 
 
 def test_second_analysis_of_same_setup_is_idempotent(tmp_path):
@@ -175,12 +168,13 @@ def test_changing_indicator_values_do_not_grow_telemetry():
                                        per_strategy=defaultdict(lambda: {"setups":0, "rejected":0}))
     for i in range(5000):
         runtime._accumulate_strategy_telemetry({"strategy_lab": {"diagnostics": {"strategies": [
-            {"strategy_id":"mean_reversion", "status":"CONDITION_NOT_MET", "reason":f"ADX={i}"},
-            {"strategy_id":"trend_pullback", "status":"BLOCKED_COMMON_FILTER", "direction":"SHORT",
+            {"strategy_id":"smc", "status":"CONDITION_NOT_MET", "reason":f"ADX={i}"},
+            {"strategy_id":"smc", "status":"BLOCKED_COMMON_FILTER", "direction":"SHORT",
              "rejection_reasons":[f"net RR={i/5000}"]}
         ]}}})
-    row = runtime._strategy_telemetry["per_strategy"]["mean_reversion"]
-    assert row["analyses"] == sum(row["reason_counts"].values()) == 5000
+    row = runtime._strategy_telemetry["per_strategy"]["smc"]
+    assert row["analyses"] == 10000
+    assert sum(row["reason_counts"].values()) == 5000
     assert len(row["reason_counts"]) == 33
     assert len(runtime.strategy_telemetry()["rejection_reasons"]) == 65
-    assert runtime.strategy_telemetry()["per_strategy"]["trend_pullback"]["short"] == 5000
+    assert runtime.strategy_telemetry()["per_strategy"]["smc"]["short"] == 5000

@@ -278,50 +278,65 @@ def _retest_zones(zones, bars):
     return dict(zones, smc_orderblocks=blocks)
 
 
-def confirm_opportunity(opportunity, micro, context, data):
-    """Return distinct 5m LIMIT entries, newest first, or a confirmation blocker."""
-    bars, atr, pivots, events, zones = micro
+def confirm_structure(opportunity, micro, context):
+    """Validate the closed 5m structure without constructing entry or risk geometry."""
+    bars, atr, _, events, _ = micro
     direction = opportunity["direction"]
     model = opportunity["model_id"]
-    level, method = opportunity["level"], opportunity["method"]
+    level = opportunity["level"]
     sign = 1 if direction == "LONG" else -1
     expected = "BULLISH" if sign > 0 else "BEARISH"
     excursion = opportunity["excursion_start"]
     since = bisect_left(bars, excursion, key=lambda bar: bar.time)
     if since == len(bars) or bars[0].time > excursion:
-        return [], "KILLZONE_5M_EVENT_HISTORY_MISSING"
+        return None, "KILLZONE_5M_EVENT_HISTORY_MISSING"
     accepted = [sign * (bar.close - level["price"]) > 0 for bar in bars]
     if not accepted[-1]:
-        return [], ("KILLZONE_5M_BREAKOUT_ACCEPTANCE_LOST" if opportunity["breakout"]
+        return None, ("KILLZONE_5M_BREAKOUT_ACCEPTANCE_LOST" if opportunity["breakout"]
                     else "KILLZONE_5M_RECLAIM_LOST")
 
     if opportunity["breakout"]:
         # Prior BOS evidence is invalid after a close back inside the range.
         start = max((i + 1 for i in range(since, len(bars)) if not accepted[i]), default=since)
         if len(bars) - start < 2:
-            return [], "KILLZONE_5M_BREAKOUT_NOT_ACCEPTED"
+            return None, "KILLZONE_5M_BREAKOUT_NOT_ACCEPTED"
     else:
         # Wick first, then a reclaim close and a directional break.
         sweep = next((i for i in range(len(bars) - 1, since - 1, -1)
                       if sign * ((bars[i].low if sign > 0 else bars[i].high) - level["price"]) < 0), None)
         if sweep is None:
-            return [], "KILLZONE_5M_SWEEP_MISSING"
+            return None, "KILLZONE_5M_SWEEP_MISSING"
         start = next(i for i in range(sweep, len(bars)) if accepted[i])
 
     latest = next((item for item in reversed(events) if item["break_index"] >= start), None)
     if not latest or latest["direction"] != expected:
-        return [], "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING"
+        return None, "KILLZONE_5M_DIRECTIONAL_BREAK_MISSING"
     break_price = latest.get("break_price")
     if break_lost(direction, bars[-1].close, break_price):
-        return [], "KILLZONE_5M_STRUCTURE_BREAK_LOST"
+        return None, "KILLZONE_5M_STRUCTURE_BREAK_LOST"
     break_index = latest["break_index"]
     if model == "SILVER_BULLET" and not (
         context["silver_start_ms"] <= bars[break_index].time < context["silver_end_ms"]
     ):
-        return [], "SILVER_BULLET_STRUCTURE_OUTSIDE_WINDOW"
+        return None, "SILVER_BULLET_STRUCTURE_OUTSIDE_WINDOW"
     if not any(sign * (bar.close - bar.open) >= 0.6 * atr
                for bar in bars[max(start, break_index - 2):break_index + 3]):
-        return [], "KILLZONE_5M_DISPLACEMENT_MISSING"
+        return None, "KILLZONE_5M_DISPLACEMENT_MISSING"
+    return (since, start, latest), None
+
+
+def confirm_opportunity(opportunity, micro, context, data):
+    """Return legacy research LIMIT entries after structure confirmation."""
+    structure, reason = confirm_structure(opportunity, micro, context)
+    if structure is None:
+        return [], reason
+    since, start, latest = structure
+    break_index = latest["break_index"]
+    break_price = latest.get("break_price")
+    bars, atr, pivots, _, zones = micro
+    direction, model = opportunity["direction"], opportunity["model_id"]
+    level, method = opportunity["level"], opportunity["method"]
+    sign = 1 if direction == "LONG" else -1
     spot = _current_price(data)
     if spot is None:
         return [], "KILLZONE_PRICE_UNAVAILABLE"

@@ -14,7 +14,7 @@ import time
 import pytest
 
 from shared.market_data_services import build_shared_market_evidence
-from strategy_lab import SevenStrategyLab
+from strategy_lab import LegacyResearchModelSuite as SevenStrategyLab
 import strategy_lab
 
 

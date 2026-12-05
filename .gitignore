@@ -39,6 +39,8 @@ run/*.pid
 
 # Yerel AI binary/model dosyalari (repository'ye girmez)
 models/
+!/strategies/smc/models/
+!/strategies/smc/models/*.py
 .local/
 
 # Yerel strateji performansı ve mikro yapı arşivi

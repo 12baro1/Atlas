@@ -16,7 +16,7 @@ from strategies.candidate import _raw_candidate
 from shared.specialist_evidence import evidence_for_strategy, attach_strategy_evidence
 
 
-def generate(data):
+def _evaluate(data, *, evidence_only):
     # Specialist outputs are optional context/provenance; native breakout rules
     # must remain capable of producing a setup when any or all are unavailable.
     specialist_evidence = evidence_for_strategy(data, "volatility_breakout")
@@ -43,6 +43,8 @@ def generate(data):
     publish(data, "volatility_breakout", breakout_evidence.get("direction"),
             acceptance=breakout_evidence.get("state"), compression=compressed,
             volatility=volatility_evidence.get("state"))
+    if evidence_only:
+        return None
     previous = candles[-21:-1]
     last = candles[-1]
     prior_highs = [_value(item, "high") for item in previous]
@@ -97,3 +99,12 @@ def generate(data):
     if plan:
         attach_strategy_evidence(plan, specialist_evidence)
     return plan
+
+def analyze_evidence(data):
+    """Publish observations only; never reach setup construction."""
+    _evaluate(data, evidence_only=True)
+
+
+def generate(data):
+    """Legacy standalone setup, for explicitly isolated research only."""
+    return _evaluate(data, evidence_only=False)

@@ -91,7 +91,7 @@ def test_strategy_data_usage_reports_shared_motor_availability():
 
 
 def test_five_strategy_lab_exposes_two_read_only_specialists():
-    from strategy_lab import SevenStrategyLab
+    from strategy_lab import LegacyResearchModelSuite as SevenStrategyLab
     report = SevenStrategyLab().analyze({"symbol": "BTC/USDT:USDT"})
     assert len(report["strategies"]) == 5
     assert set(report["specialist_evidence"]) == {"relative_strength", "liquidation_cascade"}

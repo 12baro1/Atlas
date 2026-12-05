@@ -12,12 +12,12 @@ import os
 import threading
 from collections import defaultdict
 from pathlib import Path
-from strategy_catalog import TRADE_STRATEGY_IDS
+from strategy_catalog import HISTORICAL_STRATEGY_IDS
 
 
 # Legacy specialist outcomes may remain in old JSONL files, but they must
 # never enter the live performance gate or be written as new trade outcomes.
-VALID_STRATEGIES = TRADE_STRATEGY_IDS
+VALID_STRATEGIES = HISTORICAL_STRATEGY_IDS
 
 _FINGERPRINT_FILES = (
     "strategy_catalog.py", "strategy_lab.py", "strategy_performance.py",

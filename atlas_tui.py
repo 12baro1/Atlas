@@ -18,7 +18,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS
+from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS, SMC_EVIDENCE_LABELS
 from data_engine import exchange
 from universe_engine import select_symbols
 from utils.signal_card import build_signal_card, build_selected_strategy_card, format_card_text
@@ -231,7 +231,7 @@ class AtlasTUIApp(App):
     """One screen, one command input, output shown locally only."""
 
     TITLE = "ATLAS"
-    SUB_TITLE = "SMC models + 2 specialists | local-only | no AI"
+    SUB_TITLE = "SMC only + evidence motors | local-only | no AI"
 
     CSS = """
     Screen { background: #05080d; color: #dce6ef; }
@@ -347,11 +347,11 @@ class AtlasTUIApp(App):
         )
         for name in TRADE_STRATEGY_LABELS.values():
             table.add_row(name, cycle_label)
-        for name in SPECIALIST_LABELS.values():
+        for name in (*SMC_EVIDENCE_LABELS.values(), *SPECIALIST_LABELS.values()):
             table.add_row(name + " [dim](evidence)[/dim]", "[dim]◇ READ ONLY[/dim]")
         return Panel(
             table,
-            title="[bold bright_green]SMC MODELS + 2 SPECIALISTS[/bold bright_green]",
+            title="[bold bright_green]SMC + EVIDENCE MOTORS[/bold bright_green]",
             subtitle="LED = overall analysis cycle, not individual motor execution",
             border_style="green", box=box.ROUNDED,
         )
@@ -364,7 +364,7 @@ class AtlasTUIApp(App):
             Group(
                 Text("01  SHARED MARKET + SPECIALIST EVIDENCE", style=f"bold {color}"),
                 Text("             ↓", style="dim"),
-                Text("02  SMC TRADE MODELS", style=f"bold {color}"),
+                Text("02  NATIVE SMC SETUP", style=f"bold {color}"),
                 Text("             ↓", style="dim"),
                 Text("03  SHARED FILTER / RISK GATE", style="bold yellow"),
                 Text("             ↓", style="dim"),
@@ -734,7 +734,7 @@ class AtlasTUIApp(App):
         regime = report.get("regime") or {}
         trace = result.get("trace_id") or report.get("trace_id")
         lines = [
-            f"SMC MODELLERİ + 2 UZMAN ANALİZİ | {result.get('symbol') or outcome.get('symbol') or 'UNKNOWN'}",
+            f"SMC SETUP + KANIT MOTORLARI | {result.get('symbol') or outcome.get('symbol') or 'UNKNOWN'}",
             f"Trace: {trace or 'yok'}",
             f"Piyasa rejimi: {regime.get('label', 'UNKNOWN')} | Yön: {regime.get('trend', 'NEUTRAL')}",
             "",
@@ -764,8 +764,11 @@ class AtlasTUIApp(App):
         for key, name in SPECIALIST_LABELS.items():
             evidence = specialists.get(key) or {}
             lines.append(f"• {name}: {evidence.get('state') or 'VERİ YOK'} | sadece kanıt")
+        lines.extend(["", "SMC ALT MOTORLARI (yalnızca kanıt)"])
+        for motor in (report.get("evidence_motors") or {}).values():
+            lines.append(f"• {motor['name']}: {motor.get('state')} | {motor.get('direction') or 'NÖTR'}")
         selected = report.get("selected")
-        lines.extend(["", "SEÇİLEN STRATEJİ"])
+        lines.extend(["", "SMC KARARI"])
         if not isinstance(selected, dict):
             lines.append("Geçerli aday yok. Zorla işlem planı üretilmedi.")
         else:

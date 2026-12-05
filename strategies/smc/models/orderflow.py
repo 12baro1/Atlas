@@ -43,7 +43,7 @@ def _absorption_proxy(flow, candle, atr):
     return None
 
 
-def generate(data):
+def _evaluate(data, *, evidence_only):
     from strategies.orderflow.analytics import (
         footprint_directional_evidence, opposing_liquidity_wall, liquidation_pressure,
     )
@@ -140,6 +140,8 @@ def generate(data):
     publish(data, "orderflow_momentum", flow_direction, imbalance=imbalance,
             trade_delta=trade_delta, cvd_direction=cvd_direction, absorption=absorption,
             footprint_confirmed=footprint_supported, liquidation_confirmed=liquidation.get("confirmed"))
+    if evidence_only:
+        return None
     direction = None
     setup_type = None
     if (liquidation.get("confirmed") and liquidation.get("direction") == "LONG"
@@ -238,3 +240,12 @@ def generate(data):
     if plan:
         attach_strategy_evidence(plan, specialist_evidence)
     return plan
+
+def analyze_evidence(data):
+    """Publish observations only; never reach setup construction."""
+    _evaluate(data, evidence_only=True)
+
+
+def generate(data):
+    """Legacy standalone setup, for explicitly isolated research only."""
+    return _evaluate(data, evidence_only=False)

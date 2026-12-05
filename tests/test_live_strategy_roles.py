@@ -11,7 +11,7 @@ from telegram_command_service import TelegramCommandService
 
 
 def test_canonical_roles_are_distinct_and_have_expected_sizes():
-    assert len(TRADE_STRATEGY_IDS) == 5
+    assert TRADE_STRATEGY_IDS == {"smc"}
     assert len(SPECIALIST_IDS) == 2
     assert not (TRADE_STRATEGY_IDS & SPECIALIST_IDS)
     assert set(TRADE_STRATEGY_LABELS) == TRADE_STRATEGY_IDS
@@ -41,7 +41,7 @@ def test_telegram_motors_and_stats_do_not_count_specialists_as_setup_generators(
     bot.runtime = SimpleNamespace(scan_status=lambda: report)
     motors = bot.handle_motors()
     stats = bot.handle_statistics()
-    assert "SMC İŞLEM MODELLERİ + 2 ANALİZ UZMANI" in motors
+    assert "TEK SETUP ÜRETİCİSİ: SMC" in motors
     assert "ANALİZ UZMANLARI" in motors
     assert "RELATIVE STRENGTH: analiz=4" in motors
     assert "LIQUIDATION CASCADE: analiz=4" in motors

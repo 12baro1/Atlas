@@ -1,6 +1,6 @@
 import pytest
 
-from strategy_lab import SevenStrategyLab, _valid_plan
+from strategy_lab import LegacyResearchModelSuite as SevenStrategyLab, _valid_plan
 
 
 class Candle:
@@ -330,7 +330,7 @@ def test_execution_distance_gate_is_shared_and_preserves_far_limit_plans(monkeyp
 
 
 def test_diagnostics_distinguish_missing_live_inputs_from_pattern_mismatch():
-    from strategy_lab import SevenStrategyLab
+    from strategy_lab import LegacyResearchModelSuite as SevenStrategyLab
 
     report = SevenStrategyLab().analyze({
         "symbol": "BTC/USDT:USDT",
@@ -558,7 +558,7 @@ def test_seven_strategy_selector_uses_injected_decision_engine_once(monkeypatch)
                       "weighted_net_rr": 2.5, "weighted_rr": 2.7},
     })
 
-    lab = strategy_lab.SevenStrategyLab(decision_engine=decision_engine)
+    lab = strategy_lab.LegacyResearchModelSuite(decision_engine=decision_engine)
     report = lab.analyze({"symbol": "BTC/USDT:USDT", "current_price": 101.0})
 
     assert len(decision_engine.calls) == 1

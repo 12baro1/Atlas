@@ -438,10 +438,7 @@ def _walk_forward_summary(rows, start_ms, end_ms, folds=5):
     return output
 
 
-STRATEGY_IDS = (
-    "trend_pullback", "volatility_breakout", "mean_reversion",
-    "orderflow_momentum", "smc",
-)
+STRATEGY_IDS = ("smc",)
 
 
 def _empty_pipeline_metrics():
@@ -524,8 +521,8 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
     if research_killzone_close_exit and persist_outcomes:
         raise ValueError("Research Killzone exits cannot be persisted to the live learning journal.")
     _disable_backtest_live_features()
-    if research_killzone_close_exit and not Config.KILLZONE_ENABLED:
-        raise ValueError("Research Killzone exits require Killzone enabled.")
+    if research_killzone_close_exit:
+        raise ValueError("Killzone no longer proposes live or standard replay setups; use frozen legacy plans for this paper study.")
     now_ms = int(time.time() * 1000)
     try:
         listing_time_ms = _market_listing_time_ms(symbol)
