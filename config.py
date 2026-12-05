@@ -233,7 +233,7 @@ class Config:
 
     # Sessions (UTC)
     LONDON_START = 7
-    KILLZONE_ENABLED = _env_or_rc("ATLAS_KILLZONE_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
+    KILLZONE_ENABLED = _env_or_rc("ATLAS_KILLZONE_ENABLED", "1").strip().lower() in {"1", "true", "yes"}
     KILLZONE_WINDOWS = _env_or_rc("ATLAS_KILLZONE_WINDOWS", "")
     KILLZONE_SILVER_WINDOWS = _env_or_rc("ATLAS_KILLZONE_SILVER_WINDOWS", "")
     LONDON_END = 10

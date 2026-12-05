@@ -1,4 +1,4 @@
-"""Five raw setup generators, one shared eligibility filter, one final selector.
+"""One live SMC setup family, one shared eligibility filter, one final selector.
 
 The five sources include one integrated SMC setup assembled by Atlas's SMC
 specialist world. Specialist motors are evidence producers inside that SMC world,
@@ -13,7 +13,7 @@ from statistics import median
 from strategies.orderflow.strategy import _ORDERBOOK_ENGINE
 from strategies.candidate import STRATEGY_NAMES, _configured_partial_tp_weights, _raw_candidate
 from market_plan_safety import market_entry_distance_ok
-from strategy_catalog import TRADE_STRATEGY_IDS, SPECIALIST_IDS
+from strategy_catalog import TRADE_STRATEGY_IDS, LIVE_SETUP_STRATEGY_IDS, SPECIALIST_IDS
 from shared.analysis_services import _current_price, _entry_reference
 from shared.microstructure_services import _trade_flow
 from risk_engine import RiskEngine
@@ -855,7 +855,9 @@ def _strategy_data_usage(strategy_id, data, smc_result=None):
 
 
 class SevenStrategyLab:
-    """Run five independent setup generators with two evidence specialists."""
+    """Legacy comparison harness. Live and standard replay use SMCModelSuite."""
+
+    live_smc_only = False
 
     def __init__(self, decision_engine=None):
         # The main engine injects its one decision authority. Standalone use
@@ -897,22 +899,52 @@ class SevenStrategyLab:
             "smc": lambda: _smc_candidate(smc_result, data),
         }
 
-        if set(evaluators) != TRADE_STRATEGY_IDS:
-            raise RuntimeError("Trade generator registry does not match the five approved strategies.")
+        if self.live_smc_only:
+            evaluators = {"smc": evaluators["smc"]}
+        expected = LIVE_SETUP_STRATEGY_IDS if self.live_smc_only else TRADE_STRATEGY_IDS
+        if set(evaluators) != expected:
+            raise RuntimeError("Trade generator registry does not match its role policy.")
 
         # Evidence-only specialists never return trade candidates.
         from shared.specialist_metrics import analyze_relative_strength, analyze_liquidation_pressure
-        specialist_evidence = {
-            "relative_strength": analyze_relative_strength(data),
-            "liquidation_cascade": analyze_liquidation_pressure(data),
-        }
-        if set(specialist_evidence) != SPECIALIST_IDS:
+        specialist_evidence = {"relative_strength": analyze_relative_strength(data)}
+        if not self.live_smc_only:
+            # OI/funding change alone cannot identify a directional liquidation.
+            specialist_evidence["liquidation_cascade"] = analyze_liquidation_pressure(data)
+        allowed_specialists = {"relative_strength"} if self.live_smc_only else SPECIALIST_IDS
+        if set(specialist_evidence) != allowed_specialists:
             raise RuntimeError("Evidence-only specialist registry is inconsistent.")
         for specialist_id, evidence in specialist_evidence.items():
             evidence["role"] = "SHARED_SPECIALIST"
             evidence["setup_generation"] = False
             evidence["data_usage"] = _strategy_data_usage(specialist_id, data, smc_result)
         data = dict(data, shared_specialist_evidence=specialist_evidence)
+        model_evidence, motor_status = {}, {}
+        if self.live_smc_only:
+            from strategies.smc.models import trend, breakout, mean_reversion, orderflow
+            data["_smc_model_evidence"] = model_evidence
+            motors = {
+                "trend_pullback": lambda: trend.analyze_evidence(data),
+                "volatility_breakout": lambda: breakout.analyze_evidence(data),
+                "mean_reversion": lambda: mean_reversion.analyze_evidence(data, regime),
+                "orderflow_momentum": lambda: orderflow.analyze_evidence(data),
+            }
+            relative = specialist_evidence["relative_strength"]
+            model_evidence["relative_strength"] = {
+                key: relative[key] for key in ("state", "direction", "sample_count", "relative_alpha_12x4h") if key in relative
+            }
+            motor_status["relative_strength"] = relative.get("state") or "UNAVAILABLE"
+            # Advisory modules can publish directional observations only.
+            for key, run in motors.items():
+                try:
+                    run()
+                    motor_status[key] = "AVAILABLE" if key in model_evidence else "UNAVAILABLE"
+                except Exception as exc:
+                    model_evidence.pop(key, None)
+                    motor_status[key] = "ERROR"
+                    logging.getLogger(__name__).warning("SMC advisory motor %s failed: %s", key, type(exc).__name__)
+                record_stage(data, "SMC_MOTOR_EVIDENCE", source=key, availability=motor_status[key])
+
 
         # Stage 1: each strategy only creates its own setup. No common risk,
         # edge, ranking, fee, or portfolio gate runs in these evaluators.
@@ -1048,7 +1080,6 @@ class SevenStrategyLab:
         eligible = []
         smc_geometries = set()
         session_events = set()
-        native_smc = {}
         for candidate in generated:
             # All five strategies share one structural geometry filter.
             # Raw candidates must have valid entry/stop/three targets after
@@ -1173,13 +1204,11 @@ class SevenStrategyLab:
                 if model_id:
                     smc_geometries.add(geometry)
                     session_events.add(session_event)
-                    duplicate = native_smc.pop(geometry, None)
-                    if duplicate is not None:
-                        eligible.remove(duplicate)
-                        duplicate.update(status="FILTERED_NOT_SELECTED", rejection_stage="SINGLE_DECISION",
-                                         rejection_reasons=["KILLZONE_DUPLICATE_NATIVE_PLAN"])
-                else:
-                    native_smc[geometry] = candidate
+                # Do not discard native SMC when duplicate Killzone geometry is seen.
+                # The latter can still fail the final execution preflight.
+                if self.live_smc_only:
+                    from strategies.smc.models.evidence import apply_support_to_smc
+                    apply_support_to_smc(candidate, model_evidence)
             candidate["status"] = "FILTERED_SETUP"
             eligible.append(candidate)
             _record_common_filter(candidate, "PASSED")
@@ -1301,7 +1330,8 @@ class SevenStrategyLab:
             "version": 3,
             "symbol": data.get("symbol"),
             "trace_id": trace_id(data),
-            "pipeline": ["FIVE_INDEPENDENT_GENERATORS", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"],
+            "pipeline": ["SMC_WITH_KILLZONE_AND_ADVISORY_MOTORS" if self.live_smc_only
+                         else "FIVE_INDEPENDENT_GENERATORS", "ONE_COMMON_FILTER", "ONE_FINAL_DECISION"],
             "diagnostics": {
                 "strategy_count": len(diagnostic_rows),
                 "raw_setup_count": len(generated),
@@ -1324,6 +1354,8 @@ class SevenStrategyLab:
             },
             "regime": regime,
             "specialist_evidence": specialist_evidence,
+            "smc_advisory": {key: {"state": value, **model_evidence.get(key, {})}
+                             for key, value in motor_status.items()},
             "strategies": results,
             "data_usage": data_usage,
             "candidate_count": len(generated),
@@ -1337,3 +1369,9 @@ class SevenStrategyLab:
                 "Historical strategy performance is observational and does not suppress setup generation."
             ),
         }
+
+
+class SMCModelSuite(SevenStrategyLab):
+    """One SMC setup family with session models and read-only advisory motors."""
+
+    live_smc_only = True

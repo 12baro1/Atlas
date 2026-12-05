@@ -18,6 +18,7 @@ def _candle(timestamp):
 
 @pytest.mark.parametrize("timeframe", ["15m", "1h", "4h", "1d", "1w"])
 def test_load_historical_excludes_unclosed_candles(monkeypatch, timeframe):
+    monkeypatch.setattr(backtest.Config, "KILLZONE_ENABLED", False)
     now_ms = 10 * 24 * 60 * 60 * 1000
     duration = backtest.TIMEFRAME_DURATION_MS[timeframe]
 

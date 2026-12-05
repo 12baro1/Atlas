@@ -122,6 +122,7 @@ def test_fetch_history_continues_after_short_exchange_pages(monkeypatch):
 
 
 def test_load_historical_refetches_partial_cache(monkeypatch):
+    monkeypatch.setattr(backtest.Config, "KILLZONE_ENABLED", False)
     now_ms = 10_000_000_000_000
     duration = backtest.TIMEFRAME_DURATION_MS["15m"]
     since = now_ms - int(
