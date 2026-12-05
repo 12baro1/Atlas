@@ -1,6 +1,6 @@
 """Headless long-running Atlas market-analysis service.
 
-This service runs the same five-strategy + two-specialist AtlasRuntime used by the terminal UI.
+This service runs the same SMC setup family as the terminal UI.
 It only reads public Gate.io market data and never submits exchange orders.
 """
 from __future__ import annotations
@@ -29,8 +29,7 @@ def notify_systemd(message):
 
 
 def configured_max_symbols(raw_value: str | None) -> int:
-    """Use a bounded scan size, with 300 symbols as the default."""
-    from scan_service import MAX_SCAN_UNIVERSE_LIMIT
+    """Bound the volume-ranked VPS scan to 300 symbols."""
 
     if raw_value is None or not str(raw_value).strip():
         return DEFAULT_MAX_SYMBOLS
@@ -42,7 +41,7 @@ def configured_max_symbols(raw_value: str | None) -> int:
         raise ValueError("ATLAS_MAX_SYMBOLS must be a non-negative integer")
     if value == 0:
         return DEFAULT_MAX_SYMBOLS
-    return min(value, MAX_SCAN_UNIVERSE_LIMIT)
+    return min(value, DEFAULT_MAX_SYMBOLS)
 
 
 def select_live_symbols(markets, max_symbols: int = DEFAULT_MAX_SYMBOLS, exchange_client=None):

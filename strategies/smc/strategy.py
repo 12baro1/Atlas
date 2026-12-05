@@ -250,13 +250,21 @@ def generate(result, data=None):
     structure_info = trend_structure(htf_candles)
     range_info = dealing_range(htf_candles, price)
     draw_info = liquidity_draw(htf_candles, direction)
-    analysis_zones = []
-    for key in ("orderblocks", "order_blocks", "fvg", "fvg_zones", "poi", "zones"):
+    # The engine emits smc_orderblocks/smc_fvg; reserve legacy aliases only
+    # for external/historical payloads that do not have the canonical keys.
+    orderblocks = analysis.get("smc_orderblocks")
+    if not isinstance(orderblocks, list):
+        orderblocks = analysis.get("orderblocks") or analysis.get("order_blocks") or []
+    gaps = analysis.get("smc_fvg")
+    if not isinstance(gaps, list):
+        gaps = analysis.get("fvg") or analysis.get("fvg_zones") or []
+    analysis_zones = [*orderblocks, *gaps]
+    for key in ("poi", "zones"):
         value = analysis.get(key)
         if isinstance(value, list):
             analysis_zones.extend(value)
     fresh_poi = poi_freshness(analysis_zones, price, smc_candles)
-    breaker_info = breaker_validation(analysis.get("orderblocks") or analysis.get("order_blocks") or [], smc_candles)
+    breaker_info = breaker_validation(orderblocks, smc_candles)
     reclaim_info = reclaim_acceptance(smc_candles, entry, direction)
     inducement_info = inducement_proxy(htf_candles, direction)
     displacement_info = displacement(smc_candles, source_risk.get("atr") or 0)
@@ -283,6 +291,7 @@ def generate(result, data=None):
         "opposing_event_ids": list(reasoning.get("opposing_event_ids") or []),
         "opposing_evidence": list(reasoning.get("opposing_evidence") or []),
         "market_context": list(reasoning.get("market_context") or []),
+        "killzone_advisory": entry_state.get("killzone_advisory"),
         "partial_exit_weights": (
             source_risk.get("target_rebased_weights")
             or source_risk.get("partial_exit_weights")

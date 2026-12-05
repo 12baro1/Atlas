@@ -11,7 +11,7 @@ import traceback
 from weakref import WeakValueDictionary
 import time
 from collections import defaultdict, deque
-from strategy_catalog import TRADE_STRATEGY_IDS, SPECIALIST_IDS
+from strategy_catalog import TRADE_STRATEGY_IDS, LIVE_SETUP_STRATEGY_IDS, SPECIALIST_IDS
 from typing import Any, Dict, Optional
 from config import Config
 from data_engine import exchange, get_correlation_universe, get_market_data, get_smt_universe
@@ -336,6 +336,7 @@ class AtlasRuntime:
             "killzone_models": {key: dict(value) for key, value in
                                 self._strategy_telemetry.get("killzone_models", {}).items()},
             "per_strategy": per_strategy,
+            "smc_advisory": {key: dict(value) for key, value in self._strategy_telemetry.get("smc_advisory", {}).items()},
             "specialists": {
                 key: dict(value)
                 for key, value in self._strategy_telemetry.get("specialists", {}).items()
@@ -917,10 +918,16 @@ class AtlasRuntime:
                         from utils.signal_card import build_selected_strategy_card
                         if build_selected_strategy_card(result).get("decision_action") != "EXECUTE":
                             return {"ok": False, "error": "invalid_selected_plan"}
+                    if (selected and getattr(pool, "live_smc_only", False) is True
+                            and selected.get("strategy_id") not in LIVE_SETUP_STRATEGY_IDS):
+                        return {"ok": False, "error": "invalid_selected_plan"}
                     candidate = self._setup_to_candidate(selected, symbol, trace_id=result.get("trace_id"),
                                                          regime=strategy_lab.get("regime")) if selected else None
                     if selected and not candidate:
                         return {"ok": False, "error": "invalid_selected_plan"}
+                    structure_rows = diagnostics.get("native_strategies") or diagnostics["strategies"]
+                    if candidate:
+                        structure_rows = [row for row in structure_rows if row.get("strategy_id") != candidate.strategy_id]
                     evidence = {"structure_close": closed_15m[-1].close, "symbol": symbol, "cutoff": int(closed_15m[-1].time),
                                 "observed": started, "setup": candidate.to_dict() if candidate else None,
                                 "funnel": {
@@ -933,9 +940,9 @@ class AtlasRuntime:
                                         for reason in item.get("rejection_reasons") or []
                                     ],
                                 },
-                                "blocked_strategies": [row["strategy_id"] for row in diagnostics["strategies"]
+                                "blocked_strategies": [row["strategy_id"] for row in structure_rows
                                                        if row.get("strategy_id") and row.get("status") == "BLOCKED_COMMON_FILTER"],
-                                "broken": [row["strategy_id"] for row in diagnostics.get("strategies", [])
+                                "broken": [row["strategy_id"] for row in structure_rows
                                            if row.get("strategy_id") and row.get("status") in
                                            {"NO_SETUP", "CONDITION_NOT_MET"}]}
                     self._register_result(result)
@@ -1271,9 +1278,27 @@ class AtlasRuntime:
                         model["model_id"], {"opportunities": 0, "produced": 0, "rejected": 0, "selected": 0}
                     )
                     counts["opportunities"] += 1
-                    counts["produced"] += int(bool(model.get("raw")))
+                    counts["produced"] += int(bool(model.get("verified")))
                     counts["selected"] += int(bool(model.get("selected")))
                     counts["rejected"] += int(model["status"].startswith(("UNCONFIRMED", "REJECTED", "BLOCKED")))
+                selected = lab.get("selected") or {}
+                groups = selected.get("smc_evidence_groups") or {}
+                applied = {row.get(side) for row in groups.values() for side in ("support", "oppose")
+                           if row.get("points") and selected.get("smc_evidence_quality_adjustment")}
+                if selected.get("killzone_advisory"):
+                    applied.add("killzone")
+                    model_id = selected["killzone_advisory"]["model_id"]
+                    stats = telemetry.setdefault("killzone_models", {}).setdefault(
+                        model_id, {"opportunities": 0, "produced": 0, "rejected": 0, "selected": 0}
+                    )
+                    stats["applied"] = stats.get("applied", 0) + 1
+                for key, evidence in (lab.get("smc_advisory") or {}).items():
+                    count = telemetry.setdefault("smc_advisory", {}).setdefault(
+                        key, {"analyses": 0, "adjustments": 0, "last_state": None}
+                    )
+                    count["analyses"] += 1
+                    count["adjustments"] += int(key in applied)
+                    count["last_state"] = evidence.get("state") or "UNKNOWN"
                 for specialist_id in SPECIALIST_IDS:
                     evidence = (lab.get("specialist_evidence") or {}).get(specialist_id)
                     if not isinstance(evidence, dict):

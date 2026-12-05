@@ -1,7 +1,12 @@
 import pytest
 
+from config import Config
 from core.candle import Candle
 from setup_reasoning_engine import SetupReasoningEngine
+
+
+def _enable_advisory_entry(monkeypatch):
+    monkeypatch.setattr(Config, "SMC_ADVISORY_ENTRY_EVIDENCE", True)
 
 
 def _run(**overrides):
@@ -538,3 +543,171 @@ def test_selected_setup_preserves_supporting_and_opposing_event_ids():
     selected = result["selected"]
     assert selected["opposing_event_ids"] == ["4h:smt:1700000000000"]
     assert any("SMT SHORT" in item for item in selected["opposing_evidence"])
+
+
+def test_advisory_supportive_evidence_moves_long_entry_inside_poi_pre_decision(monkeypatch):
+    _enable_advisory_entry(monkeypatch)
+    base = dict(
+        mtf={"entry": "LONG", "weekly": "NEUTRAL", "daily": "BULLISH", "h4": "BULLISH"},
+        current_price=103,
+        fvg=[{"type": "BULLISH", "from": 100, "to": 105, "filled": False}],
+        liquidity_sweep={"is_sweep": False, "sell_side": False, "buy_side": False},
+        liquidity=[{"type": "BUY_SIDE", "price": 120}],
+        structure=[],
+    )
+    neutral = _run(**base)["selected"]
+    aligned = _run(**base, smc_advisory_evidence={
+        "trend_pullback": {"direction": "LONG", "adx": 30, "slope_atr": 1.5},
+        "orderflow_momentum": {"direction": "LONG", "imbalance": 0.2, "trade_delta": 0.15},
+    })["selected"]
+    assert neutral["valid"] and aligned["valid"]
+    assert aligned["direction"] == neutral["direction"] == "LONG"
+    # Advisory evidence is applied before entry selection: aligned support shifts
+    # the fill deeper toward the favorable POI edge instead of keeping neutral.
+    assert aligned["entry"] < neutral["entry"]
+    assert aligned["smc_advisory_net_points"] > 0
+    assert aligned["smc_advisory_entry_used"] is True
+    assert any("Advisory price structure" in item for item in aligned["market_context"])
+    # Geometry/risk gates remain: stop stays below entry, targets ahead of spot.
+    assert aligned["stop_loss"] < aligned["entry"] < aligned["projected_target"]
+
+
+def test_advisory_opposing_evidence_moves_long_entry_pre_decision(monkeypatch):
+    _enable_advisory_entry(monkeypatch)
+    base = dict(
+        mtf={"entry": "LONG", "weekly": "NEUTRAL", "daily": "BULLISH", "h4": "BULLISH"},
+        current_price=103,
+        fvg=[{"type": "BULLISH", "from": 100, "to": 105, "filled": False}],
+        liquidity_sweep={"is_sweep": False, "sell_side": False, "buy_side": False},
+        liquidity=[{"type": "BUY_SIDE", "price": 120}],
+        structure=[],
+    )
+    neutral = _run(**base)["selected"]
+    opposed = _run(**base, smc_advisory_evidence={
+        "trend_pullback": {"direction": "SHORT", "adx": 30, "slope_atr": 1.5},
+        "orderflow_momentum": {"direction": "SHORT", "imbalance": -0.2, "trade_delta": -0.15},
+    })["selected"]
+    assert opposed["valid"] and neutral["valid"]
+    assert opposed["direction"] == neutral["direction"] == "LONG"
+    # Counterpressure pulls the entry toward the unfavorable POI edge before risk
+    # is scored; it never flips direction or creates a SHORT candidate.
+    assert opposed["entry"] > neutral["entry"]
+    assert opposed["smc_advisory_net_points"] < 0
+
+
+def test_advisory_supportive_evidence_moves_short_entry_inside_poi_pre_decision(monkeypatch):
+    _enable_advisory_entry(monkeypatch)
+    base = dict(
+        mtf={"entry": "SHORT", "weekly": "NEUTRAL", "daily": "BEARISH", "h4": "BEARISH"},
+        current_price=103,
+        fvg=[{"type": "BEARISH", "from": 100, "to": 105, "filled": False}],
+        liquidity_sweep={"is_sweep": False, "sell_side": False, "buy_side": False},
+        liquidity=[{"type": "SELL_SIDE", "price": 90}],
+        structure=[],
+    )
+    neutral = _run(**base)["selected"]
+    aligned = _run(**base, smc_advisory_evidence={
+        "trend_pullback": {"direction": "SHORT", "adx": 30, "slope_atr": -1.5},
+        "orderflow_momentum": {"direction": "SHORT", "imbalance": -0.2, "trade_delta": -0.15},
+    })["selected"]
+    assert aligned["direction"] == neutral["direction"] == "SHORT"
+    # SHORT favorable side is the high edge; aligned support shifts entry there.
+    assert aligned["entry"] > neutral["entry"]
+    assert aligned["smc_advisory_net_points"] > 0
+
+
+def test_advisory_evidence_never_creates_a_candidate_without_poi():
+    base = dict(
+        mtf={"entry": "LONG", "weekly": "NEUTRAL", "daily": "BULLISH", "h4": "BULLISH"},
+        current_price=103,
+        fvg=[],
+        orderblocks=[],
+        liquidity_sweep={"is_sweep": False, "sell_side": False, "buy_side": False},
+        liquidity=[{"type": "BUY_SIDE", "price": 120}],
+        structure=[],
+    )
+    result = _run(**base, smc_advisory_evidence={
+        "trend_pullback": {"direction": "LONG", "adx": 30, "slope_atr": 1.5},
+        "orderflow_momentum": {"direction": "LONG", "imbalance": 0.2, "trade_delta": 0.15},
+        "relative_strength": {"direction": "LONG"},
+    })
+    assert result.get("candidates", []) == []
+    assert result["selected"]["valid"] is False
+    assert result["selected"]["direction"] == "WAIT"
+
+
+def test_no_valid_smc_structure_yields_wait_not_advisory_signal():
+    base = dict(
+        mtf={"entry": "LONG", "weekly": "NEUTRAL", "daily": "BULLISH", "h4": "BULLISH"},
+        current_price=103,
+        fvg=[],
+        orderblocks=[],
+        liquidity_sweep={"is_sweep": False, "sell_side": False, "buy_side": False},
+        liquidity=[{"type": "BUY_SIDE", "price": 120}],
+        structure=[],
+    )
+    # With no directional POI at all, strong aligned advisory evidence cannot
+    # manufacture a setup: the result must be WAIT.
+    neutral = _run(**base)["selected"]
+    aligned = _run(**base, smc_advisory_evidence={
+        "trend_pullback": {"direction": "LONG", "adx": 30, "slope_atr": 1.5},
+        "orderflow_momentum": {"direction": "LONG", "imbalance": 0.2, "trade_delta": 0.15},
+    })["selected"]
+    assert neutral["direction"] == "WAIT" and neutral["valid"] is False
+    assert aligned["direction"] == "WAIT" and aligned["valid"] is False
+    assert aligned.get("candidates", []) == []
+
+
+def test_advisory_evidence_is_recorded_in_selected_candidate_provenance():
+    result = _run(
+        mtf={"entry": "LONG", "weekly": "NEUTRAL", "daily": "BULLISH", "h4": "BULLISH"},
+        current_price=103,
+        fvg=[{"type": "BULLISH", "from": 100, "to": 105, "filled": False}],
+        liquidity_sweep={"is_sweep": False, "sell_side": False, "buy_side": False},
+        liquidity=[{"type": "BUY_SIDE", "price": 120}],
+        structure=[],
+        smc_advisory_evidence={
+            "trend_pullback": {"direction": "LONG", "adx": 30, "slope_atr": 1.5},
+            "orderflow_momentum": {"direction": "LONG", "imbalance": 0.2, "trade_delta": 0.15},
+        },
+    )
+    selected = result["selected"]
+    assert set(selected["smc_advisory_supporting_motors"]) == {"orderflow_momentum", "trend_pullback"}
+    assert selected["smc_advisory_opposing_motors"] == []
+    assert "trend_pullback" in selected["smc_advisory_motor_points"]
+    assert "orderflow" in selected["smc_advisory_groups"]
+    assert selected["smc_advisory_net_points"] > 0
+
+
+def test_killzone_evidence_reprices_only_matching_native_limit(monkeypatch):
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
+    monkeypatch.setattr(Config, "SMC_ADVISORY_ENTRY_EVIDENCE", False)
+    base = dict(
+        mtf={"entry": "LONG", "weekly": "NEUTRAL", "daily": "BULLISH", "h4": "BULLISH"},
+        current_price=103,
+        fvg=[{"type": "BULLISH", "from": 100, "to": 105, "filled": False}],
+        liquidity_sweep={"is_sweep": False, "sell_side": False, "buy_side": False},
+        liquidity=[{"type": "BUY_SIDE", "price": 120}],
+        structure=[],
+    )
+    neutral = _run(**base)["selected"]
+    observation = {"model_id": "JUDAS_SWING", "direction": "LONG", "price": 101.0}
+
+    def run(observations, **overrides):
+        return _run(**{**base, **overrides}, smc_advisory_evidence={
+            "killzone": {"observations": observations},
+        })["selected"]
+
+    aligned = run([observation, observation])
+    assert aligned["valid"] and neutral["valid"]
+    assert aligned["direction"] == neutral["direction"] == "LONG"
+    assert aligned["poi_zone"] == neutral["poi_zone"]
+    assert 100 < aligned["entry"] < neutral["entry"]
+    assert aligned["entry"] == run([observation])["entry"]
+    assert aligned["killzone_advisory"]["model_id"] == "JUDAS_SWING"
+    assert aligned["smc_advisory_net_points"] == 0
+    assert run([{**observation, "direction": "SHORT"}])["entry"] == neutral["entry"]
+    assert run([{**observation, "price": 99}])["entry"] == neutral["entry"]
+    assert run([observation], fvg=[])["direction"] == "WAIT"
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
+    assert run([observation])["entry"] == neutral["entry"]

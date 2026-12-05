@@ -74,8 +74,7 @@ request. A model-specific 15M opportunity can request Gate.io 5M candles once
 per analysis through the lazy data loader. The cache retains up to 24 series
 of 96 closed bars and refreshes at 5M boundaries. The optional request has a
 3-second timeout and one attempt. A missing feed leaves native analysis available. `SessionFilter` reads the same clock context and confluence applies
-the active clock at most once. The five native strategies keep their
-eligibility rules. Inactive sessions, weekends, missing session candles
+the active clock at most once. The native SMC setup retains its eligibility rules. Inactive sessions, weekends, missing session candles
 and a disabled flag introduce no entry gate or confidence penalty.
 
 Session rebuilding uses the current and two preceding New York dates, capped
@@ -94,57 +93,22 @@ inside after an outside close marks a failed breakout and a subsequent
 inside close establishes a reclaim. Previous day high and low and
 untouched completed levels remain visible outside active windows.
 
-| SMC model | Evidence used for proposal |
-| --- | --- |
-| Session Reversal | Linked 15M sweep and reclaim with directional 5M break and displacement |
-| Session Continuation | Accepted 15M breakout and 5M BOS with a retest that holds the level |
-| Judas Swing | Early session failed break, subsequent reclaim and reversal impulse |
-| Power of Three / AMD | Pre-event compression, liquidity grab and directional expansion beyond that range |
-| Session Range Breakout | Accepted break of a linked range, structure and directional extension |
-| Liquidity Sweep & Reclaim | Slower multi-bar reclaim with structural confirmation and a retest-based entry |
-| Volatility Expansion | Accepted breakout with impulse extending beyond recent candle ranges |
-| ICT Silver Bullet | Configured window, in-window FVG and an untouched session target included in the target ladder |
+### Live decision path
 
-Each proposal is a conditional LIMIT inside a valid directional 5M FVG or
-OB. The model sees 5M bars closed by the last closed 15M bar. It uses a
-directional swing break and 5M displacement. Continuation can use BOS.
-Breakout models use two successive 5M closes on the breakout side.
-An invalidating close resets the eligible 5M structure. Reversal models
-require an observed 5M sweep, reclaim and a directional structural break
-in that order. Displacement must occur near that structural break. A
-fresh 15M excursion has its own start and wick. Liquidity diagnostics
-also retain the historical extreme.
+Killzone is a read-only advisory motor. In the active session it detects
+15M session patterns and checks closed 5M acceptance, directional structure
+and displacement. A confirmed level can influence the LIMIT entry price
+only inside an existing, same-direction SMC zone. At most one level is
+applied per zone, with Silver Bullet preferred when multiple levels match.
+No session observation can create or replace a zone, direction, stop, target,
+or MARKET entry. Native SMC structure and all shared risk, geometry and
+net-RR checks still apply. Outside the session or when 5M evidence is absent
+or stale, SMC continues without that observation.
 
-| Killzone model | Required model evidence |
-| --- | --- |
-| Session Reversal | A relevant session level, reclaim and a directional structural break |
-| Session Continuation | Accepted breakout, retest within 0.25 5M ATR of the broken level and rejection beyond the established POI |
-| Judas Swing | A false move within the first session hour, measured from the initial sweep |
-| AMD | Compression before the sweep and a directional 15M candle closing beyond the accumulation range |
-| Session Range Breakout | Accepted breakout of the latest completed related session range |
-| Liquidity Sweep & Reclaim | A multi-bar reclaim and a subsequent 5M rejection from the established POI |
-| Volatility Expansion | A large directional body and expanded 15M range on the same breakout-side candle |
-| ICT Silver Bullet | Excursion, 5M structure break and FVG formation inside its own window, with eligible session liquidity as a target |
-
-Continuation and Sweep & Reclaim tests use a closed retest candle after
-both the break and POI formation. The 1H and 4H structure and OTE contribute as advisory evidence. Native
-SMC continues to require its existing 4H CHoCH and directional POI.
-Sweep wicks, accepted breakout levels, 5M pivots and POI edges anchor
-stops. Tick rounding and both observed ATRs protect the stop floor.
-Opposing session levels and confirmed swing levels supply targets when
-price has yet to touch them. Closed lower-timeframe wicks can consume
-a target before the higher-timeframe candle closes. Valid 5M entry
-zones are tried in freshness order through the same geometry and risk
-checks. Three distinct structural targets, a minimum 1.25R to the first
-target, and the common net 2.0R threshold are required. Fresh observed spread
-feeds the common costing model when available. The native SMC plan and
-additional proposals pass the same common eligibility gate. Duplicate
-opportunities sharing a session level and direction yield one eligible
-representative. All proposals retain strategy ID `smc` and carry separate
-`model_id` metadata. The central selector gives eligible Killzone proposals
-priority and falls back to the native candidates when no eligible Killzone
-plan exists. The scanner can publish a selected Killzone plan before a batch
-fills. The default pool ranking shows eligible Killzone plans first.
+The former 5M Killzone setup generator survives only in the explicitly
+legacy research lab for reproducing past reports. Its independent proposals
+are not selectable or newly followable in the live pool. Existing followed
+positions retain their original tracking and protective rules.
 
 The scan workers, two-minute MARKET and two-hour LIMIT evidence lifetimes,
 and explicit chat tracking workflow remain in use. The standard journal

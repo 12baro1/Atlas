@@ -278,7 +278,7 @@ def _retest_zones(zones, bars):
     return dict(zones, smc_orderblocks=blocks)
 
 
-def confirm_opportunity(opportunity, micro, context, data):
+def confirm_opportunity(opportunity, micro, context, data, *, observe_only=False):
     """Return distinct 5m LIMIT entries, newest first, or a confirmation blocker."""
     bars, atr, pivots, events, zones = micro
     direction = opportunity["direction"]
@@ -327,6 +327,15 @@ def confirm_opportunity(opportunity, micro, context, data):
         return [], "KILLZONE_PRICE_UNAVAILABLE"
     if model == "SILVER_BULLET" and not opportunity["objectives"]:
         return [], "SILVER_BULLET_NO_SESSION_DRAW"
+
+    if observe_only:
+        # Session evidence ends here: do not build a POI, stop, target or plan.
+        return [{
+            "model_id": model,
+            "direction": direction,
+            "price": level["price"],
+            "level_id": level.get("id") or level.get("level_id"),
+        }], None
 
     stop_pivot = next((point for point in reversed(pivots)
                        if point.kind == ("LOW" if sign > 0 else "HIGH")
@@ -397,7 +406,9 @@ def confirm_opportunity(opportunity, micro, context, data):
                          "model": MODEL_NAMES[model], "liquidity": f"{level['source']} {level['side']}",
                          "liquidity_state": level["state"], "level_id": level["level_id"],
                          "confirmation": f"15m {level['state']} · 5m {confirmed}, displacement, {source}",
-                         "poi_source": source, "session_start_ms": context["session_start_ms"]},
+                         "poi_source": source, "session_start_ms": context["session_start_ms"],
+                         "silver_session": context.get("silver") if model == "SILVER_BULLET" else None,
+                         "silver_start_ms": context.get("silver_start_ms") if model == "SILVER_BULLET" else None},
         })
     if plans:
         return plans, None

@@ -139,12 +139,12 @@ class AtlasEngine:
 
     def __init__(self, structure_engine_cls=None):
         Config.refresh_from_env()
-        from strategy_lab import SevenStrategyLab
+        from strategy_lab import SMCModelSuite
         # Testlerde sahte sınıf enjekte edebilmek için sınıf referansı tutulur.
         self.structure_engine_cls = structure_engine_cls or MarketStructureEngine
         self.logger = logging.getLogger("atlas.engine")
         self.decision = DecisionEngine()
-        self.strategy_lab = SevenStrategyLab(decision_engine=self.decision)
+        self.strategy_lab = SMCModelSuite(decision_engine=self.decision)
 
         # Structure ve seviye motorları
         self.bos = BOSEngine()
@@ -290,7 +290,8 @@ class AtlasEngine:
             if isinstance(cached, dict):
                 cached_context = (cached.get("analysis") or {}).get("killzone") or {}
                 current_timestamp = data.get("snapshot_timestamp_ms") or candles[-1].time + 900_000
-                if bool(cached_context.get("enabled")) != Config.KILLZONE_ENABLED or (
+                cached_selected = (cached.get("strategy_lab") or {}).get("selected") or {}
+                if cached_selected.get("model_id") or bool(cached_context.get("enabled")) != Config.KILLZONE_ENABLED or (
                     Config.KILLZONE_ENABLED
                     and int(cached_context.get("as_of_ms") or 0) // 60_000 != current_timestamp // 60_000
                 ):
@@ -444,6 +445,20 @@ class AtlasEngine:
             trades=data.get("recent_trades"),
         )
 
+        # Advisory models publish observations before SMC chooses its POI and
+        # entry. The same snapshot is reused later by strategy_lab.analyze so
+        # each advisory model still runs exactly once per analysis.
+        smc_advisory = self.strategy_lab.prepare_smc_advisory_evidence(
+            data,
+            specialist_evidence=self.main_engine.strategy_evidence_snapshot(),
+            killzone_analysis={
+                "killzone": context_state["killzone"],
+                "smc_15m_structure": structure_state["structure"],
+            },
+        )
+        if isinstance(smc_advisory.get("data"), dict):
+            data = smc_advisory["data"]
+
         execution_state = self._build_execution_state(
             candles=candles,
             entry_structure=structure_state["structure"],
@@ -486,6 +501,7 @@ class AtlasEngine:
             tick_size=data.get("tick_size"),
             maker_fee_rate=data.get("maker_fee_rate"),
             taker_fee_rate=data.get("taker_fee_rate"),
+            smc_advisory_evidence=smc_advisory.get("model_evidence") or {},
         )
 
         # Five strategies share one filter and one final selector.
@@ -524,19 +540,22 @@ class AtlasEngine:
         # strategy as read-only evidence. SMC's own submotors remain in SMC.
         strategy_data = dict(data)
         strategy_data["specialist_evidence"] = self.main_engine.strategy_evidence_snapshot()
-        strategy_report = self.strategy_lab.analyze(strategy_data, smc_result=smc_raw, market_preflight=market_preflight)
+        smc_advisory = {**smc_advisory, "data": strategy_data}
+        strategy_report = self.strategy_lab.analyze(
+            strategy_data, smc_result=smc_raw, market_preflight=market_preflight,
+            smc_advisory=smc_advisory,
+        )
         selected = strategy_report.get("selected")
         if isinstance(selected, dict):
             selected_risk = dict(selected.get("risk_plan") or {})
-            model = selected.get("model_id")
-            selected_entry = {} if model else dict(execution_state.get("entry") or {})
+            selected_entry = dict(execution_state.get("entry") or {})
             selected_entry.update({
                 "valid": True,
                 "direction": selected["direction"],
                 "entry_type": selected["entry_type"],
                 "entry": selected["entry"],
                 "stop_loss": selected["stop_loss"],
-                "reason": "Selected by the shared five-strategy decision",
+                "reason": "Selected by the shared setup decision",
                 "entry_reason_code": "SHARED_STRATEGY_SELECTION",
                 "setup_reasoning": {
                     "selected_id": selected.get("strategy_id"),
@@ -546,6 +565,7 @@ class AtlasEngine:
                     "opposing_evidence": list(selected.get("opposing_evidence") or []),
                     "supporting_event_ids": list(selected.get("supporting_event_ids") or []),
                     "opposing_event_ids": list(selected.get("opposing_event_ids") or []),
+                    "killzone_advisory": selected.get("killzone_advisory"),
                     "market_context": list(selected.get("market_context") or [strategy_report.get("regime", {}).get("label", "UNKNOWN")]),
                 },
             })
@@ -554,18 +574,7 @@ class AtlasEngine:
                                       stop_anchor=selected.get("stop_anchor"),
                                       stop_anchor_source=selected.get("stop_anchor_source"),
                                       stop_buffer=abs(selected["stop_loss"] - selected["stop_anchor"]))
-            if model:
-                low, high = selected["killzone_poi"]
-                selected_entry.update(
-                    poi_zone={"low": low, "high": high}, model_id=model,
-                    poi_source=selected["killzone"]["poi_source"], requires_pullback=True,
-                )
-                execution_state["confirmation"] = {
-                    "confirmed": True, "direction": selected["direction"],
-                    "reason": selected["killzone"]["confirmation"],
-                    "execution_advisory": "LIMIT_ENTRY_WAITING",
-                }
-            elif selected.get("strategy_id") != "smc":
+            if selected.get("strategy_id") != "smc":
                 selected_entry.pop("poi_zone", None)
             selected_risk.update({
                 "entry": selected["entry"], "stop_loss": selected["stop_loss"],
@@ -599,7 +608,7 @@ class AtlasEngine:
             decision_state = {
                 "action": "EXECUTE", "signal": selected["direction"],
                 "reason": "Best setup selected after the shared filter",
-                "decision_authority": "FIVE_STRATEGY_SELECTOR",
+                "decision_authority": "SMC_SETUP_SELECTOR",
                 "selected_strategy_id": selected.get("strategy_id"),
             }
         else:
@@ -619,7 +628,7 @@ class AtlasEngine:
             decision_state = {
                 "action": "SKIP", "signal": "WAIT",
                 "reason": "No setup passed the shared filter",
-                "decision_authority": "FIVE_STRATEGY_SELECTOR",
+                "decision_authority": "SMC_SETUP_SELECTOR",
                 "selected_strategy_id": None,
             }
         record_stage(
@@ -1361,6 +1370,7 @@ class AtlasEngine:
         tick_size=None,
         maker_fee_rate=None,
         taker_fee_rate=None,
+        smc_advisory_evidence=None,
     ):
         """Entry, confirmation, confluence, signal, risk ve RR katmanını üretir."""
         entry = self.entry.generate(
@@ -1436,6 +1446,7 @@ class AtlasEngine:
             premium_discount=premium_discount,
             internal_structure=internal_structure,
             trendline_liquidity=trendline_liquidity,
+            smc_advisory_evidence=smc_advisory_evidence or {},
         )
         setup_candidates = reasoning.get("candidates", [])
         selected_candidate = reasoning.get("selected")

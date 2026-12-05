@@ -15,7 +15,7 @@ def test_default_symbol_cap_is_top_300():
     assert configured_max_symbols("") == 300
 
 
-def test_symbol_cap_accepts_positive_values_and_clamps_unlimited():
+def test_symbol_cap_accepts_smaller_values_and_clamps_legacy_vps_overrides():
     assert configured_max_symbols("12") == 12
     assert configured_max_symbols("0") == 300
     assert configured_max_symbols("50") == 50

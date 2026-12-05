@@ -19,7 +19,10 @@ SPECIALIST_LABELS = {
     "liquidation_cascade": "Liquidation Cascade",
 }
 
-TRADE_STRATEGY_IDS = frozenset(TRADE_STRATEGY_LABELS)
+TRADE_STRATEGY_IDS = frozenset(TRADE_STRATEGY_LABELS)  # historical/report compatibility
+LIVE_SETUP_STRATEGY_IDS = frozenset({'smc'})
+SMC_ADVISORY_MODELS = {key: value for key, value in TRADE_STRATEGY_LABELS.items() if key != 'smc'}
+SMC_ADVISORY_MODELS['relative_strength'] = SPECIALIST_LABELS['relative_strength']
 SPECIALIST_IDS = frozenset(SPECIALIST_LABELS)
 
 assert TRADE_STRATEGY_IDS.isdisjoint(SPECIALIST_IDS)

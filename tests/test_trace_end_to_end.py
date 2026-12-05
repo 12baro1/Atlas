@@ -73,7 +73,8 @@ def test_engine_analysis_carries_one_trace_id_across_all_stages(engine):
     strategy_stage_symbols = {
         entry["strategy"] for entry in trace["stages"] if entry["stage"] == "STRATEGY_SETUP"
     }
-    assert len(strategy_stage_symbols) == 5
+    assert strategy_stage_symbols == {"smc"}
+    assert "SMC_MOTOR_EVIDENCE" in stage_names
 
 
 def test_each_fresh_analysis_gets_a_new_trace_id(engine):
@@ -94,13 +95,13 @@ def test_trace_id_from_data_engine_is_kept_not_regenerated(engine):
     assert all(entry["trace_id"] == preset for entry in result["trace"]["stages"])
 
 
-def test_strategy_report_exposes_trace_id_and_five_data_usage_rows(engine):
+def test_strategy_report_exposes_trace_id_and_one_setup_data_usage_row(engine):
     result = engine.analyze(synthetic_data())
     report = result["strategy_lab"]
 
     assert report["trace_id"] == result["trace_id"]
     rows = report["data_usage"]
-    assert len(rows) == 5
+    assert len(rows) == 1
     for row in rows:
         assert row["status"] in {
             "SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_COMMON_FILTER", "RAW_SETUP",
@@ -113,11 +114,9 @@ def test_strategy_report_exposes_trace_id_and_five_data_usage_rows(engine):
         # Her satır jeneratör girdisi + paylaşılan kaynak durumunu taşır.
         assert isinstance(row["generator_inputs"], dict)
         assert isinstance(row["shared_source_status"], dict)
-    by_id = {row["strategy_id"]: row for row in rows}
-    # Trend yalnızca mum + güncel fiyat okur; mikroyapı girdisi hiç listelenmez.
-    assert "orderbook" not in by_id["trend_pullback"]["generator_inputs"]
-    # Orderflow orderbook okur; sentetik veride yok, açıkça raporlanır.
-    assert by_id["orderflow_momentum"]["generator_inputs"]["orderbook"] == "UNAVAILABLE"
+    assert rows[0]["strategy_id"] == "smc"
+    assert report["smc_advisory"]["orderflow_momentum"]["state"] == "UNAVAILABLE"
+    assert "liquidation_cascade" not in report["smc_advisory"]
 
 
 def test_trace_is_observability_only_and_never_changes_strategy_output():
