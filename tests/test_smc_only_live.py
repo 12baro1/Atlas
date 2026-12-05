@@ -38,7 +38,7 @@ def test_live_calls_evidence_not_legacy_generators(monkeypatch):
     report = SMCModelSuite().analyze(_sample(), smc_result=_native(True))
     plan = report["selected"]
     assert plan["strategy_id"] == "smc" and plan["trade_model_id"] == "native_smc"
-    assert plan["strength"] == 81 and plan["smc_evidence_quality_adjustment"] == 1
+    assert plan["strength"] == 81.5 and plan["smc_evidence_quality_adjustment"] == 1.5
     assert plan["smc_supporting_motors"] == ["trend_pullback"]
     assert plan["entry"] == 100 and plan["stop_loss"] == 98 and plan["tp1"] == 106
 
@@ -54,9 +54,9 @@ def test_missing_evidence_is_neutral_and_no_extra_candidate(monkeypatch):
 def test_opposing_motor_adjusts_quality_without_replacing_smc_direction(monkeypatch):
     from strategies.smc.models.evidence import publish
     monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
-    monkeypatch.setattr(trend, "analyze_evidence", lambda data: publish(data, "trend_pullback", "SHORT"))
+    monkeypatch.setattr(trend, "analyze_evidence", lambda data: publish(data, "trend_pullback", "SHORT", adx=30, slope_atr=-1.5))
     report = SMCModelSuite().analyze({"current_price": 100.5}, smc_result=_native(True))
     plan = report["selected"]
     assert plan["direction"] == "LONG" and plan["trade_model_id"] == "native_smc"
-    assert plan["strength"] == 79 and plan["smc_evidence_quality_adjustment"] == -1
+    assert plan["strength"] == 78.5 and plan["smc_evidence_quality_adjustment"] == -1.5
     assert plan["smc_opposing_motors"] == ["trend_pullback"]

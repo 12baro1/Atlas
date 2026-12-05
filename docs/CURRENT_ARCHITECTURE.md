@@ -15,8 +15,10 @@ production setup pipeline.
 - Native SMC still needs its own valid H4 CHoCH and active OB or FVG. No motor
   can bypass these requirements or substitute its own entry.
 - Supporting and opposing directional observations adjust the SMC heuristic
-  quality by at most one point, shown in candidate reasoning and used by pool
-  ranking. Missing/conflicting evidence is neutral. Geometry and risk stay fixed.
+  quality by at most three points, shown in candidate reasoning and used by pool
+  ranking. Candle-driven motors share a ±2 budget; order flow has ±1. Each
+  family subtracts its strongest opposing observation from its strongest
+  supporting observation. Missing evidence has no vote; geometry and risk stay fixed.
 - Relative Strength and Liquidation Cascade are read-only specialists.
   OI/funding proxies are not observed exchange liquidation events.
 - Optional Killzone reuses closed 15m session context. It requests closed 5m

@@ -50,26 +50,107 @@ def apply_peer_evidence(candidate, pool):
     candidate["smc_peer_rank_adjustment"] = sum(votes) / len(votes) if votes else 0.0
 
 
+# Fixed advisory limits, not empirically calibrated win probabilities.
+# Four correlated candle-derived motors share one budget. Orderflow's fresh
+# order book and trades are a separate source of observations.
+_FAMILIES = {
+    "price_structure": ("trend_pullback", "volatility_breakout", "mean_reversion", "killzone"),
+    "orderflow": ("orderflow_momentum",),
+}
+_FAMILY_LIMIT = {"price_structure": 2.0, "orderflow": 1.0}
+_REASON_PREFIX = "SMC kanıt puanı:"
+
+
+def _finite(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _clamp(value, lo=0.0, hi=1.0):
+    return min(hi, max(lo, value))
+
+
+def _observation_points(motor, row):
+    direction = row.get("direction")
+    if direction not in ("LONG", "SHORT"):
+        return 0.0
+    sign = 1 if direction == "LONG" else -1
+    if motor == "trend_pullback":
+        adx, slope = _finite(row.get("adx")), _finite(row.get("slope_atr"))
+        if adx is None or not 0 <= adx <= 100 or slope is None or slope * sign <= 0:
+            return 0.0
+        return 0.5 + 0.5 * _clamp((adx - 16.0) / 14.0) + 0.5 * _clamp(abs(slope) / 1.5)
+    if motor == "volatility_breakout":
+        if row.get("acceptance") != "ACCEPTED":
+            return 0.0
+        return 1.25 + (0.25 if row.get("compression") is True else 0.0)
+    if motor == "mean_reversion":
+        z, rsi = _finite(row.get("zscore")), _finite(row.get("rsi"))
+        if z is None or z * sign >= 0 or rsi is None or not 0 <= rsi <= 100:
+            return 0.0
+        return 0.5 + 0.25 * _clamp((abs(z) - 1.0) / 1.0)
+    if motor == "killzone":
+        count = _finite(row.get("directional_break_count"))
+        return 2.0 if row.get("state") == "CONFIRMED" and count is not None and count >= 1 else 0.0
+    if motor == "orderflow_momentum":
+        imbalance, delta = _finite(row.get("imbalance")), _finite(row.get("trade_delta"))
+        if imbalance is None or delta is None or abs(imbalance) > 1 or abs(delta) > 1:
+            return 0.0
+        expected_absorption = "SELLER_FLOW_ABSORBED" if direction == "LONG" else "BUYER_FLOW_ABSORBED"
+        absorbed = row.get("absorption") == expected_absorption and delta * sign <= -0.18 and imbalance * sign >= 0.10
+        aligned = imbalance * sign >= 0.14 and delta * sign >= 0.08
+        if not (absorbed or aligned):
+            return 0.0
+        return 0.5 + (0.5 if row.get("footprint_confirmed") is True else 0.0)
+    return 0.0
+
+
 def apply_support_to_smc(candidate, pool):
-    """Attach bounded advisory confluence to the actual SMC quality score."""
+    """Score strongest evidence each way, once per correlated source family."""
     direction = candidate.get("direction")
-    peers = {key: item for key, item in pool.items() if key != "smc"}
-    aligns, opposes = [], []
-    for key, item in peers.items():
-        peer_direction = item.get("direction")
-        if direction in ("LONG", "SHORT") and peer_direction in ("LONG", "SHORT"):
-            (aligns if peer_direction == direction else opposes).append(key)
-    candidate["smc_peer_evidence"] = peers
-    candidate["smc_supporting_motors"] = aligns
-    candidate["smc_opposing_motors"] = opposes
-    total_votes = len(aligns) + len(opposes)
-    raw_strength = candidate.get("strength")
+    peers = {key: item for key, item in pool.items() if key != "smc" and isinstance(item, dict)}
+    aligns, opposes, groups, points_by_motor = [], [], {}, {}
+    for family, motors in _FAMILIES.items():
+        support, oppose = (None, 0.0), (None, 0.0)
+        for motor in motors:
+            row = peers.get(motor, {})
+            points = _observation_points(motor, row)
+            if direction not in ("LONG", "SHORT") or points <= 0:
+                continue
+            points_by_motor[motor] = round(points, 4)
+            if row["direction"] == direction:
+                aligns.append(motor)
+                if points > support[1]:
+                    support = motor, points
+            else:
+                opposes.append(motor)
+                if points > oppose[1]:
+                    oppose = motor, points
+        net = _clamp(support[1] - oppose[1], -_FAMILY_LIMIT[family], _FAMILY_LIMIT[family])
+        groups[family] = {"support": support[0], "oppose": oppose[0], "points": round(net, 4)}
+
+    base = _finite(candidate.get("smc_base_quality", candidate.get("strength")))
+    if base is not None and not 0 < base <= 100:
+        base = None
     adjustment = 0.0
-    if total_votes and isinstance(raw_strength, (int, float)) and math.isfinite(raw_strength) and 0 < raw_strength <= 100:
-        vote = (len(aligns) - len(opposes)) / total_votes
-        strength = min(100.0, max(0.0, raw_strength + vote))
-        adjustment = round(strength - raw_strength, 4)
-        candidate["strength"] = strength
-        candidate["reasons"] = [*(candidate.get("reasons") or []),
-            f"SMC analiz kanıtı: destek={', '.join(aligns) or 'yok'}; karşı={', '.join(opposes) or 'yok'}; kalite {adjustment:+.2f}"]
-    candidate["smc_evidence_quality_adjustment"] = adjustment
+    if base is not None:
+        final = round(_clamp(base + sum(group["points"] for group in groups.values()), 0.0, 100.0), 4)
+        candidate["strength"] = final
+        adjustment = round(final - base, 4)
+
+    candidate.update(smc_base_quality=base, smc_peer_evidence=peers,
+                     smc_supporting_motors=aligns, smc_opposing_motors=opposes,
+                     smc_evidence_motor_points=points_by_motor, smc_evidence_groups=groups,
+                     smc_evidence_quality_adjustment=adjustment)
+    reasons = [item for item in (candidate.get("reasons") or [])
+               if not str(item).startswith(_REASON_PREFIX)]
+    if points_by_motor:
+        reasons.append(f"{_REASON_PREFIX} fiyat yapısı {groups['price_structure']['points']:+.2f}; "
+                       f"emir akışı {groups['orderflow']['points']:+.2f}; uygulanan {adjustment:+.2f}")
+    if reasons or "reasons" in candidate:
+        candidate["reasons"] = reasons

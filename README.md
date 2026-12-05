@@ -12,8 +12,9 @@ seans desenleri ve doğrulanmış 5m yapı, SMC’ye tek bir kanıt kaynağı ol
 Relative Strength ve Liquidation Cascade salt-okunur ortak uzmanlar olarak kalır.
 
 SMC kendi H4 CHoCH ve geçerli OB/FVG koşulunu karşılamıyorsa normal sonuç ATLA’dır.
-Alt motorların yönlü kanıtı SMC’nin kalite puanını en fazla ±1 değiştirir ve açıklamada
-gösterilir. Eksik kanıt nötrdür; giriş geometrisi, risk filtresi ve Net RR eşiği değişmez.
+Alt motorların yönlü kanıtı SMC’nin kalite puanını en fazla ±3 değiştirir.
+Ortak fiyat ailesi ±2, emir akışı ±1 ile sınırlıdır. Her ailede aynı yönün
+en güçlü kanıtı alınır, diğerleri ikinci oy sayılmaz. Eksik kanıt nötrdür; giriş geometrisi, risk filtresi ve Net RR eşiği değişmez.
 Eski işlem kayıtları korunur; eski bağımsız modeller yeni havuz önerisi yapılmaz.
 
 ## Gereksinimler

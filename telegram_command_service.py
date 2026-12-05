@@ -452,8 +452,12 @@ def _format_telegram_card(card, elapsed_ms=0):
     ]
     if context := card.get("killzone"):
         lines[3:3] = _killzone_card_lines(context, card.get("direction"))
-        if card.get("confidence") is not None:
-            lines.insert(-2, f"Kalite puanı · {card['confidence']:g}")
+    if (quality := card.get("confidence")) is not None:
+        base = card.get("smc_base_quality")
+        adjustment = card.get("smc_evidence_quality_adjustment")
+        detail = (f" (SMC {base:g}, kanıt {adjustment:+g})"
+                  if isinstance(base, (int, float)) and isinstance(adjustment, (int, float)) else "")
+        lines.insert(-2, f"Kalite puanı · {quality:g}{detail}")
     return "\n".join(lines)
 
 

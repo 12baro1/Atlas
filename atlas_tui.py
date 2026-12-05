@@ -782,6 +782,11 @@ class AtlasTUIApp(App):
                 f"TP1: {selected.get('tp1')} | TP2: {selected.get('tp2')} | TP3: {selected.get('tp3')}",
                 f"Brüt RR: {selected.get('rr_tp1')} / {selected.get('rr_tp2')} / {selected.get('rr_tp3')}",
             ])
+            base = _finite_number(selected.get("smc_base_quality"))
+            evidence = _finite_number(selected.get("smc_evidence_quality_adjustment"))
+            final_quality = _finite_number(selected.get("strength"))
+            if base is not None and evidence is not None and final_quality is not None:
+                lines.append(f"Kalite puanı: {final_quality:g} (SMC {base:g}, kanıt {evidence:+g})")
             if selected.get("entry_reference"):
                 lines.append(f"Giriş fiyatı kaynağı: {selected.get('entry_reference')}")
             if selected.get("target_model") == "R_MULTIPLE_FALLBACK":
@@ -939,8 +944,12 @@ class AtlasTUIApp(App):
                 continue
             if not card.get("entry") or not card.get("stop_loss") or rr <= 0:
                 continue
-            # Ranking is a heuristic sort key, not a win probability.
-            score = quality * 0.55 + confidence * 0.25 + min(rr, 5.0) * 4
+            # Ranking is a heuristic sort key, not a win probability. Native
+            # SMC exposes the same total as quality and confidence, not two
+            # independent pieces of evidence.
+            quality_score = (quality * 0.80 if card.get("smc_base_quality") is not None
+                             else quality * 0.55 + confidence * 0.25)
+            score = quality_score + min(rr, 5.0) * 4
             candidates.append((score, card, outcome.get("elapsed_ms", 0), raw))
         if not candidates:
             message = (
