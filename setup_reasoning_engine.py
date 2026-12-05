@@ -9,6 +9,11 @@ import math
 from config import Config
 from dynamic_tp_engine import DynamicTPEngine
 from execution_costs import estimate_plan_cost, estimate_stop_cost
+from strategies.smc.models.evidence import (
+    advisory_entry_evidence,
+    advisory_labels,
+    score_evidence,
+)
 
 
 class SetupReasoningEngine:
@@ -150,6 +155,10 @@ class SetupReasoningEngine:
                 # low-to-high position unchanged for both trade directions.
                 position = (price - low) / (high - low)
                 weighted.append((position, weight))
+                continue
+            position_hint = self._number(item.get("position"))
+            if position_hint is not None:
+                weighted.append((max(0.12, min(0.88, position_hint)), weight))
                 continue
             bias = str(item.get("bias") or "").upper()
             if bias in {"ALIGNED", "SUPPORTIVE", "CONFIRMED"}:
@@ -345,8 +354,19 @@ class SetupReasoningEngine:
                  optimization=None, breaker=None, ifvg=None, trendline_sweep=None,
                  eqh_eql=None, inducement=None, premium_discount=None,
                  internal_structure=None, trendline_liquidity=None,
-                 motor_evidence=None):
+                 motor_evidence=None, smc_advisory_evidence=None):
         base_entry = base_entry if isinstance(base_entry, dict) else {}
+        advisory_pool = (
+            smc_advisory_evidence if isinstance(smc_advisory_evidence, dict) else {}
+        )
+        advisory_by_direction = {
+            side: score_evidence(side, advisory_pool) for side in self.DIRECTIONS
+        }
+        # Advisory entry-zone influence is a single, pre-decision channel. When
+        # disabled, advisory only adjusts strength after selection (post-filter
+        # channel, PR #305 baseline) and is never applied to entry here, so the
+        # same motor contribution cannot reach the final rank twice.
+        advisory_enabled = bool(getattr(Config, "SMC_ADVISORY_ENTRY_EVIDENCE", False))
         evidence_records = [
             item for item in (motor_evidence or [])
             if isinstance(item, dict) and item.get("status") == "COMPLETED"
@@ -457,6 +477,14 @@ class SetupReasoningEngine:
                     inducement=inducement, premium_discount=premium_discount,
                     internal_structure=internal_structure, include_event_ids=True,
                 )
+                # Advisory models are read-only observations. They can shape the
+                # price selected inside an already-valid POI, but never create a
+                # direction or a POI of their own.
+                scored_advisory = advisory_by_direction[direction]
+                advisory_support, advisory_opposition = advisory_labels(
+                    direction, scored_advisory
+                )
+                advisory_entry = advisory_entry_evidence(direction, scored_advisory)
                 # Keep specialist price levels and add the full directional evidence
                 # from the main reasoner, including motors unavailable to EntryOptimizer.
                 entry_evidence = [
@@ -471,6 +499,11 @@ class SetupReasoningEngine:
                     {"source": label, "bias": "COUNTERPRESSURE", "weight": 1.0}
                     for label in opposition
                 )
+                # Advisory entry-zone weights are applied only when the
+                # pre-decision channel is enabled; otherwise advisory never
+                # touches the entry (post-filter strength channel remains).
+                if advisory_enabled:
+                    entry_evidence.extend(advisory_entry)
                 candidate_optimization = {"evidence": entry_evidence}
                 if direction == "LONG":
                     if inside and market_confirmed:
@@ -587,6 +620,10 @@ class SetupReasoningEngine:
                 ]
                 if active_trendline_pools:
                     market_context.append(f"Trendline liquidity pools: {len(active_trendline_pools)}")
+                # Advisory labels appear in context only when the pre-decision
+                # channel is enabled; otherwise advisory is post-filter only.
+                if advisory_enabled:
+                    market_context.extend(advisory_support + advisory_opposition)
                 # Counterpressure is already reflected in the evidence-weighted
                 # price above; do not overwrite it with the same fixed 38% level.
                 entry_depth_reason = None
@@ -745,6 +782,18 @@ class SetupReasoningEngine:
                     "execution_economics_valid": bool(net_first_target_rr is not None and net_first_target_rr > 0),
                     "structure_aligned": structure_aligned,
                     "orderflow_supportive": orderflow_supportive,
+                    "smc_advisory_supporting_motors": list(scored_advisory["supporting_motors"]),
+                    "smc_advisory_opposing_motors": list(scored_advisory["opposing_motors"]),
+                    "smc_advisory_motor_points": dict(scored_advisory["motor_points"]),
+                    "smc_advisory_groups": {
+                        family: dict(group)
+                        for family, group in scored_advisory["groups"].items()
+                    },
+                    "smc_advisory_net_points": scored_advisory["net_points"],
+                    # entry_used is True only when the pre-decision channel is
+                    # enabled AND advisory actually shifted this candidate's
+                    # entry; otherwise advisory never touched the entry.
+                    "smc_advisory_entry_used": bool(advisory_enabled and advisory_entry),
                     "counterpressure_adjusted": bool(entry_depth_reason),
                     "entry_depth_reason": entry_depth_reason,
                     "entry_distance_pct": round(distance_pct * 100, 4) if distance_pct is not None else None,

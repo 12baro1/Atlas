@@ -116,3 +116,53 @@ def test_silver_pool_window_closes_without_auto_follow_or_retiring_followed_plan
         assert "BTC" in bot.execute_command("/islemler")
     finally:
         pool.stop()
+
+
+def test_advisory_models_publish_observations_only_never_candidates(monkeypatch):
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
+    from strategies.smc.models import trend, breakout, mean_reversion, orderflow
+    calls = []
+
+    def counting(*args, **kwargs):
+        calls.append((args[0] if args else {}))
+        return None
+
+    for module in (trend, breakout, mean_reversion, orderflow):
+        monkeypatch.setattr(module, "analyze_evidence", counting)
+    data, smc = native_example()
+    report = strategy_lab.SMCModelSuite().analyze(data, smc_result=smc)
+    assert report["selected"] is not None
+    # Advisory modules ran but produced no setup candidate; SMC remains sole producer.
+    assert len(calls) == 4
+    assert report["diagnostics"]["strategy_count"] == 1
+    assert {row["strategy_id"] for row in report["diagnostics"]["strategies"]} == {"smc"}
+    assert report["selected"]["strategy_id"] == "smc"
+
+
+def test_killzone_candidate_must_pass_common_risk_and_entry_checks(monkeypatch):
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", True)
+    data, smc = native_example()
+    native = strategy.generate(smc, data)
+    assert native["entry_type"] == "LIMIT"
+    # Killzone plan with impossible geometry: targets already behind entry for a LONG.
+    bad_killzone = {
+        **native, "entry_type": "LIMIT", "model_id": "JUDAS_SWING",
+        "entry": native["entry"] + 1000,
+        "stop_loss": native["stop_loss"],
+        "tp1": native["tp1"], "tp2": native["tp2"], "tp3": native["tp3"],
+        "killzone_poi": (native["entry"] + 900, native["entry"] + 1100),
+        "killzone": {"level_id": "test", "poi_source": "OB"},
+    }
+    import strategies.smc.strategy as smc_strategy
+    monkeypatch.setattr(smc_strategy, "generate_killzone", lambda *_: ([bad_killzone], []))
+    report = strategy_lab.SMCModelSuite().analyze(data, smc_result=smc)
+    killzone_rows = report["diagnostics"]["killzone_models"]
+    # Killzone is inside the SMC family and runs through the same common filter;
+    # an impossible geometry candidate is rejected, never executed.
+    assert len(killzone_rows) >= 1
+    assert all(not row.get("selected") for row in killzone_rows)
+    assert any(row["status"] == "BLOCKED_COMMON_FILTER" for row in killzone_rows)
+    # The native SMC candidate remains the only selectable setup.
+    assert report["selected"]["strategy_id"] == "smc"
+    assert report["selected"].get("entry") == native["entry"]
+    assert report["selected"].get("model_id") is None

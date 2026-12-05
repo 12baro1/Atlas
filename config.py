@@ -142,6 +142,13 @@ class Config:
     # One-way execution friction, applied only to MARKET/STOP legs in backtests.
     STOP_SPREAD_BUFFER_RATE = float(os.getenv("ATLAS_STOP_SPREAD_BUFFER_RATE", "0.0002"))
     STOP_SLIPPAGE_BUFFER_RATE = float(os.getenv("ATLAS_STOP_SLIPPAGE_BUFFER_RATE", "0.0003"))
+    # SMC advisory models publish read-only observations. When True, advisory
+    # evidence can shift the entry chosen inside an already-valid SMC POI
+    # (pre-decision entry-zone channel). When False, advisory only adjusts
+    # strength after candidate selection (post-filter channel, PR #305 baseline).
+    # Exactly one channel is active so advisory is never double-counted in the
+    # final selection rank.
+    SMC_ADVISORY_ENTRY_EVIDENCE = _env_or_rc("ATLAS_SMC_ADVISORY_ENTRY_EVIDENCE", "0").strip().lower() in {"1", "true", "yes"}
     AUTO_EXPAND_TIGHT_STOPS = False
     REJECT_TIGHT_STOPS = True
     MAX_POSITION_SIZE = 1000.0
@@ -463,6 +470,7 @@ class Config:
         cls.ROUND_TRIP_COST_RATE = float(_env_or_rc("ATLAS_ROUND_TRIP_COST_RATE", str(cls.ROUND_TRIP_COST_RATE)))
         cls.STOP_SPREAD_BUFFER_RATE = float(_env_or_rc("ATLAS_STOP_SPREAD_BUFFER_RATE", str(cls.STOP_SPREAD_BUFFER_RATE)))
         cls.STOP_SLIPPAGE_BUFFER_RATE = float(_env_or_rc("ATLAS_STOP_SLIPPAGE_BUFFER_RATE", str(cls.STOP_SLIPPAGE_BUFFER_RATE)))
+        cls.SMC_ADVISORY_ENTRY_EVIDENCE = _env_or_rc("ATLAS_SMC_ADVISORY_ENTRY_EVIDENCE", str(cls.SMC_ADVISORY_ENTRY_EVIDENCE)).strip().lower() in {"1", "true", "yes"}
         cls.REJECT_TIGHT_STOPS = _env_or_rc("ATLAS_REJECT_TIGHT_STOPS", "1").strip().lower() in {"1", "true", "yes"}
         # Analysis-only mode: never re-enable exchange order execution from environment.
         cls.AUTO_TRADING_ENABLED = False

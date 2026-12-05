@@ -290,11 +290,24 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     cost_r = trading_cost_r + funding["funding_cost_r"]
     net_r = gross_r - cost_r
     weight_label = "-".join(str(round(float(tp_weights.get("tp" + str(i), 0.0)), 2)) for i in (1, 2, 3))
+    risk_for_cost = risk if risk > 0 else 1.0
     return {
         "gross_r": round(gross_r, 8), "trading_cost_r": round(trading_cost_r, 8),
         "funding_pnl_r": round(funding_pnl, 8), "funding_cost_r": funding["funding_cost_r"],
         "funding_events_charged": funding["charged_events"],
         "cost_r": round(cost_r, 8), "net_r": round(net_r, 8),
+        # Per-leg cost breakdown in R units (modeled from Config fee schedule,
+        # not actual exchange-deducted commissions). Funding cost is charged
+        # from historical funding records when available.
+        "entry_fee_rr": round(cost_parts.get("entry_fee", 0.0) / risk_for_cost, 8),
+        "exit_fee_rr": round(cost_parts.get("exit_fee", 0.0) / risk_for_cost, 8),
+        "spread_rr": round(cost_parts.get("spread", 0.0) / risk_for_cost, 8),
+        "slippage_rr": round(cost_parts.get("slippage", 0.0) / risk_for_cost, 8),
+        "entry_fee_quote": round(cost_parts.get("entry_fee", 0.0), 10),
+        "exit_fee_quote": round(cost_parts.get("exit_fee", 0.0), 10),
+        "spread_cost_quote": round(cost_parts.get("spread", 0.0), 10),
+        "slippage_cost_quote": round(cost_parts.get("slippage", 0.0), 10),
+        "cost_reconciliation_error_r": round(gross_r - trading_cost_r - funding["funding_cost_r"] - net_r, 12),
         "entry": entry, "entry_type": entry_type,
         "stop_loss": stop, "average_exit": outcome.get("average_exit"),
         "target_rebased_after_pre_fill_touch": bool(plan_state.get("target_rebased_after_pre_fill_touch")),

@@ -444,6 +444,16 @@ class AtlasEngine:
             trades=data.get("recent_trades"),
         )
 
+        # Advisory models publish observations before SMC chooses its POI and
+        # entry. The same snapshot is reused later by strategy_lab.analyze so
+        # each advisory model still runs exactly once per analysis.
+        smc_advisory = self.strategy_lab.prepare_smc_advisory_evidence(
+            data,
+            specialist_evidence=self.main_engine.strategy_evidence_snapshot(),
+        )
+        if isinstance(smc_advisory.get("data"), dict):
+            data = smc_advisory["data"]
+
         execution_state = self._build_execution_state(
             candles=candles,
             entry_structure=structure_state["structure"],
@@ -486,6 +496,7 @@ class AtlasEngine:
             tick_size=data.get("tick_size"),
             maker_fee_rate=data.get("maker_fee_rate"),
             taker_fee_rate=data.get("taker_fee_rate"),
+            smc_advisory_evidence=smc_advisory.get("model_evidence") or {},
         )
 
         # Five strategies share one filter and one final selector.
@@ -524,7 +535,11 @@ class AtlasEngine:
         # strategy as read-only evidence. SMC's own submotors remain in SMC.
         strategy_data = dict(data)
         strategy_data["specialist_evidence"] = self.main_engine.strategy_evidence_snapshot()
-        strategy_report = self.strategy_lab.analyze(strategy_data, smc_result=smc_raw, market_preflight=market_preflight)
+        smc_advisory = {**smc_advisory, "data": strategy_data}
+        strategy_report = self.strategy_lab.analyze(
+            strategy_data, smc_result=smc_raw, market_preflight=market_preflight,
+            smc_advisory=smc_advisory,
+        )
         selected = strategy_report.get("selected")
         if isinstance(selected, dict):
             selected_risk = dict(selected.get("risk_plan") or {})
@@ -1361,6 +1376,7 @@ class AtlasEngine:
         tick_size=None,
         maker_fee_rate=None,
         taker_fee_rate=None,
+        smc_advisory_evidence=None,
     ):
         """Entry, confirmation, confluence, signal, risk ve RR katmanını üretir."""
         entry = self.entry.generate(
@@ -1436,6 +1452,7 @@ class AtlasEngine:
             premium_discount=premium_discount,
             internal_structure=internal_structure,
             trendline_liquidity=trendline_liquidity,
+            smc_advisory_evidence=smc_advisory_evidence or {},
         )
         setup_candidates = reasoning.get("candidates", [])
         selected_candidate = reasoning.get("selected")

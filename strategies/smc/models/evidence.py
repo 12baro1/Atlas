@@ -76,10 +76,16 @@ def _observation_points(motor, row):
     return 0.0
 
 
-def apply_support_to_smc(candidate, pool):
-    """Score strongest evidence each way, once per correlated source family."""
-    direction = candidate.get("direction")
-    peers = {key: item for key, item in pool.items() if key != "smc" and isinstance(item, dict)}
+def score_evidence(direction, pool):
+    """Return directional advisory evidence without mutating any candidate.
+
+    The score is only a bounded observation summary: it is not a probability,
+    not an execution permission, and never creates or removes a setup.
+    """
+    peers = {
+        key: item for key, item in (pool or {}).items()
+        if key != "smc" and isinstance(item, dict)
+    } if isinstance(pool, dict) else {}
     aligns, opposes, groups, points_by_motor = [], [], {}, {}
     for family, motors in _FAMILIES.items():
         support, oppose = (None, 0.0), (None, 0.0)
@@ -89,7 +95,7 @@ def apply_support_to_smc(candidate, pool):
             if direction not in ("LONG", "SHORT") or points <= 0:
                 continue
             points_by_motor[motor] = round(points, 4)
-            if row["direction"] == direction:
+            if row.get("direction") == direction:
                 aligns.append(motor)
                 if points > support[1]:
                     support = motor, points
@@ -99,12 +105,88 @@ def apply_support_to_smc(candidate, pool):
                     oppose = motor, points
         net = _clamp(support[1] - oppose[1], -_FAMILY_LIMIT[family], _FAMILY_LIMIT[family])
         groups[family] = {"support": support[0], "oppose": oppose[0], "points": round(net, 4)}
+    return {
+        "direction": direction,
+        "peers": peers,
+        "supporting_motors": aligns,
+        "opposing_motors": opposes,
+        "motor_points": points_by_motor,
+        "groups": groups,
+        "net_points": round(sum(group["points"] for group in groups.values()), 4),
+    }
+
+
+def advisory_entry_evidence(direction, scored):
+    """Translate bounded advisory points into POI-local entry weights.
+
+    This is a pre-decision heuristic for choosing where inside a valid SMC POI
+    a LIMIT belongs. It cannot create a POI, change trade direction, or bypass
+    the common geometry/risk filter.
+    """
+    if direction not in ("LONG", "SHORT") or not isinstance(scored, dict):
+        return []
+    rows = []
+    for family, group in (scored.get("groups") or {}).items():
+        points = _finite(group.get("points")) or 0.0
+        if abs(points) < 0.05:
+            continue
+        supportive = points > 0
+        # Aligned evidence can wait for the favorable side of the POI; mixed
+        # evidence asks for a quicker, less deep fill. Position is low-to-high
+        # inside the POI, so the favorable side is mirrored for SHORT zones.
+        if direction == "LONG":
+            position = 0.18 if supportive else 0.62
+        else:
+            position = 0.82 if supportive else 0.38
+        rows.append({
+            "source": f"Advisory {family.replace('_', ' ')}",
+            "bias": "SUPPORTIVE" if supportive else "COUNTERPRESSURE",
+            "position": position,
+            "weight": round(min(1.5, 0.35 + abs(points)), 4),
+            "points": round(points, 4),
+        })
+    return rows
+
+
+def advisory_labels(direction, scored):
+    """Return one bounded supporting/opposing label per correlated family."""
+    if direction not in ("LONG", "SHORT") or not isinstance(scored, dict):
+        return [], []
+    support, oppose = [], []
+    for family, group in (scored.get("groups") or {}).items():
+        points = _finite(group.get("points")) or 0.0
+        if abs(points) < 0.05:
+            continue
+        label = f"Advisory {family.replace('_', ' ')} {direction} ({points:+.2f})"
+        (support if points > 0 else oppose).append(label)
+    return support, oppose
+
+
+def apply_support_to_smc(candidate, pool):
+    """Score strongest evidence each way, once per correlated source family.
+
+    Advisory is applied through exactly one channel. When the pre-decision
+    entry-zone channel is enabled (SMC_ADVISORY_ENTRY_EVIDENCE), advisory has
+    already shifted the entry / net-RR before selection, so the post-filter
+    strength adjustment is skipped here to avoid double-counting the same motor
+    contribution in the final selection rank. When disabled, this is the PR
+    #305 baseline: advisory adjusts strength after candidate selection only.
+    """
+    from config import Config
+    direction = candidate.get("direction")
+    scored = score_evidence(direction, pool)
+    peers = scored["peers"]
+    aligns = scored["supporting_motors"]
+    opposes = scored["opposing_motors"]
+    groups = scored["groups"]
+    points_by_motor = scored["motor_points"]
+    advisory_entry_channel = bool(getattr(Config, "SMC_ADVISORY_ENTRY_EVIDENCE", False))
 
     base = _finite(candidate.get("smc_base_quality", candidate.get("strength")))
     if base is not None and not 0 < base <= 100:
         base = None
     adjustment = 0.0
-    if base is not None:
+    if base is not None and not advisory_entry_channel:
         final = round(_clamp(base + sum(group["points"] for group in groups.values()), 0.0, 100.0), 4)
         candidate["strength"] = final
         adjustment = round(final - base, 4)
@@ -112,7 +194,8 @@ def apply_support_to_smc(candidate, pool):
     candidate.update(smc_base_quality=base, smc_peer_evidence=peers,
                      smc_supporting_motors=aligns, smc_opposing_motors=opposes,
                      smc_evidence_motor_points=points_by_motor, smc_evidence_groups=groups,
-                     smc_evidence_quality_adjustment=adjustment)
+                     smc_evidence_quality_adjustment=adjustment,
+                     smc_evidence_entry_channel=advisory_entry_channel)
     reasons = [item for item in (candidate.get("reasons") or [])
                if not str(item).startswith(_REASON_PREFIX)]
     if points_by_motor:

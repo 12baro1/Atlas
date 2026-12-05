@@ -869,15 +869,96 @@ class SevenStrategyLab:
         """Expose the same regime classifier used by analyze for scoped statistics."""
         return _regime(data)
 
+    def prepare_smc_advisory_evidence(self, data, *, regime=None, specialist_evidence=None):
+        """Run read-only advisory models before SMC builds its entry/risk plan.
+
+        The returned snapshot is reused by ``analyze`` so each model runs once.
+        Advisory models publish observations only; they never create a setup,
+        choose a trade direction, or bypass the shared filter.
+        """
+        ensure_trace(data)
+        scope = dict(data) if isinstance(data, dict) else {}
+        if not isinstance(scope.get("shared_market_evidence"), dict):
+            from shared.market_data_services import build_shared_market_evidence
+            scope["shared_market_evidence"] = build_shared_market_evidence(scope)
+        regime = regime if isinstance(regime, dict) else _regime(scope)
+        if not self.live_smc_only:
+            return {
+                "data": scope,
+                "regime": regime,
+                "model_evidence": {},
+                "motor_status": {},
+                "specialist_evidence": {},
+            }
+        if specialist_evidence is None:
+            specialist_evidence = scope.get("specialist_evidence") or ()
+        scope["specialist_evidence"] = specialist_evidence
+        from shared.specialist_metrics import analyze_relative_strength
+        try:
+            relative = analyze_relative_strength(scope)
+            if not isinstance(relative, dict):
+                raise TypeError("Relative strength evidence must be a mapping")
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "SMC advisory motor relative_strength failed: %s", type(exc).__name__
+            )
+            relative = {"state": "ERROR", "direction": None}
+        relative["role"] = "SHARED_SPECIALIST"
+        relative["setup_generation"] = False
+        relative["data_usage"] = _strategy_data_usage("relative_strength", scope)
+        specialist_snapshot = {"relative_strength": relative}
+        scope["shared_specialist_evidence"] = specialist_snapshot
+        model_evidence, motor_status = {}, {}
+        scope["_smc_model_evidence"] = model_evidence
+        from strategies.smc.models import trend, breakout, mean_reversion, orderflow
+        model_evidence["relative_strength"] = {
+            key: relative[key]
+            for key in ("state", "direction", "sample_count", "relative_alpha_12x4h")
+            if key in relative
+        }
+        motor_status["relative_strength"] = relative.get("state") or "UNAVAILABLE"
+        record_stage(
+            scope, "SMC_MOTOR_EVIDENCE", source="relative_strength",
+            availability=motor_status["relative_strength"],
+        )
+        motors = {
+            "trend_pullback": lambda: trend.analyze_evidence(scope),
+            "volatility_breakout": lambda: breakout.analyze_evidence(scope),
+            "mean_reversion": lambda: mean_reversion.analyze_evidence(scope, regime),
+            "orderflow_momentum": lambda: orderflow.analyze_evidence(scope),
+        }
+        for key, run in motors.items():
+            try:
+                run()
+                motor_status[key] = "AVAILABLE" if key in model_evidence else "UNAVAILABLE"
+            except Exception as exc:
+                model_evidence.pop(key, None)
+                motor_status[key] = "ERROR"
+                logging.getLogger(__name__).warning(
+                    "SMC advisory motor %s failed: %s", key, type(exc).__name__
+                )
+            record_stage(scope, "SMC_MOTOR_EVIDENCE", source=key, availability=motor_status[key])
+        return {
+            "data": scope,
+            "regime": regime,
+            "model_evidence": model_evidence,
+            "motor_status": motor_status,
+            "specialist_evidence": specialist_snapshot,
+        }
+
     @analysis_scope
-    def analyze(self, data, smc_result=None, performance_by_strategy=None, *, market_preflight=None):
+    def analyze(self, data, smc_result=None, performance_by_strategy=None, *, market_preflight=None, smc_advisory=None):
         """Run five independent setup generators, one shared filter, one selector."""
         ensure_trace(data)
+        if not isinstance(smc_advisory, dict):
+            smc_advisory = self.prepare_smc_advisory_evidence(data)
+        if isinstance(smc_advisory.get("data"), dict):
+            data = smc_advisory["data"]
         if not isinstance(data.get("shared_market_evidence"), dict):
             from shared.market_data_services import build_shared_market_evidence
             data = dict(data)
             data["shared_market_evidence"] = build_shared_market_evidence(data)
-        regime = _regime(data)
+        regime = smc_advisory.get("regime") if isinstance(smc_advisory.get("regime"), dict) else _regime(data)
         record_stage(
             data,
             "SHARED_MARKET_EVIDENCE",
@@ -906,22 +987,28 @@ class SevenStrategyLab:
             raise RuntimeError("Trade generator registry does not match its role policy.")
 
         # Evidence-only specialists never return trade candidates.
-        from shared.specialist_metrics import analyze_relative_strength, analyze_liquidation_pressure
-        try:
-            relative = analyze_relative_strength(data)
-            if not isinstance(relative, dict):
-                raise TypeError("Relative strength evidence must be a mapping")
-        except Exception as exc:
-            if not self.live_smc_only:
-                raise
-            logging.getLogger(__name__).warning(
-                "SMC advisory motor relative_strength failed: %s", type(exc).__name__
+        specialist_evidence = smc_advisory.get("specialist_evidence") or {}
+        model_evidence = smc_advisory.get("model_evidence") or {}
+        motor_status = smc_advisory.get("motor_status") or {}
+        if not specialist_evidence:
+            from shared.specialist_metrics import (
+                analyze_relative_strength, analyze_liquidation_pressure,
             )
-            relative = {"state": "ERROR", "direction": None}
-        specialist_evidence = {"relative_strength": relative}
-        if not self.live_smc_only:
-            # OI/funding change alone cannot identify a directional liquidation.
-            specialist_evidence["liquidation_cascade"] = analyze_liquidation_pressure(data)
+            try:
+                relative = analyze_relative_strength(data)
+                if not isinstance(relative, dict):
+                    raise TypeError("Relative strength evidence must be a mapping")
+            except Exception as exc:
+                if not self.live_smc_only:
+                    raise
+                logging.getLogger(__name__).warning(
+                    "SMC advisory motor relative_strength failed: %s", type(exc).__name__
+                )
+                relative = {"state": "ERROR", "direction": None}
+            specialist_evidence = {"relative_strength": relative}
+            if not self.live_smc_only:
+                # OI/funding change alone cannot identify a directional liquidation.
+                specialist_evidence["liquidation_cascade"] = analyze_liquidation_pressure(data)
         allowed_specialists = {"relative_strength"} if self.live_smc_only else SPECIALIST_IDS
         if set(specialist_evidence) != allowed_specialists:
             raise RuntimeError("Evidence-only specialist registry is inconsistent.")
@@ -930,33 +1017,8 @@ class SevenStrategyLab:
             evidence["setup_generation"] = False
             evidence["data_usage"] = _strategy_data_usage(specialist_id, data, smc_result)
         data = dict(data, shared_specialist_evidence=specialist_evidence)
-        model_evidence, motor_status = {}, {}
         if self.live_smc_only:
-            from strategies.smc.models import trend, breakout, mean_reversion, orderflow
             data["_smc_model_evidence"] = model_evidence
-            motors = {
-                "trend_pullback": lambda: trend.analyze_evidence(data),
-                "volatility_breakout": lambda: breakout.analyze_evidence(data),
-                "mean_reversion": lambda: mean_reversion.analyze_evidence(data, regime),
-                "orderflow_momentum": lambda: orderflow.analyze_evidence(data),
-            }
-            relative = specialist_evidence["relative_strength"]
-            model_evidence["relative_strength"] = {
-                key: relative[key] for key in ("state", "direction", "sample_count", "relative_alpha_12x4h") if key in relative
-            }
-            motor_status["relative_strength"] = relative.get("state") or "UNAVAILABLE"
-            record_stage(data, "SMC_MOTOR_EVIDENCE", source="relative_strength",
-                         availability=motor_status["relative_strength"])
-            # Advisory modules can publish directional observations only.
-            for key, run in motors.items():
-                try:
-                    run()
-                    motor_status[key] = "AVAILABLE" if key in model_evidence else "UNAVAILABLE"
-                except Exception as exc:
-                    model_evidence.pop(key, None)
-                    motor_status[key] = "ERROR"
-                    logging.getLogger(__name__).warning("SMC advisory motor %s failed: %s", key, type(exc).__name__)
-                record_stage(data, "SMC_MOTOR_EVIDENCE", source=key, availability=motor_status[key])
 
 
         # Stage 1: each strategy only creates its own setup. No common risk,
