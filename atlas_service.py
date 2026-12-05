@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 
-DEFAULT_MAX_SYMBOLS = 50
+DEFAULT_MAX_SYMBOLS = 300
 DEFAULT_SCAN_INTERVAL_SECONDS = 900
 
 
@@ -29,7 +29,7 @@ def notify_systemd(message):
 
 
 def configured_max_symbols(raw_value: str | None) -> int:
-    """Use at most 50 in the VPS loop, including legacy 300 overrides."""
+    """Bound the volume-ranked VPS scan to 300 symbols."""
 
     if raw_value is None or not str(raw_value).strip():
         return DEFAULT_MAX_SYMBOLS

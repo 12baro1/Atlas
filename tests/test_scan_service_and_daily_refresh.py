@@ -686,7 +686,7 @@ def test_stall_requires_two_lease_periods_without_gate_progress(tmp_path, monkey
         scanner.queue.close()
 
 
-def test_legacy_vps_300_override_migrates_queue_to_top_50_without_deleting_history(tmp_path):
+def test_explicit_smaller_vps_limit_migrates_queue_to_top_50_without_deleting_history(tmp_path):
     from atlas_service import configured_max_symbols
     from scan_queue import ScanQueue
 
@@ -700,7 +700,7 @@ def test_legacy_vps_300_override_migrates_queue_to_top_50_without_deleting_histo
     service = ScanService(
         FakeRuntime(), queue, FakeInv(symbols, ranked_symbols=ranked),
         worker_count=1, analysis_gap_seconds=0, continuous=True,
-        universe_limit=configured_max_symbols("300"),
+        universe_limit=configured_max_symbols("50"),
     )
     migration = service.enforce_universe_limit()
     assert migration["rebuilt"] is True
