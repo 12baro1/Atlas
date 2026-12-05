@@ -795,6 +795,9 @@ class OpportunityPool:
             return "LEGACY_STRATEGY_NOT_LIVE"
         if not candidate.model_id:
             return None
+        from config import Config
+        if not Config.KILLZONE_ENABLED:
+            return "KILLZONE_DISABLED"
         from killzone_engine import KillZoneEngine
         from strategies.smc.killzone_models import MODEL_NAMES
         if candidate.model_id not in MODEL_NAMES:

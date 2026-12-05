@@ -166,3 +166,20 @@ def test_killzone_candidate_must_pass_common_risk_and_entry_checks(monkeypatch):
     assert report["selected"]["strategy_id"] == "smc"
     assert report["selected"].get("entry") == native["entry"]
     assert report["selected"].get("model_id") is None
+
+
+def test_disabled_killzone_queue_row_preserves_native_opportunity(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
+    now = int(time.time() * 1000)
+    native = observation(stamp=now)
+    native["setup"].update(strategy_id="smc", setup_id="native", model_id=None)
+    queued = dict(native, observed=now+1, setup=dict(native["setup"], setup_id="queued",
+                       model_id="SILVER_BULLET"))
+    pool = opportunity_pool.OpportunityPool(tmp_path, auto_persist=False, live_smc_only=True)
+    try:
+        assert pool.publish_cycle(1, [native])
+        assert pool.publish_cycle(2, [queued])
+        assert [plan.setup_id for plan in pool.get_best_setups()] == ["native"]
+        assert "KILLZONE_DISABLED" in pool.tracking.get_meta("last_opportunity_batch_outcomes")
+    finally:
+        pool.stop()
