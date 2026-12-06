@@ -265,8 +265,6 @@ def build_selected_strategy_card(result):
     """
     result = result if isinstance(result, dict) else {}
     report = result.get("strategy_lab") or {}
-    from telegram_motors import conflict_card
-    motor_conflict, motor_wait = conflict_card(report)
     selected = report.get("selected")
     if not isinstance(selected, dict):
         card = build_signal_card(result)
@@ -279,9 +277,7 @@ def build_selected_strategy_card(result):
             "tp_levels": [],
             "rr": None,
             "net_rr": None,
-            "reason": motor_wait or report.get("smc_motor_wait_reason") or "Doğrulanmış bir işlem planı yok.",
-            "smc_motor_wait": bool(motor_wait),
-            "smc_motor_conflict": motor_conflict,
+            "reason": report.get("smc_motor_wait_reason") or "Beş işlem stratejisi içinde seçilebilir, doğrulanmış bir işlem planı yok.",
             "critical_blocks": ["NO_SELECTED_STRATEGY_PLAN"],
             "strategy_diagnostics": [
                 {
@@ -408,7 +404,6 @@ def build_selected_strategy_card(result):
         "experimental": bool(selected.get("experimental")),
         "target_model": selected.get("target_model"),
         "estimated_net_rr_tp1": estimated_net_rr,
-        "smc_motor_conflict": motor_conflict,
     }
     card["summary"] = _summarize(card)
     return card

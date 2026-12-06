@@ -138,7 +138,6 @@ class SetupCandidate:
     smc_motor_graduated_verified: bool = False
     tp4: Optional[float] = None
     rr_tp4: Optional[float] = None
-    smc_motor_conflict: dict = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -176,7 +175,7 @@ class SetupCandidate:
                     filtered[name] = bool(value)
                 elif fdef.type in ("List[str]", "List[Any]") and not isinstance(value, list):
                     filtered[name] = []
-                elif name in {"killzone", "smc_motor_conflict"} and not isinstance(value, dict):
+                elif name == "killzone" and not isinstance(value, dict):
                     filtered[name] = {}
             except (TypeError, ValueError, OverflowError):
                 logger.warning(f"Dropped candidate record with invalid field {name}")
@@ -602,7 +601,6 @@ class OpportunityPool:
         existing.execution_costs = new.execution_costs
         existing.net_rr_after_costs = new.net_rr_after_costs
         existing.reasons = new.reasons
-        existing.smc_motor_conflict = new.smc_motor_conflict
         existing.supporting_evidence = new.supporting_evidence
         existing.opposing_evidence = new.opposing_evidence
         existing.trace_id = new.trace_id

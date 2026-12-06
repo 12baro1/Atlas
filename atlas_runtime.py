@@ -1264,7 +1264,6 @@ class AtlasRuntime:
             killzone=dict(selected.get("killzone") or {}),
             smc_motor_support_verified=selected.get("smc_motor_support_verified") is True,
             smc_motor_graduated_verified=selected.get("smc_motor_graduated_verified") is True,
-            smc_motor_conflict=copy.deepcopy(selected.get("smc_motor_conflict") or {}),
             trace_id=trace_id,
         )
         return candidate
