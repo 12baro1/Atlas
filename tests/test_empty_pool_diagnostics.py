@@ -75,7 +75,7 @@ def test_limit_remains_actionable_when_market_expires(tmp_path):
         pool.stop()
 
 
-def test_expired_market_and_old_limit_each_archive_once(tmp_path, monkeypatch):
+def test_expired_market_archives_but_old_limit_waits_for_recheck(tmp_path, monkeypatch):
     pool = OpportunityPool(base_path=tmp_path / "pool", auto_persist=False)
     monkeypatch.setattr(opportunity_pool, "_pool_instance", pool)
     try:
@@ -90,10 +90,10 @@ def test_expired_market_and_old_limit_each_archive_once(tmp_path, monkeypatch):
 
         report = service().handle_pool_status()
         assert "Güncel giriş adayı: 1" in report
-        assert {row["invalidation_reason"] for row in pool.get_recent_history()} == {
-            "MARKET_WINDOW_EXPIRED", "SETUP_EVIDENCE_EXPIRED",
-        }
-        assert pool.get_stats()["history"] == 2
+        assert "Tekrar doğrulama bekleyen havuz kaydı · 1" in report
+        assert [row["invalidation_reason"] for row in pool.get_recent_history()] == ["MARKET_WINDOW_EXPIRED"]
+        assert pool.get_stats()["validated_stored"] == 2
+        assert pool.get_stats()["history"] == 1
     finally:
         pool.stop()
 

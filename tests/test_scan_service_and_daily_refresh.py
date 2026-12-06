@@ -605,6 +605,8 @@ def test_scan_can_claim_a_symbol_while_historical_tracking_waits(monkeypatch):
     runtime._opportunity_pool.return_value = pool
     pool.tracking.get_meta.side_effect = lambda key, default=None: default
     queue.staged_batch.return_value = []
+    queue.generation_symbols.return_value = ["BTC"]
+    pool.due_limit_revalidation_symbols.return_value = []
     queue.progress.return_value = {"generation": 1, "total": 1, "complete": False}
     scanner = ScanService(runtime, queue, Mock(), continuous=True,
                           refresh_tracked_setups=refresh.request_tracking_check)

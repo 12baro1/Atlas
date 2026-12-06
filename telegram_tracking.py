@@ -20,6 +20,12 @@ from trade_journal import TradeJournal
 # Do not declare an unconfirmed entry permanently unverifiable in ~3 minutes.
 # The retry schedule is bounded (up to 16m), preserving eventual termination.
 QUICK_VERIFICATION_ATTEMPTS = 3
+LIMIT_ENTRY_GAP_MESSAGE = "İşlem fiyatları giriş seviyesini atladı"
+LIMIT_ENTRY_GAP_UNVERIFIED = "LIMIT_ENTRY_GAP_UNVERIFIED"
+
+
+class LimitEntryGap(EvidenceMissing):
+    """A verified tape crosses an unconfirmed LIMIT without an exact print."""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_follows(
@@ -373,7 +379,7 @@ def _replay_trade_groups(plan, candle, width, verified, children):
             if market and first is None:
                 raise EvidenceMissing("Aynı milisaniyede piyasa giriş fiyatı doğrulanamadı")
             if not market and skipped_entry:
-                raise EvidenceMissing("İşlem fiyatları giriş seviyesini atladı")
+                raise LimitEntryGap(LIMIT_ENTRY_GAP_MESSAGE)
         # The enclosing candle proves its endpoints. Inside a tied
         # group the simulator can use the range if event order is immaterial.
         tick = Candle(group.time, first, high, low, last, group.volume)
@@ -511,7 +517,7 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
             plan.pop("parent_width")
             plan.pop("verified_until", None)
             plan.pop("live_price", None)
-            for key in ("ambiguity_reason", "blocked_at", "retry_at", "retry_count", "network_failures"):
+            for key in ("ambiguity_reason", "blocked_at", "retry_at", "retry_count", "network_failures", "limit_gap_attempts"):
                 plan.pop(key, None)
             if plan["status"] != "PENDING":
                 return ("INVALIDATED" if plan["status"] == "ENTRY_REJECTED" else "CLOSED"), plan
@@ -528,6 +534,8 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
         if not plan.get("verified_until"):
             plan.pop("parent_prices", None)
         plan.pop("open_r", None)
+        prior_block = plan.get("blocked_at")
+        prior_reason = plan.get("ambiguity_reason")
         plan["blocked_at"] = next_bar(plan)
         plan["ambiguity_reason"] = str(exc) if isinstance(exc, EvidenceMissing) else f"Gate.io geçmiş verisi alınamadı ({type(exc).__name__})"
         temporary = isinstance(exc, (TimeoutError, ConnectionError, requests.Timeout, requests.ConnectionError))
@@ -539,14 +547,30 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
                 if candle_history_expired(exc) else f"Gate.io geçmiş verisi alınamadı (HTTP {status})"
             )
         if history and temporary:
+            # Preserve a proven gap's streak through transient transport errors.
+            if prior_reason == LIMIT_ENTRY_GAP_MESSAGE:
+                plan["ambiguity_reason"] = prior_reason
             failures = plan.get("network_failures", 0) + 1
             plan["network_failures"] = failures
             plan["retry_at"] = now + MINUTE * 2 ** min(failures - 1, 4)
             return "AMBIGUOUS", plan
         if history:
+            if not isinstance(exc, LimitEntryGap):
+                plan.pop("limit_gap_attempts", None)
             plan.pop("network_failures", None)
             attempts = plan.get("retry_count", 0) + 1
             plan["retry_count"] = attempts
+            if (isinstance(exc, LimitEntryGap) and not entry_confirmed(plan)
+                    and (plan.get("payload") or {}).get("execution_costs", {}).get("entry_type") == "LIMIT"):
+                # Count consecutive observations of the same gap only, including
+                # legacy rows on their next scheduled check.
+                same_gap = prior_reason == LIMIT_ENTRY_GAP_MESSAGE and prior_block == plan["blocked_at"]
+                gap_attempts = (plan.get("limit_gap_attempts", attempts - 1) + 1) if same_gap else 1
+                plan["limit_gap_attempts"] = gap_attempts
+                if gap_attempts >= QUICK_VERIFICATION_ATTEMPTS:
+                    plan.update(status="UNVERIFIED", exit_reason=LIMIT_ENTRY_GAP_UNVERIFIED, resolved_at=now)
+                    plan.pop("retry_at", None)
+                    return "UNVERIFIED", plan
             if attempts < QUICK_VERIFICATION_ATTEMPTS:
                 delay = MINUTE * 2 ** (attempts - 1)
             elif entry_confirmed(plan):

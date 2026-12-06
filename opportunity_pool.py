@@ -338,7 +338,12 @@ class OpportunityPool:
                 self.cleanup_expired()
             return True
 
-    def publish_cycle(self, generation, observations, universe=None, *, batch_cursor=None, summary=None):
+    def publish_revalidation(self, generation, row):
+        """Refresh a pool offer without moving the scan checkpoint or chat follows."""
+        return self.publish_cycle(generation, [row], revalidation=True)
+
+    def publish_cycle(self, generation, observations, universe=None, *, batch_cursor=None, summary=None,
+                      revalidation=False):
         with self._lock:
             if generation <= int(self.tracking.get_meta("published_generation", "0")):
                 return False
@@ -348,10 +353,12 @@ class OpportunityPool:
             by_symbol = {}
             outcomes = {}
             marker, value = "published_generation", generation
-            if batch_cursor is not None:
+            if revalidation:
+                marker, value = "last_pool_revalidation_ms", int(time.time() * 1000)
+            elif batch_cursor is not None:
                 marker = "published_scan_batch"
                 value = f"{generation}:{batch_cursor}"
-            with self._publish_transaction(marker, value, applied, summary, outcomes):
+            with self._publish_transaction(marker, value, applied, summary, None if revalidation else outcomes):
                 self.cleanup_expired()
                 if universe is not None:
                     members = set(universe)
@@ -375,7 +382,7 @@ class OpportunityPool:
                         if old and old.strategy_id in row.get("blocked_strategies", ()):
                             old.requires_revalidation = True
                     for strategy in row["broken"]:
-                        self.invalidate_strategy_setup(symbol, strategy, evidence=row)
+                        self.invalidate_strategy_setup(symbol, strategy, evidence=row, unaccepted_only=revalidation)
                     if has_setup:
                         candidate = SetupCandidate.from_dict(row["setup"])
                         if candidate is None:
@@ -760,7 +767,8 @@ class OpportunityPool:
         return False
     
     def invalidate_strategy_setup(
-        self, symbol: str, strategy_id: str, reason: str = "STRATEGY_STRUCTURE_BROKEN", *, evidence=None
+        self, symbol: str, strategy_id: str, reason: str = "STRATEGY_STRUCTURE_BROKEN", *, evidence=None,
+        unaccepted_only=False,
     ) -> List[SetupCandidate]:
         """Archive live, not-yet-entered setups when their own strategy breaks.
 
@@ -772,7 +780,9 @@ class OpportunityPool:
         """
         removed: List[SetupCandidate] = []
         with self._lock:
-            pools = (self._candidates, self._validated, self._active)
+            pools = (self._candidates, self._validated)
+            if not unaccepted_only:
+                pools += (self._active,)
             for pool in pools:
                 for setup_id, candidate in list(pool.items()):
                     if candidate.symbol != symbol or candidate.strategy_id != strategy_id:
@@ -1120,6 +1130,19 @@ class OpportunityPool:
             return "SETUP_EVIDENCE_EXPIRED"
         return None
 
+    def due_limit_revalidation_symbols(self, eligible, now_ms, lead_ms):
+        """Pick older unaccepted LIMITs from the current scan universe only."""
+        due = {}
+        with self._lock:
+            for candidate in self._validated.values():
+                if candidate.entry_type != "LIMIT" or candidate.symbol not in eligible:
+                    continue
+                stamp = candidate.evidence_at_ms or candidate.validated_at_ms or candidate.created_at_ms or 0
+                threshold = self.freshness_hours * 3_600_000 - lead_ms
+                if candidate.requires_revalidation or now_ms - stamp >= threshold:
+                    due[candidate.symbol] = min(stamp, due.get(candidate.symbol, stamp))
+        return sorted(due, key=lambda symbol: (due[symbol], symbol))
+
     def _expired_market_identity(self, candidate):
         if candidate.entry_type != "MARKET":
             return False
@@ -1143,6 +1166,10 @@ class OpportunityPool:
             
             for cid, candidate in list(self._validated.items()):
                 reason = self._opportunity_expiry_reason(candidate, now)
+                if reason == "SETUP_EVIDENCE_EXPIRED" and candidate.entry_type == "LIMIT":
+                    # Hidden by _fresh_validation until a fresh analysis confirms
+                    # it, but age alone does not prove a broken structure.
+                    continue
                 if reason:
                     self._remove_validated(cid)
                     self._archive_candidate(candidate, SetupStatus.EXPIRED.value, reason)

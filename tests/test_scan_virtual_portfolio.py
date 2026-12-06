@@ -919,7 +919,7 @@ def test_top_setup_can_follow_new_bulla_while_expired_market_replays(
         assert revisions == [(1, "AMBIGUOUS")]
 
 
-def test_pool_archives_stale_evidence_without_ending_waiting_trade(tmp_path, monkeypatch):
+def test_pool_hides_stale_evidence_without_ending_waiting_trade(tmp_path, monkeypatch):
     import time
     clock = [1_800_000_000]
     monkeypatch.setattr(time, "time", lambda: clock[0])
@@ -937,12 +937,12 @@ def test_pool_archives_stale_evidence_without_ending_waiting_trade(tmp_path, mon
         pool.publish_cycle(3, [dict(row, cutoff=neutral["cutoff"], observed=neutral["observed"])])
         assert pool.tracking.validation_counts() == {row["setup"]["strategy_id"]:1}
         clock[0] += 3 * 3600
-        assert not pool.get_best_setups() and pool.get_stats()["validated_stored"] == 0
+        assert not pool.get_best_setups() and pool.get_stats()["needs_revalidation"] == 1
         assert pool.tracking.tracked("chat")[0][2] == "WAITING"
         pool.stop()
         pool = OpportunityPool(base_path=path, auto_persist=False)
-        assert pool.get_stats()["validated_stored"] == 0 and not pool.get_best_setups()
-        assert pool.get_recent_history(1)[0]["invalidation_reason"] == "SETUP_EVIDENCE_EXPIRED"
+        assert pool.get_stats()["validated_stored"] == 1 and not pool.get_best_setups()
+        assert not pool.get_recent_history(1)
         breach = dict(neutral, cutoff=clock[0]*1000, observed=clock[0]*1000, structure_close=49499)
         pool.publish_cycle(4, [breach])
         assert pool.get_stats()["validated_stored"] == 0
@@ -1081,5 +1081,56 @@ def test_valid_killzone_is_published_before_the_batch_fills_and_ranks_first(tmp_
         assert queue.progress(generation)["done"] == 1
         assert pool.get_best_setups(limit=1)[0].model_id == "SESSION_REVERSAL"
         assert not pool.tracking.tracked("chat")
+    finally:
+        queue.close()
+
+
+
+def test_continuous_scan_prioritizes_and_refreshes_aging_limit(tmp_path, pool, monkeypatch):
+    import time
+
+    clock = [1_800_000_000]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    other = "ETH/USDT:USDT"
+    initial = observation(stamp=clock[0] * 1000)
+    pool.publish_cycle(1, [initial])
+    pool.follow_best("-10", 1)
+    followed = pool.tracking.tracked("-10")
+    runtime = MagicMock()
+    runtime._opportunity_pool.return_value = pool
+    queue = ScanQueue(tmp_path / "queue")
+    inventory = MagicMock()
+    inventory.get_ranked_symbols.return_value = [other, BTC]
+    scan = ScanService(runtime, queue, inventory, continuous=True)
+    try:
+        queue.start_new_period()
+        scan.roll_cycle()
+        gen = queue.current_generation()
+        assert queue.progress()["next_symbol"] == other
+        clock[0] += 105 * 60
+        scan.roll_cycle()
+        assert queue.progress()["next_symbol"] == BTC
+        assert queue.generation_ranking()["symbols"] == [other, BTC]
+        runtime.analyze_for_cycle.assert_not_called()
+        job = queue.claim_next()
+        assert job["symbol"] == BTC
+        queue.complete(BTC, True, claim=job, result=dict(initial))
+        clock[0] += 16 * 60
+        assert pool.get_stats()["needs_revalidation"] == 1
+        assert not pool.get_best_setups()
+        recent = observation(stamp=clock[0] * 1000)
+        recent["setup"]["tp3"] += 1
+        runtime.analyze_for_cycle.return_value = {"ok": True, "cycle_result": recent}
+        visible_batch = pool.get_stats()["last_batch_result"]
+        scan.roll_cycle()
+        runtime.analyze_for_cycle.assert_called_once_with(BTC)
+        assert pool.get_best_setups()[0].evidence_at_ms == recent["setup"]["evidence_at_ms"]
+        assert pool.get_best_setups()[0].tp3 == recent["setup"]["tp3"]
+        assert pool.tracking.tracked("-10") == followed
+        assert queue.progress()["done"] == 1 and queue.progress()["pending"] == 1
+        assert pool.get_stats()["last_batch_result"] == visible_batch
+        scan.roll_cycle()
+        runtime.analyze_for_cycle.assert_called_once()
     finally:
         queue.close()

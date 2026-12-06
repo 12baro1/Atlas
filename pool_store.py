@@ -151,11 +151,12 @@ class PoolStore:
                     json_remove(payload,'$.retry_count','$.retry_at','$.resolved_at','$.manual_review'),
                     '$.status','PENDING', '$.ambiguity_reason','İşlem geçmişi yeniden kontrol edilecek')
                 WHERE state='UNVERIFIED'
+                  AND COALESCE(json_extract(p.payload,'$.exit_reason'),'')!=?
                   AND EXISTS (SELECT 1 FROM chat_follows f WHERE f.chat=p.chat AND f.symbol=p.symbol
                               AND f.revision=p.revision)
                   AND NOT EXISTS (SELECT 1 FROM chat_tracking_preferences f WHERE f.chat=p.chat AND f.symbol=p.symbol
                                   AND (f.muted=1 OR f.changed_at >= json_extract(p.payload,'$.resolved_at')))
-            """)
+            """, (telegram_tracking.LIMIT_ENTRY_GAP_UNVERIFIED,))
 
             # Normalize legacy TP2-hit plans only; never widen an existing TP1 protection.
             conn.execute("""
@@ -278,10 +279,10 @@ class PoolStore:
                                        pool_rejected=rejected)
                     conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_cycle_summary',?)",
                                  (json.dumps(summary),))
-                if decisions or outcomes:
+                if marker != "last_pool_revalidation_ms" and (decisions or outcomes):
                     conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_batch_ms',?)",
                                  (str(int(time.time() * 1000)),))
-                if decisions:
+                if decisions and marker != "last_pool_revalidation_ms":
                     conn.execute("INSERT OR REPLACE INTO pool_meta VALUES('last_opportunity_batch_result',?)",
                                  (json.dumps([len(decisions), sum(bool(row.get("setup")) for row in decisions)]),))
                 for row in decisions:
@@ -301,6 +302,8 @@ class PoolStore:
                         keys.append("selected:"+symbol)
                     conn.executemany("INSERT OR REPLACE INTO pool_meta VALUES(?,?)",
                                      [(key,json.dumps(row)) for key in keys])
+                    if marker == "last_pool_revalidation_ms":
+                        continue  # pool refresh never changes a subscribed plan
                     followers = conn.execute("SELECT chat,revision FROM chat_follows WHERE symbol=?", (symbol,)).fetchall()
                     for chat,revision in followers:
                         self._apply_observation(conn, chat, revision, row, announce=True)

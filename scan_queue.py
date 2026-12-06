@@ -466,6 +466,16 @@ class ScanQueue:
             "ranking_source": rows.get(f"generation_{gen}_ranking_source"),
         }
 
+    def prioritize_pending(self, symbol, generation):
+        """Move one existing pending job forward without changing its lease or rank metadata."""
+        with self._transaction() as conn:
+            return bool(conn.execute(
+                "UPDATE scan_jobs SET enqueued_at_ms=("
+                " SELECT MIN(enqueued_at_ms)-1 FROM scan_jobs WHERE state=? AND scan_generation=?"
+                ") WHERE symbol=? AND state=? AND scan_generation=?",
+                (PENDING, generation, symbol, PENDING, generation),
+            ).rowcount)
+
     def reorder_pending(self, ranked_symbols: List[str]) -> int:
         """Prioritize pending jobs by turnover rank without changing job states."""
         rank = {str(symbol): index for index, symbol in enumerate(ranked_symbols)}
