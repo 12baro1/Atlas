@@ -1652,7 +1652,8 @@ class TelegramCommandService:
         return f"{preference}\n{item.direction} · {item.entry_type}\n{levels}\n{self._setup_tracking_message(item, status)}"
 
     def handle_islemler(self) -> str:
-        from telegram_tracking import CandleSimulation, QUICK_VERIFICATION_ATTEMPTS, entry_confirmed
+        from telegram_tracking import (CandleSimulation, LIMIT_ENTRY_GAP_UNVERIFIED,
+                                       QUICK_VERIFICATION_ATTEMPTS, entry_confirmed)
 
         rows = get_opportunity_pool().tracking.iter_tracked(self.chat_id)
         tz = ZoneInfo("Europe/Istanbul")
@@ -1690,6 +1691,8 @@ class TelegramCommandService:
                 losses += net < 0
             if plan.get("tracking_muted"):
                 continue
+            if state == "UNVERIFIED" and plan.get("exit_reason") == LIMIT_ENTRY_GAP_UNVERIFIED:
+                continue  # visible in /gecmis, not in current trades
             if state in {"CLOSED", "INVALIDATED", "UNVERIFIED"}:
                 resolved = datetime.fromtimestamp((plan.get("resolved_at") or 0) / 1000, tz)
                 if resolved.date() != today:

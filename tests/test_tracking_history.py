@@ -930,3 +930,53 @@ def test_delayed_follow_checks_intervening_closes_without_backdating_fill(prior_
         read.return_value = [TradeGroup(joined+1, {100}, 1)]
         state, p = evaluate_live(BTC, state, json.dumps(p), joined+5000, read)
         assert state == "ACTIVE" and p["entry_reached_at"] == joined+1
+
+
+
+@pytest.mark.parametrize("legacy_attempts", [0, 13])
+def test_same_unconfirmed_limit_gap_goes_to_history_and_stays_closed(tmp_path, monkeypatch, legacy_attempts):
+    import time
+    import threading
+
+    from telegram_tracking import (LIMIT_ENTRY_GAP_MESSAGE, LIMIT_ENTRY_GAP_UNVERIFIED,
+                                   LimitEntryGap, evaluate_with_rechecks)
+    from tests.test_scan_virtual_portfolio import service
+    import opportunity_pool
+
+    now = START + BAR
+    monkeypatch.setattr(time, "time", lambda: now / 1000)
+    pool_path = tmp_path / "pool"
+    pool = OpportunityPool(base_path=pool_path, auto_persist=False)
+    monkeypatch.setattr(opportunity_pool, "_pool_instance", pool)
+    row = observation(stamp=now - BAR * 2)
+    pool.publish_cycle(1, [row])
+    pool.follow_best("-10", 1)
+    symbol, revision, _, p = pool.tracking.tracked("-10")[0]
+    p.update(opened_at=START - BAR, next_bar_time=START)
+    if legacy_attempts:
+        p.update(retry_count=legacy_attempts, blocked_at=START, ambiguity_reason=LIMIT_ENTRY_GAP_MESSAGE)
+    with pool.tracking._transaction() as conn:
+        conn.execute("UPDATE chat_plans SET state='AMBIGUOUS', payload=? WHERE revision=?",
+                     (json.dumps(p), revision))
+    history = Mock()
+    history.candles.side_effect = LimitEntryGap(LIMIT_ENTRY_GAP_MESSAGE)
+    try:
+        assert "1 doğrulanıyor" in service().handle_islemler()
+        state, updated = evaluate_with_rechecks(symbol, "AMBIGUOUS", json.dumps(p), now,
+                                                history, threading.Event())
+        assert state == updated["status"] == "UNVERIFIED"
+        assert updated["exit_reason"] == LIMIT_ENTRY_GAP_UNVERIFIED
+        assert history.candles.call_count == (1 if legacy_attempts else 3)
+        pool.tracking.advance_tracking(symbol, history=history, stop_event=threading.Event())
+        reply = service().handle_islemler()
+        assert "0 doğrulanıyor" in reply and "Kapanan: 0 | Kazanan: 0 | Kaybeden: 0" in reply
+        assert "Doğrulanamadı · takipten kaldırıldı" in service().handle_history()
+        assert LIMIT_ENTRY_GAP_MESSAGE in service().handle_history()
+    finally:
+        pool.stop()
+    reopened = OpportunityPool(base_path=pool_path, auto_persist=False)
+    try:
+        assert reopened.tracking.tracked("-10")[0][2] == "UNVERIFIED"
+        assert not reopened.tracking.live_trade_symbols()
+    finally:
+        reopened.stop()

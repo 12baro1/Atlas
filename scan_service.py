@@ -27,6 +27,9 @@ logger = logging.getLogger("atlas.scan_service")
 DEFAULT_SCAN_UNIVERSE_LIMIT = 50
 MAX_SCAN_UNIVERSE_LIMIT = 300
 SCAN_PUBLICATION_BATCH_SIZE = 10
+POOL_REVALIDATION_INTERVAL = 60  # seconds, across all continuous workers
+POOL_REVALIDATION_LEAD = 15 * 60  # seconds before the freshness limit
+POOL_REVALIDATION_COOLDOWN = 15 * 60  # seconds per symbol
 
 
 class ScanService:
@@ -49,6 +52,8 @@ class ScanService:
         self._cycle_lock = threading.Lock()
         self._last_rank_attempt = float("-inf")
         self._next_memory_sample = 0.0
+        self._next_pool_revalidation = 0.0
+        self._pool_revalidation_attempts = {}
         self._monitored_job = None
         self.runtime = runtime
         self.queue = queue
@@ -423,6 +428,32 @@ class ScanService:
             pool.tracking.set_meta("checked_scan_batch", marker)
         return True
 
+    def _revalidate_pool_limit(self, pool, generation):
+        """Spend at most one bounded extra scan without reopening a queue job."""
+        now = time.monotonic()
+        if self._stop_event.is_set() or now < self._next_pool_revalidation:
+            return
+        self._next_pool_revalidation = now + POOL_REVALIDATION_INTERVAL
+        recent = {symbol: attempted for symbol, attempted in self._pool_revalidation_attempts.items()
+                  if now - attempted < POOL_REVALIDATION_COOLDOWN}
+        self._pool_revalidation_attempts = recent
+        eligible = set(self.queue.generation_symbols(generation)) - recent.keys()
+        symbols = pool.due_limit_revalidation_symbols(
+            eligible, int(time.time() * 1000), POOL_REVALIDATION_LEAD * 1000)
+        if not symbols:
+            return
+        symbol = symbols[0]
+        recent[symbol] = now
+        if self.queue.prioritize_pending(symbol, generation):
+            return  # the ordinary worker will pick this up first
+        if symbol not in self.queue.done_symbols(generation):
+            return  # running/failed jobs must not be duplicated or reopened
+        outcome = self.runtime.analyze_for_cycle(symbol)
+        row = outcome.get("cycle_result")
+        if outcome.get("ok") and row and not self._stop_event.is_set():
+            if self.queue.current_generation() == generation:
+                pool.publish_revalidation(generation, row)
+
     def roll_cycle(self):
         """Publish scan results before claiming further work or starting a new round."""
         with self._cycle_lock:
@@ -436,6 +467,7 @@ class ScanService:
                     return
                 finalized = self._publish_scan_batches(pool, gen, complete=status["complete"])
                 if not finalized:
+                    self._revalidate_pool_limit(pool, gen)
                     return
             if not status["complete"] and status["total"]:
                 return
