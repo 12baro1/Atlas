@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 
 from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS, SMC_ADVISORY_MODELS
 from telegram_prices import confirmed_target_levels, format_price as _format_price, format_plan_levels, tracked_levels
+from telegram_motors import conflict_card, motor_score_lines, unscored_motor_lines
 
 import requests
 
@@ -423,8 +424,8 @@ def _format_telegram_card(card, elapsed_ms=0):
             f"ATLAS | {symbol}",
             "GEÇERLİ İŞLEM PLANI YOK",
             f"Neden: {reason}",
-            "Giriş, SL ve üç TP birlikte doğrulanmadı.",
-            "Karar: İŞLEME GİRME",
+            *motor_score_lines(card.get("smc_motor_conflict"), detail=True),
+            "Karar: BEKLE · İŞLEME GİRME" if card.get("smc_motor_wait") else "Karar: İŞLEME GİRME",
         ])
 
     strategy = _format_strategy_name(card.get("strategy") or card.get("strategy_id"))
@@ -448,6 +449,7 @@ def _format_telegram_card(card, elapsed_ms=0):
           if len(targets) == 4 else []),
         *([notice] if (notice := overlap_notice(numbers[2:])) else []),
         f"Net RR: {_format_rr(rr) if rr is not None else 'Hesaplanmadı'}",
+        *motor_score_lines(card.get("smc_motor_conflict"), detail=True),
         "Durum: LIMIT giriş bekleniyor." if entry_type == "LIMIT"
         else "Durum: MARKET planı hazır; borsaya emir gönderilmedi.",
         "━━━━━━━━━━━━━━━━━━━━",
@@ -1105,7 +1107,8 @@ class TelegramCommandService:
             "Fırsatlar: /havuz · /eniyi10\n"
             "Takip: /islemler · /gecmis\n"
             "Sembol analizi: /analiz BTC\n"
-            "Tarama ve filtre: /taramadurum · /istatistik\n\n"
+            "Tarama ve filtre: /taramadurum · /istatistik\n"
+            "Motor puanları: /motorlar AVAX\n\n"
             "Tüm komutlar: /yardim"
         )
 
@@ -1287,7 +1290,7 @@ class TelegramCommandService:
             strategy=item.strategy_name, decision_action="EXECUTE", entry_type=item.entry_type,
             entry=item.entry_price, stop_loss=item.stop_loss, tp_levels=[item.tp1,item.tp2,item.tp3] + ([item.tp4] if getattr(item, "tp4", None) is not None else []),
             killzone=getattr(item, "killzone", None), confidence=item.confidence,
-            net_rr=item.net_rr_after_costs))
+            net_rr=item.net_rr_after_costs, smc_motor_conflict=getattr(item, "smc_motor_conflict", None)))
 
     def handle_history(self) -> str:
         """Show recent completed and invalidated signal records."""
@@ -1326,8 +1329,10 @@ class TelegramCommandService:
                              f"{expired_labels[row['invalidation_reason']]}")
         return "\n".join(lines)
 
-    def handle_motors(self) -> str:
-        """Show the one SMC setup family and advisory-only evidence."""
+    def handle_motors(self, symbol=None) -> str:
+        """Show scan telemetry, or the cached SMC votes for one symbol."""
+        if symbol is not None:
+            return self._format_symbol_motors(symbol)
         status = self.runtime.scan_status()
         telemetry = status.get("strategy_telemetry") or {}
         validations = status.get("pool_validations") or {}
@@ -1363,8 +1368,41 @@ class TelegramCommandService:
                 f"son veri durumu={item.get('last_state') or 'HENÜZ ÖLÇÜLMEDİ'} | işlem setup'ı=YOK"
                 + (f" | puana katkı={item.get('adjustments', 0)}" if live else "")
             )
-        lines.extend(["", "Ortak filtre istatistiği: /istatistik"])
+        lines.extend(["", "Sembol puanları: /motorlar AVAX", "Ortak filtre istatistiği: /istatistik"])
         lines.extend(_killzone_model_counts(telemetry))
+        return "\n".join(lines)
+
+    def _format_symbol_motors(self, symbol: str) -> str:
+        from atlas_tui import _is_symbol_input
+
+        if not _is_symbol_input(symbol):
+            return "KULLANIM: /motorlar AVAX"
+        result = self.runtime.latest_analysis(symbol)
+        label = symbol.strip().upper().split(":")[0]
+        heading = f"ATLAS | MOTOR PUANLARI · {label}"
+        if not isinstance(result, dict):
+            return f"{heading}\nKayıtlı analiz yok. Önce /analiz {label} kullan."
+        report = result.get("strategy_lab") or {}
+        conflict, wait = conflict_card(report)
+        lines = [heading, "Kaynak: Son kayıtlı analiz; güncel emir teyidi değil."]
+        votes = motor_score_lines(conflict, detail=True)
+        lines.extend(votes or ["Bu analizde puanlanmış SMC adayı yok."])
+        if votes:
+            lines.extend(unscored_motor_lines(report, conflict))
+        if wait:
+            lines.append(f"BEKLE: {wait}")
+        elif report.get("selected"):
+            lines.append("Karar: SMC planı seçildi.")
+        else:
+            lines.append("Karar: Geçerli işlem planı yok.")
+        mtf = ((result.get("analysis") or {}).get("mtf") or {})
+        labels = {"BULLISH": "LONG", "BEARISH": "SHORT", "NEUTRAL": "NÖTR"}
+        context = [f"{name} {labels[mtf[key]]}" for key, name in (("daily", "Günlük"), ("weekly", "Haftalık"))
+                   if mtf.get(key) in labels]
+        if context:
+            lines.append("Üst zaman yönü (karşı puana dahil değil): " + " · ".join(context))
+        if votes:
+            lines.append("Her yönde en güçlü oy kullanılır. Motor puanı kazanma olasılığı değildir.")
         return "\n".join(lines)
 
     def handle_data_status(self) -> str:
@@ -1582,6 +1620,7 @@ class TelegramCommandService:
             lines.append(f"{index}. {item.symbol.replace(':USDT','')} | {item.direction} | "
                          f"{_format_strategy_name(item.strategy_name)} | {_format_rr(item.net_rr_after_costs)}")
             lines.append(format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3, tp4=getattr(item, "tp4", None)))
+            lines.extend(motor_score_lines(getattr(item, "smc_motor_conflict", None)))
             if count == 20 and item.entry_type == "MARKET":
                 lines.append("MARKET · Güncel giriş kontrolü için /setup " + item.symbol.split("/")[0])
             if getattr(item, "killzone", None):
@@ -1736,6 +1775,7 @@ class TelegramCommandService:
                     card.append(f"{label} · {progress}" if progress else label)
                 if state in {"ACTIVE", "WAITING", "MARKET", "AMBIGUOUS"}:
                     card.extend(_format_islemler_levels(plan, state))
+                    card.extend(motor_score_lines(plan.get("smc_motor_conflict"), prefix="Setup anındaki motor puanı"))
                     if state == "MARKET":
                         card.append("Emir gönderilmedi; sanal MARKET referansı henüz doğrulanmadı.")
                 else:

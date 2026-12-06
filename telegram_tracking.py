@@ -170,6 +170,8 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
                    strategy=setup["strategy_name"], strategy_id=setup["strategy_id"], opened_at=now, status="PENDING",
                    partial_weights=costs.get("partial_exit_weights") or CandleSimulation()._signal_partial_weights(), realized_r=0.0,
                    entry_reached=False, payload={"execution_costs":costs})
+    if isinstance(setup.get("smc_motor_conflict"), dict) and setup["smc_motor_conflict"]:
+        outcome["smc_motor_conflict"] = setup["smc_motor_conflict"]
     if setup.get("tp4") is not None:
         outcome.update(tp4=setup["tp4"], break_even_target=3)
     if setup.get("model_id"):

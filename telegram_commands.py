@@ -67,7 +67,7 @@ TELEGRAM_COMMANDS = [
     # Sistem ve yardım
     TelegramCommand("start", "Atlas komutlarını göster", "handle_start", "system"),
     TelegramCommand("durum", "Bot ve servis durumu (VPS, tarama, bağlantı)", "handle_status", "system"),
-    TelegramCommand("motorlar", "SMC setup üretimi ve alt motorların kanıt katkısı", "handle_motors", "system"),
+    TelegramCommand("motorlar", "Motor özeti veya sembol puanları (örn: /motorlar AVAX)", "handle_motors", "system", True, "symbol", True),
     TelegramCommand("veri", "Gate.io piyasa envanteri ve veri bağlantısı", "handle_data_status", "system"),
     TelegramCommand("sistem", "Sunucu CPU, RAM ve disk kullanımı", "handle_system", "system"),
     TelegramCommand("yardim", "Komut listesi ve kullanım", "handle_help", "system"),
@@ -145,6 +145,7 @@ def format_help_text() -> str:
         "• /taramadurum yalnızca tarama kuyruğunu gösterir.",
         "• /havuzdurum havuz sayılarını, /istatistik setup ve ortak filtre sonuçlarını gösterir.",
         "• /islemler bu sohbetin çağırdığı setupları ve sinyal sonuçlarını gösterir.",
+        "• /motorlar AVAX son kayıtlı sembol puanlarını gösterir; yeni tarama veya takip başlatmaz.",
         "• /performans toplam kazanç, toplam kayıp ve net sonucu R cinsinden raporlar.",
         "• Atlas otomatik emir göndermez.",
         "• Sıralama puanı kazanma olasılığı değildir.",
