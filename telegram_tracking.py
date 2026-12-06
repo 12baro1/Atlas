@@ -84,6 +84,8 @@ def _same_trade_setup(previous, setup, previous_id):
         return False
     levels = (("entry", "entry_price"), ("stop_loss", "stop_loss"),
               ("tp1", "tp1"), ("tp2", "tp2"), ("tp3", "tp3"))
+    if previous.get("tp4") is not None or setup.get("tp4") is not None:
+        levels += (("tp4", "tp4"),)
     try:
         return all(math.isclose(float(previous[old]), float(setup[new]),
                                 rel_tol=1e-9, abs_tol=0.0)
@@ -168,6 +170,8 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
                    strategy=setup["strategy_name"], strategy_id=setup["strategy_id"], opened_at=now, status="PENDING",
                    partial_weights=costs.get("partial_exit_weights") or CandleSimulation()._signal_partial_weights(), realized_r=0.0,
                    entry_reached=False, payload={"execution_costs":costs})
+    if setup.get("tp4") is not None:
+        outcome.update(tp4=setup["tp4"], break_even_target=3)
     if setup.get("model_id"):
         outcome.update(model_id=setup["model_id"], killzone=setup.get("killzone") or {})
         confirmed = outcome["killzone"].get("confirmed_until_ms")
@@ -191,9 +195,9 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
 
 def watch_closed_targets(conn, chat, symbol, revision, plan):
     hits = confirmed_target_levels(plan)
-    if not hits or 3 in hits or not plan.get("resolved_at"):
+    if not hits or not plan.get("resolved_at"):
         return
-    if not any(plan.get(f"tp{i}") for i in (2, 3) if i > max(hits)):
+    if not any(plan.get(f"tp{i}") is not None and i not in hits for i in (1, 2, 3, 4)):
         return
     end = int(plan["resolved_at"])
     conn.execute("INSERT OR IGNORE INTO post_exit_watch(chat,symbol,revision,cursor_ms) "
@@ -215,7 +219,8 @@ def next_bar(plan):
 def _exit_levels_in_bar(plan, candle):
     long = plan["direction"] == "LONG"
     stop = plan.get("trailing_stop") or plan["stop_loss"]
-    targets = [plan[f"tp{i}"] for i in (1, 2, 3) if i not in plan.get("tps_hit", [])]
+    targets = [plan[f"tp{i}"] for i in (1, 2, 3, 4)
+               if plan.get(f"tp{i}") is not None and i not in plan.get("tps_hit", [])]
     touched = [price for price in targets if (candle.high >= price if long else candle.low <= price)]
     stopped = candle.low <= stop if long else candle.high >= stop
     return targets, touched, stopped
@@ -234,14 +239,25 @@ def apply_bar(plan, candle, width):
         plan["last_processed_candle_time"] = candle.time
         return True
     long = plan["direction"] == "LONG"
-    _, touched, stopped = _exit_levels_in_bar(plan, candle)
     market = not plan["entry_reached"] and plan["payload"]["execution_costs"]["entry_type"] == "MARKET"
     entry = candle.open if market else plan["entry"]
+    adjusted = plan
+    if market and entry is not None and plan.get("tp4") is not None:
+        from market_plan_safety import four_target_market_tp1
+        from target_ladder import valid_geometry
+        costs = plan["payload"]["execution_costs"]
+        tp1 = four_target_market_tp1(plan["direction"], entry, plan["stop_loss"], costs)
+        if tp1 is None or not valid_geometry(plan["direction"], entry, plan["stop_loss"],
+                                             [tp1, plan["tp2"], plan["tp3"], plan["tp4"]]):
+            plan.update(status="ENTRY_REJECTED", resolved_at=candle.time)
+            return True
+        adjusted = {**plan, "tp1": tp1}
+    _, touched, stopped = _exit_levels_in_bar(adjusted, candle)
     if not plan["entry_reached"]:
         if market:
             if entry is None:
                 return False
-            if not _market_entry_risk_valid(plan, entry):
+            if not _market_entry_risk_valid(adjusted, entry):
                 plan.update(status="ENTRY_REJECTED", resolved_at=candle.time)
                 return True
         elif not candle.low <= entry <= candle.high:
@@ -250,15 +266,15 @@ def apply_bar(plan, candle, width):
         elif touched or stopped:
             return False
 
-    if len(touched) > 1 and width > 1:
+    if len(set(touched)) > 1 and width > 1:
         return False
     if touched:
-        entry_stop_touched = (plan[f"tp{CandleSimulation._BREAK_EVEN_TARGET}"] in touched
+        entry_stop_touched = (plan[f"tp{plan.get('break_even_target', CandleSimulation._BREAK_EVEN_TARGET)}"] in touched
                               and (candle.low <= entry if long else candle.high >= entry))
         if stopped or entry_stop_touched:
             return False
     if market:
-        plan.update(entry=entry, entry_reached=True, entry_reached_at=candle.time)
+        plan.update(entry=entry, tp1=adjusted["tp1"], entry_reached=True, entry_reached_at=candle.time)
     CandleSimulation().resolve_signal_outcome(plan, [candle])
     if plan["status"] != "PENDING":
         plan["resolved_at"] = candle.time + width

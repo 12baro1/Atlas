@@ -119,6 +119,7 @@ def simulate_trade_partial(
     max_holding_bars=None,
     *,
     break_even_target=2,
+    return_open_state=False,
 ):
     """Kısmi TP ve gecikmeli trailing-stop simülasyonu (journal ile aynı mum mantığı).
 
@@ -133,8 +134,12 @@ def simulate_trade_partial(
     direction = (direction or "LONG").upper()
     entry = _price(entry)
     stop = _price(stop_loss)
-    tp1, tp2, tp3 = _tps(targets)
-    levels = [(i, tp) for i, tp in enumerate([tp1, tp2, tp3], start=1) if tp is not None]
+    from target_ladder import fill_order, prices as target_prices
+    target_values = target_prices(targets) if isinstance(targets, dict) else targets
+    levels = [(i, p) for i, raw in enumerate(target_values or (), 1) if (p := _price(raw)) is not None]
+    if len(target_values or ()) == 4:
+        break_even_target = 3
+        levels = fill_order(levels, direction, break_even_target)
     if entry is None or stop is None or not future_candles or not levels:
         return {"result": "OPEN", "tp": 0, "net_rr": 0.0}
 
@@ -290,6 +295,14 @@ def simulate_trade_partial(
             break
 
     if closed_frac < 1.0 - 1e-9:
+        if horizon is None and return_open_state:
+            last_mark = _price(getattr(simulation_candles[-1], "close", None))
+            return {"result": "OPEN", "tp": reached_tp, "net_rr": 0.0,
+                    "open_state": {"targets_hit": list(reached_order),
+                                   "closed_fraction": min(1.0, closed_frac),
+                                   "realized_gross_r": realized_rr,
+                                   "last_price": last_mark,
+                                   "current_stop": trailing_stop}}
         if horizon is None or len(simulation_candles) < horizon:
             return {"result": "OPEN", "tp": 0, "net_rr": 0.0}
         last_candle = simulation_candles[-1]
@@ -363,6 +376,8 @@ def rebase_remaining_targets(risk, direction, candle, tp_weights=None,
                              spread_rate=None, slippage_rate=None):
     """Shared stale-target rebase used before a resting LIMIT can fill."""
     direction = str(direction or "").upper()
+    if risk.get("tp4") is not None:
+        return False, "early_tp1_cannot_be_rebased"
     is_long = direction == "LONG"
     current_weights = risk.get("target_rebased_weights")
     if not isinstance(current_weights, dict):
@@ -1002,7 +1017,8 @@ class BacktestRunner:
         if stop is None:
             self.invalid_candidates += 1
             return None
-        tps = [_price(risk.get("tp1")), _price(risk.get("tp2")), _price(risk.get("tp3"))]
+        from target_ladder import prices as target_prices
+        tps = [_price(p) for p in target_prices(risk)]
         valid_tps = [target for target in tps if target is not None]
         if signal_dir == "LONG":
             if stop >= entry_price or any(target <= entry_price for target in valid_tps):
@@ -1023,8 +1039,10 @@ class BacktestRunner:
             self.market_fallback_fills += 1
         self.filled_direction_counts[signal_dir] = self.filled_direction_counts.get(signal_dir, 0) + 1
 
-        use_partial = bool(getattr(self, "partial_exits", True))
-        trade_tp_weights = risk.get("target_rebased_weights") or self.tp_weights
+        use_partial = len(tps) == 4 or bool(getattr(self, "partial_exits", True))
+        trade_tp_weights = risk.get("target_rebased_weights") or (
+            risk.get("partial_exit_weights") if len(tps) == 4 else self.tp_weights
+        )
         if limit_intrabar_fill:
             fill_candle = candles[fill_index]
             fill_stop_hit = _candle_touched_stop(

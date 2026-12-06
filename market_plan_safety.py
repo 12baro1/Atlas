@@ -31,6 +31,19 @@ def market_entry_distance_ok(planned, actual):
     return planned is not None and actual is not None and abs(actual - planned) / planned <= limit
 
 
+def four_target_market_tp1(direction, entry, stop, costs):
+    from target_ladder import early_target
+    fees = {
+        key: costs[key] if costs.get(key) is not None else getattr(Config, config_key)
+        for key, config_key in (
+            ("maker_fee_rate", "MAKER_FEE_RATE"), ("taker_fee_rate", "TAKER_FEE_RATE"),
+            ("spread_rate", "STOP_SPREAD_BUFFER_RATE"), ("slippage_rate", "STOP_SLIPPAGE_BUFFER_RATE"),
+        )
+    }
+    return early_target(direction, entry, stop, "MARKET", costs.get("tick_size"),
+                        fees, max(.8, Config.MIN_TP1_RR))
+
+
 def market_entry_risk_valid(direction, planned, actual, stop, tp1, costs):
     """Recheck the existing stop and first target at the actual entry price."""
     if not market_entry_distance_ok(planned, actual):
@@ -62,7 +75,7 @@ def market_entry_risk_valid(direction, planned, actual, stop, tp1, costs):
     )
     stop_exit_cost = max(0.0, stop_cost["total"] - stop_cost["entry_fee"])
     net_tp1_rr = (abs(tp1 - actual) - target_cost["total"]) / (risk + stop_exit_cost)
-    return net_tp1_rr >= Config.MIN_TP1_RR
+    return net_tp1_rr >= Config.MIN_TP1_RR - 1e-12
 
 
 def stop_breached(direction, stop, low, high):
@@ -74,7 +87,8 @@ def stop_breached(direction, stop, low, high):
     return True
 
 
-def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp1=None, costs=None, now_ms=None):
+def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp1=None, costs=None, now_ms=None,
+                      structural_targets=None):
     """Return (is_actionable, reason), failing closed on missing market evidence.
 
     Caller supplies a newly produced or still-actionable stored MARKET plan.
@@ -100,6 +114,11 @@ def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp
     if tp1 is not None and first_target is None:
         return False, "MARKET_ENTRY_QUALITY_REJECTED"
 
+    if structural_targets is not None:
+        from target_ladder import valid_geometry
+        if first_target is None or not valid_geometry(direction, entry, stop, [first_target, *structural_targets]):
+            return False, "MARKET_GEOMETRY_INVALID"
+        first_target = (min if direction == "LONG" else max)(first_target, *structural_targets)
     try:
         ticker = exchange.fetch_ticker(symbol) or {}
         latest = _positive_number(ticker.get("last"))
@@ -143,7 +162,12 @@ def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp
             return False, "MARKET_SIGNAL_EXPIRED"
         if finished - stamp > MAX_TICKER_AGE_MS:
             return False, "MARKET_TICKER_UNAVAILABLE"
-        if tp1 is not None and not market_entry_risk_valid(direction, entry, latest, stop, tp1, costs or {}):
+        checked_tp1 = tp1
+        if structural_targets is not None:
+            checked_tp1 = four_target_market_tp1(direction, latest, stop, costs or {})
+            if checked_tp1 is None or not valid_geometry(direction, latest, stop, [checked_tp1, *structural_targets]):
+                return False, "MARKET_ENTRY_QUALITY_REJECTED"
+        if checked_tp1 is not None and not market_entry_risk_valid(direction, entry, latest, stop, checked_tp1, costs or {}):
             return False, "MARKET_ENTRY_QUALITY_REJECTED"
     except Exception:
         return False, "MARKET_VERIFICATION_UNAVAILABLE"

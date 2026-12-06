@@ -111,8 +111,8 @@ def realized_trade_cost(entry_price, exit_price, entry_type, exit_reason,
                  spread_rate, slippage_rate)
     reason = str(exit_reason or "").upper()
     target_map = {f"tp{i}": _price((targets or [None, None, None])[i - 1])
-                  for i in range(1, 4)
-                  if len(targets or []) >= i and (targets or [None] * 3)[i - 1] is not None}
+                  for i in range(1, len(targets or []) + 1)
+                  if targets[i - 1] is not None}
     normalized = _weights(target_map, tp_weights)
     levels = {int(level) for level in (reached_levels or []) if str(level).isdigit()}
     if not levels and reason.startswith("TP"):

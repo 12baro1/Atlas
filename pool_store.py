@@ -559,7 +559,7 @@ class PoolStore:
         plan = json.loads(raw_plan)
         hits = set(json.loads(raw_hits))
         reached = confirmed_target_levels(plan)
-        remaining = {i for i in (2, 3) if i > max(reached) and plan.get(f"tp{i}")}
+        remaining = {i for i in (1, 2, 3, 4) if i not in reached and plan.get(f"tp{i}")}
         for i in remaining - hits:
             level = plan[f"tp{i}"]
             if lows and (max(highs) >= level if plan["direction"] == "LONG" else min(lows) <= level):

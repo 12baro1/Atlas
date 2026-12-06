@@ -579,12 +579,14 @@ class AtlasEngine:
             selected_risk.update({
                 "entry": selected["entry"], "stop_loss": selected["stop_loss"],
                 "tp1": selected["tp1"], "tp2": selected["tp2"], "tp3": selected["tp3"],
+                **({"tp4": selected["tp4"]} if selected.get("tp4") is not None else {}),
                 "risk_setup_valid": True,
             })
             execution_state["entry"] = selected_entry
             execution_state["risk"] = selected_risk
             execution_state["dynamic_tp"] = {
                 "tp1": selected["tp1"], "tp2": selected["tp2"], "tp3": selected["tp3"],
+                **({"tp4": selected["tp4"]} if selected.get("tp4") is not None else {}),
                 "synthetic_targets": selected.get("target_model") == "R_MULTIPLE_FALLBACK",
             }
             execution_state["rr"] = {
@@ -612,10 +614,19 @@ class AtlasEngine:
                 "selected_strategy_id": selected.get("strategy_id"),
             }
         else:
+            conflict = next((
+                row["smc_motor_conflict"]
+                for row in (strategy_report.get("diagnostics") or {}).get("strategies", ())
+                if row.get("status") == "WAIT_MOTOR_CONFLICT"
+            ), None)
+            wait_reason = (
+                f"Motor çatışması: destek {conflict['support']:.1f}/10, karşı {conflict['opposition']:.1f}/10"
+                if conflict else strategy_report.get("smc_motor_wait_reason") or "No setup passed the shared filter"
+            )
             execution_state["entry"] = {
                 **(execution_state.get("entry") or {}),
                 "valid": False, "direction": "WAIT", "entry": None, "stop_loss": None,
-                "reason": "No setup passed the shared filter",
+                "reason": wait_reason,
             }
             execution_state["risk"] = {}
             execution_state["dynamic_tp"] = {}
@@ -623,11 +634,11 @@ class AtlasEngine:
             execution_state["signal"] = {
                 **(execution_state.get("signal") or {}),
                 "signal": "WAIT", "confidence": 0, "decision_action": "SKIP",
-                "gated_by_decision": True, "wait_reason": "No setup passed the shared filter",
+                "gated_by_decision": True, "wait_reason": wait_reason,
             }
             decision_state = {
                 "action": "SKIP", "signal": "WAIT",
-                "reason": "No setup passed the shared filter",
+                "reason": wait_reason,
                 "decision_authority": "SMC_SETUP_SELECTOR",
                 "selected_strategy_id": None,
             }
@@ -869,6 +880,7 @@ class AtlasEngine:
             "tp1": risk.get("tp1") or (result_payload.get("dynamic_tp") or {}).get("tp1"),
             "tp2": risk.get("tp2") or (result_payload.get("dynamic_tp") or {}).get("tp2"),
             "tp3": risk.get("tp3") or (result_payload.get("dynamic_tp") or {}).get("tp3"),
+            **({"tp4": risk["tp4"]} if risk.get("tp4") is not None else {}),
         }
 
         def same_setup(record):
@@ -897,6 +909,7 @@ class AtlasEngine:
             "tp1": risk.get("tp1") or (result_payload.get("dynamic_tp") or {}).get("tp1"),
             "tp2": risk.get("tp2") or (result_payload.get("dynamic_tp") or {}).get("tp2"),
             "tp3": risk.get("tp3") or (result_payload.get("dynamic_tp") or {}).get("tp3"),
+            **({"tp4": risk["tp4"]} if risk.get("tp4") is not None else {}),
             "confidence": result_payload.get("signal", {}).get("confidence"),
             "confluence_score": (result_payload.get("analysis") or {}).get("confluence", {}).get("score"),
             "market_phase": (result_payload.get("analysis") or {}).get("market_phase", {}).get("phase"),
@@ -937,6 +950,7 @@ class AtlasEngine:
                     tp1=risk.get("tp1") or (result_payload.get("dynamic_tp") or {}).get("tp1"),
                     tp2=risk.get("tp2") or (result_payload.get("dynamic_tp") or {}).get("tp2"),
                     tp3=risk.get("tp3") or (result_payload.get("dynamic_tp") or {}).get("tp3"),
+                    **({"tp4": risk["tp4"]} if risk.get("tp4") is not None else {}),
                     rr=trade["rr"],
                     confidence=trade["confidence"],
                     grade=(analysis.get("signal") or {}).get("grade"),
