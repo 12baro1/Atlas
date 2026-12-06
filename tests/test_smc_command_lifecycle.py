@@ -148,3 +148,81 @@ def test_failed_relative_strength_does_not_block_smc(monkeypatch):
     for key in ("strategy_id", "direction", "entry", "stop_loss", "tp1", "tp2", "tp3", "estimated_net_rr"):
         assert selected[key] == baseline[key]
     assert "relative_strength" not in selected["smc_supporting_motors"]
+
+
+def test_support_policy_revalidates_pool_offers_without_removing_existing_follow(tmp_path, monkeypatch):
+    import time
+
+    from strategies.smc.models import trend
+
+    monkeypatch.setattr(time, "time", lambda: NOW / 1000)
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
+    monkeypatch.setattr(Config, "SMC_MOTOR_REQUIRE_SUPPORT", False)
+    monkeypatch.setattr(trend, "analyze_evidence", lambda *_: None)
+    pool = OpportunityPool(tmp_path, auto_persist=False, live_smc_only=True)
+    try:
+        data, smc = native_example()
+        legacy = SMCModelSuite().analyze(data, smc_result=smc)["selected"]
+        assert legacy["smc_motor_support_verified"] is False
+        assert pool.publish_cycle(1, [candidate(legacy, BTC, NOW)])
+        assert pool.follow_best("11", 1)
+        assert pool.tracking.tracked("11")[0][2] == "WAITING"
+
+        monkeypatch.setattr(Config, "SMC_MOTOR_REQUIRE_SUPPORT", True)
+        assert not pool.get_best_setups()
+        assert not pool.follow_best("22", 1)
+        assert pool.tracking.tracked("11")[0][2] == "WAITING"
+
+        monkeypatch.setattr(trend, "analyze_evidence", lambda data: publish(
+            data, "trend_pullback", "LONG", adx=32, slope_atr=1.4))
+        data, smc = native_example()
+        supported = SMCModelSuite().analyze(data, smc_result=smc)["selected"]
+        assert supported["smc_motor_support_verified"] is True
+        assert pool.publish_cycle(2, [candidate(supported, BTC, NOW + 1)])
+        assert pool.get_best_setups()[0].smc_motor_support_verified is True
+        assert pool.tracking.tracked("11")[0][2] == "WAITING"
+
+        # Losing the same-side support in a newer scan stops new follows,
+        # while the setup previously accepted into tracking remains intact.
+        assert pool.publish_cycle(3, [dict(symbol=BTC, cutoff=NOW + 2,
+                                          observed=NOW + 2, setup=None, broken=[],
+                                          blocked_strategies=["smc"])])
+        assert not pool.get_best_setups()
+        assert not pool.follow_best("22", 1)
+        assert pool.tracking.tracked("11")[0][2] == "WAITING"
+    finally:
+        pool.stop()
+
+
+def test_graduated_policy_revalidates_prior_scale_offers_only(tmp_path, monkeypatch):
+    import time
+
+    from strategies.smc.models import trend
+
+    monkeypatch.setattr(time, "time", lambda: NOW / 1000)
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
+    monkeypatch.setattr(Config, "SMC_MOTOR_REQUIRE_SUPPORT", True)
+    monkeypatch.setattr(Config, "SMC_MOTOR_CONFLICT_WAIT", True)
+    monkeypatch.setattr(Config, "SMC_MOTOR_GRADUATED_SCORE", False)
+    monkeypatch.setattr(trend, "analyze_evidence", lambda data: publish(
+        data, "trend_pullback", "LONG", adx=30, slope_atr=1.4))
+    pool = OpportunityPool(tmp_path, auto_persist=False, live_smc_only=True)
+    lab = SMCModelSuite()
+
+    def plan():
+        data, smc = native_example()
+        return lab.analyze(data, smc_result=smc)["selected"]
+
+    try:
+        previous = plan()
+        assert previous["smc_motor_support_verified"] and not previous["smc_motor_graduated_verified"]
+        assert pool.publish_cycle(1, [candidate(previous, BTC, NOW)])
+        assert pool.follow_best("11", 1)
+        monkeypatch.setattr(Config, "SMC_MOTOR_GRADUATED_SCORE", True)
+        assert not pool.get_best_setups()
+        assert not pool.follow_best("22", 1)
+        assert pool.tracking.tracked("11")[0][2] == "WAITING"
+        assert pool.publish_cycle(2, [candidate(plan(), BTC, NOW + 1)])
+        assert pool.get_best_setups()[0].smc_motor_graduated_verified
+    finally:
+        pool.stop()

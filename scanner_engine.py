@@ -34,22 +34,19 @@ class ScannerEngine:
         direction = card.get("direction") if is_strategy_plan else (result_payload.get("signal") or {}).get("signal")
         entry = _finite_number(card.get("entry") if is_strategy_plan else source_risk.get("entry"))
         stop = _finite_number(card.get("stop_loss") if is_strategy_plan else source_risk.get("stop_loss"))
-        target_source = (card.get("tp_levels") or []) if is_strategy_plan else [source_risk.get(key) for key in ("tp1", "tp2", "tp3")]
+        from target_ladder import prices as target_prices, valid_geometry
+        target_source = (card.get("tp_levels") or []) if is_strategy_plan else target_prices(source_risk)
         targets = [_finite_number(value) for value in target_source]
         rr_source = card.get("rr") if is_strategy_plan else (source_rr.get("rr") if isinstance(source_rr, dict) else source_rr)
         rr = _finite_number(rr_source)
         entry_type = str(card.get("entry_type") or "NONE").upper()
         levels_valid = (
-            entry is not None and stop is not None and len(targets) == 3
+            entry is not None and stop is not None and len(targets) in {3, 4}
             and all(value is not None for value in targets)
             and rr is not None and rr > 0
         )
-        if levels_valid and direction == "LONG":
-            levels_valid = stop < entry < targets[0] and all(a < b for a, b in zip(targets, targets[1:]))
-        elif levels_valid and direction == "SHORT":
-            levels_valid = stop > entry > targets[0] and all(a > b for a, b in zip(targets, targets[1:]))
-        else:
-            levels_valid = False
+        if levels_valid:
+            levels_valid = valid_geometry(direction, entry, stop, targets)
         entry_validation_ok = card.get("entry_valid") is True if is_strategy_plan else entry is not None
         risk_validation_ok = card.get("risk_setup_valid") is True if is_strategy_plan else source_risk.get("risk_setup_valid") is True
         approved = (
@@ -74,6 +71,7 @@ class ScannerEngine:
             "tp1": targets[0] if len(targets) > 0 else None,
             "tp2": targets[1] if len(targets) > 1 else None,
             "tp3": targets[2] if len(targets) > 2 else None,
+            **({"tp4": targets[3]} if len(targets) == 4 else {}),
             "confidence": _finite_number(card.get("confidence")) or 0.0,
             "decision": card.get("decision_action"),
             "tradable": bool(approved),

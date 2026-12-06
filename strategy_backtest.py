@@ -27,6 +27,7 @@ from backtest import (
     _configured_partial_tp_weights,
 )
 from engine import AtlasEngine
+from config import Config
 from killzone_break import break_lost
 from market_plan_safety import market_entry_risk_valid
 from strategy_outcome_journal import StrategyOutcomeJournal
@@ -87,33 +88,34 @@ def _directional_r(direction, entry, exit_price, risk):
 def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee=0.0005,
                        spread_rate=0.0002, slippage_rate=0.0003, max_bars=32,
                        limit_expiry_bars=8, funding_events=(), signal_candle=None,
-                       execution_timeframe="15m", verified_limit=False, execution_diagnostics=None):
-    """Replay with published LIMIT levels when verified execution is requested."""
+                       execution_timeframe="15m", verified_limit=False, execution_diagnostics=None,
+                       pending_limit_revalidate=None):
+    """Replay published LIMIT levels; max_bars=None disables only the open-position time exit."""
     direction = str(candidate.get("direction") or "").upper()
     if direction not in {"LONG", "SHORT"} or not future_candles:
         return None
+    from target_ladder import prices as target_prices, valid_geometry, early_target
     try:
         planned_entry = float(candidate["entry"])
         stop = float(candidate["stop_loss"])
-        targets = [float(candidate[key]) for key in ("tp1", "tp2", "tp3") if candidate.get(key) is not None]
-        max_bars = max(1, int(max_bars))
+        targets = [float(price) for price in target_prices(candidate) if price is not None]
+        unlimited = max_bars is None
+        max_bars = len(future_candles) + 1 if unlimited else max(1, int(max_bars))
         fill_open = float(future_candles[0].open)
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if not targets or not all(math.isfinite(value) and value > 0 for value in [planned_entry, stop, *targets, fill_open]):
         return None
-    if direction == "LONG":
-        if not stop < planned_entry < targets[0] or any(a >= b for a, b in zip(targets, targets[1:])):
-            return None
-    else:
-        if not targets[0] < planned_entry < stop or any(a <= b for a, b in zip(targets, targets[1:])):
-            return None
+    four = len(targets) == 4
+    if not valid_geometry(direction, planned_entry, stop, targets):
+        return None
 
     planned_type = str(candidate.get("entry_type") or "MARKET").upper()
     tp_weights = candidate.get("partial_exit_weights") or _configured_partial_tp_weights()
     plan_state = {
         "entry": planned_entry, "stop_loss": stop,
         "tp1": candidate.get("tp1"), "tp2": candidate.get("tp2"), "tp3": candidate.get("tp3"),
+        **({"tp4": candidate["tp4"]} if four else {}),
         "target_rebased_weights": dict(tp_weights) if isinstance(tp_weights, dict) else {},
     }
     if planned_type == "LIMIT" and not verified_limit and signal_candle is not None:
@@ -135,12 +137,38 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     fill_index = 0
     if planned_type == "LIMIT":
         fill_index = None
+        if pending_limit_revalidate is not None:
+            from limit_approach import QUARTER_HOUR, approach_trigger
+            original_cutoff = (_closed_at(signal_candle, "15m") if signal_candle is not None
+                               else int(future_candles[0].time))
+            last_confirmed_cutoff = original_cutoff
         for candidate_index, candidate_candle in enumerate(future_candles[:max(1, int(limit_expiry_bars))]):
             candidate_open = float(candidate_candle.open)
             low, high = float(candidate_candle.low), float(candidate_candle.high)
             marketable = candidate_open <= planned_entry if direction == "LONG" else candidate_open >= planned_entry
             touched = low <= planned_entry if direction == "LONG" else high >= planned_entry
             at_open = candidate_open == planned_entry
+            if pending_limit_revalidate is not None and verified_limit:
+                asof_ms = int(candidate_candle.time)
+                cutoff = asof_ms // QUARTER_HOUR * QUARTER_HOUR
+                touched_in_range = low <= planned_entry <= high
+                near_at_open = approach_trigger(candidate, candidate_open, False)
+                if cutoff > last_confirmed_cutoff and (near_at_open or touched_in_range) and (not marketable or at_open):
+                    passed, reason = pending_limit_revalidate(candidate, cutoff)
+                    if execution_diagnostics is not None:
+                        execution_diagnostics.setdefault("limit_rechecks", []).append({
+                            "at_ms": asof_ms, "closed_through_ms": cutoff, "passed": bool(passed), "reason": reason,
+                        })
+                    if not passed:
+                        if execution_diagnostics is not None:
+                            # An approach inferred from the range must not
+                            # free the portfolio slot at that bar's opening.
+                            execution_diagnostics.update(
+                                reason="LIMIT_REVALIDATION_FAILED", revalidation_detail=reason,
+                                pending_end_ms=asof_ms if near_at_open else _closed_at(candidate_candle, execution_timeframe),
+                            )
+                        return None
+                    last_confirmed_cutoff = cutoff
             if verified_limit:
                 if marketable and not at_open:
                     # The open was already through the published level. A
@@ -156,8 +184,8 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                             execution_diagnostics["reason"] = "KILLZONE_5M_STRUCTURE_BREAK_LOST"
                         return None
                     continue
-                exit_touched = (low <= stop or high >= targets[0] if direction == "LONG"
-                                else high >= stop or low <= targets[0])
+                exit_touched = (low <= stop or high >= min(targets) if direction == "LONG"
+                                else high >= stop or low <= max(targets))
                 if not at_open and exit_touched:
                     if execution_diagnostics is not None:
                         execution_diagnostics["reason"] = "LIMIT_ENTRY_EXIT_ORDER_UNVERIFIED"
@@ -234,7 +262,11 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         entry = fill_open
         entry_type = "MARKET"
         if not market_entry_risk_valid(
-            direction, planned_entry, fill_open, stop, targets[0],
+            direction, planned_entry, fill_open, stop,
+            early_target(direction, fill_open, stop, entry_type, candidate.get("tick_size"),
+                         dict(maker_fee_rate=maker_fee, taker_fee_rate=taker_fee,
+                              spread_rate=spread_rate, slippage_rate=slippage_rate),
+                         max(.8, Config.MIN_TP1_RR)) if four else targets[0],
             {"maker_fee_rate": maker_fee, "taker_fee_rate": taker_fee,
              "spread_rate": spread_rate, "slippage_rate": slippage_rate},
         ):
@@ -245,23 +277,42 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     else:
         return None
 
-    if direction == "LONG":
-        if not stop < entry < targets[0] or any(a >= b for a, b in zip(targets, targets[1:])):
+    if four and (entry != planned_entry or entry_type != planned_type):
+        target = early_target(direction, entry, stop, entry_type, candidate.get("tick_size"),
+                              dict(maker_fee_rate=maker_fee, taker_fee_rate=taker_fee,
+                                   spread_rate=spread_rate, slippage_rate=slippage_rate),
+                              max(.8, Config.MIN_TP1_RR))
+        if target is None:
             return None
-    else:
-        if not targets[0] < entry < stop or any(a <= b for a, b in zip(targets, targets[1:])):
-            return None
+        targets[0] = target
+    if not valid_geometry(direction, entry, stop, targets):
+        return None
     risk = entry - stop if direction == "LONG" else stop - entry
-    if risk <= 0 or not simulation_candles:
+    if risk <= 0:
+        return None
+    if not simulation_candles:
+        if unlimited and execution_diagnostics is not None:
+            execution_diagnostics.update(reason="POSITION_OPEN_AT_DATA_CUTOFF",
+                                         fill_time_ms=int(fill_candle.time),
+                                         observed_through_ms=_closed_at(fill_candle, execution_timeframe),
+                                         open_state={"entry": entry, "initial_stop": stop,
+                                                     "closed_fraction": 0.0, "targets_hit": []})
         return None
 
     outcome = simulate_trade_partial(
         entry=entry, stop_loss=stop, targets=targets,
         future_candles=simulation_candles, direction=direction,
-        tp_weights=tp_weights, max_holding_bars=simulation_horizon,
+        tp_weights=tp_weights, max_holding_bars=None if unlimited else simulation_horizon,
         break_even_target=2,
+        **({"return_open_state": True} if unlimited else {}),
     )
     if outcome.get("result") == "OPEN" or outcome.get("exit_offset") is None:
+        if unlimited and execution_diagnostics is not None:
+            execution_diagnostics.update(reason="POSITION_OPEN_AT_DATA_CUTOFF",
+                                         fill_time_ms=int(fill_candle.time),
+                                         observed_through_ms=_closed_at(simulation_candles[-1], execution_timeframe),
+                                         open_state={**(outcome.get("open_state") or {}),
+                                                     "entry": entry, "initial_stop": stop})
         return None
     full_exit_index = simulation_start_offset + int(outcome["exit_offset"])
     if full_exit_index >= len(future_candles):
@@ -289,7 +340,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     funding_pnl = funding["funding_pnl_r"]
     cost_r = trading_cost_r + funding["funding_cost_r"]
     net_r = gross_r - cost_r
-    weight_label = "-".join(str(round(float(tp_weights.get("tp" + str(i), 0.0)), 2)) for i in (1, 2, 3))
+    weight_label = "-".join(str(round(float(tp_weights.get("tp" + str(i), 0.0)), 2)) for i in range(1, 5 if four else 4))
     risk_for_cost = risk if risk > 0 else 1.0
     return {
         "gross_r": round(gross_r, 8), "trading_cost_r": round(trading_cost_r, 8),
@@ -317,7 +368,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         "bars_until_exit": full_exit_index + 1, "closed_at_ms": exit_time_ms,
         "cost_model_id": (
             f"shared_fill_partial{weight_label}_maker{maker_fee:.6f}_taker{taker_fee:.6f}_"
-            f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v5_open_size_be_tp2"
+            f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v5_open_size_be_tp{3 if four else 2}"
             + ("_published_limit" if verified_limit else "")
         ),
     }
@@ -352,17 +403,27 @@ def _replay_selected(candidate, history, index, *, max_bars, limit_expiry_bars, 
     if micro := history.get("5m"):
         decision = _closed_at(bars[index], "15m")
         first = bisect_left(micro, decision, key=lambda bar: bar.time)
-        future = micro[first:first + (max_bars + limit_expiry_bars) * 3]
-        if (not future or future[0].time != decision
-                or any(b.time - a.time != 300_000 for a, b in zip(future, future[1:]))):
+        future = micro[first:] if max_bars is None else micro[first:first + (max_bars + limit_expiry_bars) * 3]
+        if not future or future[0].time != decision:
             return None
-        return simulate_candidate(candidate, future, max_bars=max_bars * 3,
+        gap = next((i for i, (left, right) in enumerate(zip(future, future[1:]), 1)
+                    if right.time - left.time != TF_PERIOD_MS["5m"]), None)
+        if gap is not None:
+            if max_bars is not None:
+                return None
+            future = future[:gap]
+        return simulate_candidate(candidate, future, max_bars=None if max_bars is None else max_bars * 3,
                                   limit_expiry_bars=limit_expiry_bars * 3,
                                   signal_candle=bars[index], execution_timeframe="5m",
                                   verified_limit=verified_limit, **costs)
     if candidate.get("model_id"):
         return None
-    future = bars[index + 1:index + 1 + max_bars + limit_expiry_bars]
+    future = bars[index + 1:] if max_bars is None else bars[index + 1:index + 1 + max_bars + limit_expiry_bars]
+    if max_bars is None:
+        gap = next((i for i, (left, right) in enumerate(zip(bars[index:], future), 1)
+                    if right.time - left.time != TF_PERIOD_MS["15m"]), None)
+        if gap is not None:
+            future = future[:gap - 1]
     return simulate_candidate(candidate, future, max_bars=max_bars,
                               limit_expiry_bars=limit_expiry_bars, signal_candle=bars[index],
                               verified_limit=verified_limit, **costs)

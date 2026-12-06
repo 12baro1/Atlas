@@ -11,6 +11,7 @@ from rr_engine import RREngine
 from utils.atr import atr as calculate_atr
 from config import Config
 from execution_costs import estimate_plan_cost, estimate_stop_cost
+from target_ladder import KEYS, FOUR_WEIGHTS
 
 class RiskEngine:
 
@@ -21,8 +22,9 @@ class RiskEngine:
 
     def _resolve_partial_exit_weights(self, rr_by_tp):
         """Match the signal journal's normalized TP exit weights."""
-        names = ("tp1", "tp2", "tp3")
-        raw = getattr(Config, "SIGNAL_OUTCOME_PARTIAL_WEIGHTS", "0.5,0.3,0.2")
+        four = "tp4" in (rr_by_tp or {})
+        names = KEYS if four else KEYS[:3]
+        raw = FOUR_WEIGHTS if four else getattr(Config, "SIGNAL_OUTCOME_PARTIAL_WEIGHTS", "0.5,0.3,0.2")
         if isinstance(raw, dict):
             supplied = [raw.get(name, 1.0) for name in names]
         elif isinstance(raw, str):
@@ -96,7 +98,7 @@ class RiskEngine:
 
         tp_values = {}
         if isinstance(targets, dict):
-            for name in ("tp1", "tp2", "tp3"):
+            for name in KEYS:
                 try:
                     value = float(targets.get(name))
                 except (TypeError, ValueError, OverflowError):
@@ -118,7 +120,7 @@ class RiskEngine:
             stop_loss=final_stop,
             tp1=tp_values.get("tp1"),
             tp2=tp_values.get("tp2"),
-            tp3=tp_values.get("tp3"),
+            tp3=tp_values.get("tp3"), tp4=tp_values.get("tp4"),
             selection_rule=str(risk.get("rr_selection_rule") or "max_rr"),
         )
 
@@ -139,7 +141,7 @@ class RiskEngine:
             if weighted_rr is not None:
                 plan_cost = estimate_plan_cost(
                     entry_price=entry_price,
-                    targets={"tp1": tp_values.get("tp1"), "tp2": tp_values.get("tp2"), "tp3": tp_values.get("tp3")},
+                    targets=tp_values,
                     weights=partial_exit_weights,
                     entry_type=resolved_entry_type,
                     maker_fee_rate=maker_fee_rate,

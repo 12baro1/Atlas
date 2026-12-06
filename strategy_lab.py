@@ -19,6 +19,7 @@ from shared.microstructure_services import _trade_flow
 from risk_engine import RiskEngine
 from decision_engine import DecisionEngine
 from config import Config
+from target_ladder import EARLY_NET_R, KEYS as TP_KEYS, early_target, prices as target_prices, valid_geometry
 from trace_context import ensure_trace, record_stage, trace_id
 from shared.market_structure_services import (trend_structure, displacement, volatility_regime, breakout_acceptance, statistical_deviation, rsi_divergence)
 from strategies.smc.submotors import dealing_range, liquidity_draw, poi_freshness, breaker_validation, reclaim_acceptance, inducement_proxy, narrative as smc_narrative
@@ -86,7 +87,7 @@ def _risk_validate_candidate(candidate):
         # net RR/costs and previously let sub-ATR stops slip through.
         if not math.isfinite(distance) or distance + max(0.0, tick) * 0.5 < minimum_stop:
             return {"eligible": False, "reason": "STOP_BELOW_ATR_FLOOR", "weighted_net_rr": None, "risk_plan": None}
-        targets = {key: float(candidate.get(key)) for key in ("tp1", "tp2", "tp3")}
+        targets = {key: float(candidate[key]) for key in TP_KEYS if candidate.get(key) is not None}
         risk = {
             "entry_type": str(candidate.get("entry_type") or "MARKET").upper(),
             "side": str(candidate.get("direction") or "").upper(),
@@ -113,9 +114,9 @@ def _risk_validate_candidate(candidate):
             or f"Common net-RR/stop-cost gate failed (net RR={net_rr})"
         )
         tp1_net_rr = reconciled.get("tp1_net_rr")
-        tp1_minimum = float(Config.MIN_TP1_RR)
+        tp1_minimum = max(EARLY_NET_R if candidate.get("tp4") is not None else 0, float(Config.MIN_TP1_RR))
         if eligible and tp1_minimum > 0 and (
-            tp1_net_rr is None or not math.isfinite(tp1_net_rr) or tp1_net_rr < tp1_minimum
+            tp1_net_rr is None or not math.isfinite(tp1_net_rr) or tp1_net_rr < tp1_minimum - (1e-12 if candidate.get("tp4") is not None else 0)
         ):
             eligible = False
             reason = "TP1_NET_RR_BELOW_MINIMUM"
@@ -1190,18 +1191,32 @@ class SevenStrategyLab:
                 # Fall through to geometry validation below.
             
             _snap_candidate_to_exchange_tick(candidate, data.get("tick_size"))
+            if self.live_smc_only and candidate["strategy_id"] == "smc" and Config.SMC_FOUR_TARGETS:
+                fees = {
+                    "maker_fee_rate": data.get("maker_fee_rate") if data.get("maker_fee_rate") is not None else Config.MAKER_FEE_RATE,
+                    "taker_fee_rate": data.get("taker_fee_rate") if data.get("taker_fee_rate") is not None else Config.TAKER_FEE_RATE,
+                    "spread_rate": observed_spread_rate if observed_spread_rate is not None else Config.STOP_SPREAD_BUFFER_RATE,
+                    "slippage_rate": Config.STOP_SLIPPAGE_BUFFER_RATE,
+                }
+                entry_type = str(candidate.get("entry_type") or "MARKET").upper()
+                tp = early_target(candidate.get("direction"), candidate.get("entry"), candidate.get("stop_loss"),
+                                  entry_type, candidate.get("tick_size"), fees, max(EARLY_NET_R, Config.MIN_TP1_RR))
+                if tp is None:
+                    candidate.update(status="BLOCKED_COMMON_FILTER", rejection_stage="COMMON_FILTER",
+                                     rejection_reasons=["EARLY_TP1_UNAVAILABLE"])
+                    _record_common_filter(candidate, "REJECTED", "EARLY_TP1_UNAVAILABLE")
+                    continue
+                candidate.update(tp1=tp, tp2=candidate["tp1"], tp3=candidate["tp2"], tp4=candidate["tp3"])
+                risk_distance = abs(float(candidate["entry"]) - float(candidate["stop_loss"]))
+                for key in TP_KEYS:
+                    candidate[f"rr_{key}"] = round(abs(float(candidate[key]) - float(candidate["entry"])) / risk_distance, 4)
             # Validate geometry for ALL candidates (including SMC with pre-populated targets).
             direction = str(candidate.get("direction") or "").upper()
             try:
                 entry = float(candidate.get("entry"))
                 stop = float(candidate.get("stop_loss"))
-                targets = [float(candidate.get(key)) for key in ("tp1", "tp2", "tp3")]
-                finite = all(math.isfinite(value) and value > 0 for value in [entry, stop, *targets])
-                geometry_ok = (
-                    finite
-                    and ((direction == "LONG" and stop < entry < targets[0] < targets[1] < targets[2])
-                         or (direction == "SHORT" and stop > entry > targets[0] > targets[1] > targets[2]))
-                )
+                targets = list(map(float, target_prices(candidate)))
+                geometry_ok = valid_geometry(direction, entry, stop, targets)
             except (TypeError, ValueError, OverflowError):
                 geometry_ok = False
             if not geometry_ok:
@@ -1232,8 +1247,8 @@ class SevenStrategyLab:
             elif current_price is not None:
                 distance_pct = abs(entry - current_price) / current_price
                 candidate["entry_distance_pct"] = distance_pct
-                if (direction == "LONG" and current_price >= targets[0]) or (
-                    direction == "SHORT" and current_price <= targets[0]
+                if (direction == "LONG" and current_price >= min(targets)) or (
+                    direction == "SHORT" and current_price <= max(targets)
                 ):
                     execution_rejection = "TP1_ALREADY_REACHED"
                 elif entry_type == "MARKET":
@@ -1297,8 +1312,32 @@ class SevenStrategyLab:
                 # Do not discard native SMC when duplicate Killzone geometry is seen.
                 # The latter can still fail the final execution preflight.
                 if self.live_smc_only:
-                    from strategies.smc.models.evidence import apply_support_to_smc
+                    from strategies.smc.models.evidence import apply_support_to_smc, normalized_conflict
                     apply_support_to_smc(candidate, model_evidence)
+                    conflict = normalized_conflict(
+                        direction, model_evidence, graduated=Config.SMC_MOTOR_GRADUATED_SCORE,
+                    )
+                    candidate["smc_motor_conflict"] = conflict
+                    has_support = any(vote["direction"] == direction for vote in conflict["votes"])
+                    candidate["smc_motor_support_verified"] = has_support
+                    if Config.SMC_MOTOR_REQUIRE_SUPPORT and not has_support:
+                        candidate.update(
+                            status="WAIT_NO_MOTOR_SUPPORT",
+                            reason="SMC yönünü destekleyen alt motor yok.",
+                            rejection_stage="MOTOR_SUPPORT",
+                            rejection_reasons=["SMC_NO_ALIGNED_MOTOR_SUPPORT"],
+                        )
+                        _record_common_filter(candidate, "PASSED")
+                        continue
+                    if Config.SMC_MOTOR_CONFLICT_WAIT and conflict["would_wait"]:
+                        candidate.update(
+                            status="WAIT_MOTOR_CONFLICT",
+                            rejection_stage="MOTOR_CONFLICT",
+                            rejection_reasons=["NORMALIZED_STRONG_COUNTEREVIDENCE"],
+                        )
+                        _record_common_filter(candidate, "PASSED")
+                        continue
+                    candidate["smc_motor_graduated_verified"] = Config.SMC_MOTOR_GRADUATED_SCORE
             candidate["status"] = "FILTERED_SETUP"
             eligible.append(candidate)
             _record_common_filter(candidate, "PASSED")
@@ -1347,6 +1386,7 @@ class SevenStrategyLab:
                 "strategy_id": item["strategy_id"],
                 "status": status,
                 "direction": item.get("direction"),
+                **({"smc_motor_conflict": item["smc_motor_conflict"]} if "smc_motor_conflict" in item else {}),
                 "entry_type": item.get("entry_type"),
                 "rejection_stage": stage,
                 "reason": item.get("reason"),
@@ -1444,6 +1484,10 @@ class SevenStrategyLab:
             },
             "regime": regime,
             "specialist_evidence": specialist_evidence,
+            "smc_motor_wait_reason": next((
+                row["reason"] for row in diagnostic_rows
+                if selected is None and row["status"] == "WAIT_NO_MOTOR_SUPPORT"
+            ), None),
             "smc_advisory": {key: {"state": value, **model_evidence.get(key, {})}
                              for key, value in motor_status.items()},
             "strategies": results,

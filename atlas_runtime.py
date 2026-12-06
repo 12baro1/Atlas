@@ -712,6 +712,8 @@ class AtlasRuntime:
             market_exchange, candidate.symbol, candidate.direction,
             candidate.entry_price, candidate.stop_loss, candidate.created_at_ms,
             tp1=candidate.tp1, costs=candidate.execution_costs,
+            **({"structural_targets": [candidate.tp2, candidate.tp3, candidate.tp4]}
+               if candidate.tp4 is not None else {}),
         )
         if valid:
             return True
@@ -734,7 +736,11 @@ class AtlasRuntime:
         symbol = data["symbol"]
         safe, reason = check_market_plan(
             market_exchange, symbol, plan["direction"], plan["entry"], plan["stop_loss"],
-            data.get("snapshot_timestamp_ms"), tp1=plan["tp1"], costs=plan.get("risk_plan"),
+            data.get("snapshot_timestamp_ms"), tp1=plan["tp1"],
+            costs={**(plan.get("risk_plan") or {}), "tick_size": plan.get("tick_size")} if plan.get("tp4") is not None
+            else plan.get("risk_plan"),
+            **({"structural_targets": [plan["tp2"], plan["tp3"], plan["tp4"]]}
+               if plan.get("tp4") is not None else {}),
         )
         if not safe:
             with self._lock:
@@ -936,12 +942,14 @@ class AtlasRuntime:
                                     "rejected": [
                                         reason.split(" (net RR=", 1)[0]
                                         for item in diagnostics["strategies"]
-                                        if item.get("status") in {"BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT"}
+                                        if item.get("status") in {"BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT",
+                                                                  "WAIT_NO_MOTOR_SUPPORT"}
                                         for reason in item.get("rejection_reasons") or []
                                     ],
                                 },
                                 "blocked_strategies": [row["strategy_id"] for row in structure_rows
-                                                       if row.get("strategy_id") and row.get("status") == "BLOCKED_COMMON_FILTER"],
+                                                       if row.get("strategy_id") and row.get("status") in
+                                                       {"BLOCKED_COMMON_FILTER", "WAIT_MOTOR_CONFLICT", "WAIT_NO_MOTOR_SUPPORT"}],
                                 "broken": [row["strategy_id"] for row in structure_rows
                                            if row.get("strategy_id") and row.get("status") in
                                            {"NO_SETUP", "CONDITION_NOT_MET"}]}
@@ -1082,6 +1090,7 @@ class AtlasRuntime:
             "tp1": risk.get("tp1"),
             "tp2": risk.get("tp2"),
             "tp3": risk.get("tp3"),
+            **({"tp4": risk["tp4"]} if risk.get("tp4") is not None else {}),
             "rr": risk.get("selected_rr") if risk.get("selected_rr") is not None else risk.get("rr"),
             "confidence": signal.get("confidence"),
             "grade": signal.get("grade"),
@@ -1118,12 +1127,14 @@ class AtlasRuntime:
         - risk   = abs(entry - stop_loss)
         - reward = abs(tp - entry) for every TP (reward measured from entry,
           never from the stop)
-        - LONG  requires stop < entry < tp1 < tp2 < tp3
-        - SHORT requires stop > entry > tp1 > tp2 > tp3
+        - All targets must be on the profitable side of entry.
+        - In the four-target policy TP2–TP4 retain structural ordering; the
+          independent TP1 may share a price with a structural target.
         - every value must be finite and positive; otherwise the setup is
           rejected instead of being stored with fabricated numbers
         """
         from opportunity_pool import SetupCandidate, SetupStatus, SetupType
+        from target_ladder import KEYS, prices as target_prices, valid_geometry
 
         if not isinstance(selected, dict):
             return None
@@ -1139,6 +1150,7 @@ class AtlasRuntime:
             tp1 = float(selected.get("tp1"))
             tp2 = float(selected.get("tp2"))
             tp3 = float(selected.get("tp3"))
+            targets = list(map(float, target_prices(selected)))
         except (TypeError, ValueError, OverflowError):
             return None
         if not all(math.isfinite(v) and v > 0 for v in (entry, stop, tp1, tp2, tp3)):
@@ -1146,12 +1158,8 @@ class AtlasRuntime:
         risk = abs(entry - stop)
         if risk <= 0:
             return None
-        if direction == "LONG":
-            if not (stop < entry < tp1 < tp2 < tp3):
-                return None
-        else:
-            if not (stop > entry > tp1 > tp2 > tp3):
-                return None
+        if not valid_geometry(direction, entry, stop, targets):
+            return None
 
         # Reward is measured from the entry, never from the stop.
         rr_tp1 = abs(tp1 - entry) / risk
@@ -1167,16 +1175,9 @@ class AtlasRuntime:
         # strategy lab. Gross reward cannot substitute for an unknown net reward.
         weights = selected.get("partial_exit_weights") or {}
         try:
-            w_total = sum(float(weights.get(key, 0.0)) for key in ("tp1", "tp2", "tp3"))
-            weighted_rr = (
-                (
-                    float(weights.get("tp1", 0.0)) * rr_tp1
-                    + float(weights.get("tp2", 0.0)) * rr_tp2
-                    + float(weights.get("tp3", 0.0)) * rr_tp3
-                ) / w_total
-                if w_total > 0
-                else rr_tp2
-            )
+            w_total = sum(float(weights.get(key, 0.0)) for key in KEYS[:len(targets)])
+            weighted_rr = (sum(float(weights.get(key, 0.0)) * abs(tp - entry) / risk
+                               for key, tp in zip(KEYS, targets)) / w_total if w_total > 0 else rr_tp2)
         except (TypeError, ValueError, OverflowError):
             weighted_rr = rr_tp2
         try:
@@ -1211,6 +1212,8 @@ class AtlasRuntime:
         setup_id = "setup:{}:{}:{}:{}:{}:{}:{}:{}:{}".format(
             symbol, strategy_id, direction, entry_type, entry, stop, tp1, tp2, tp3
         )
+        if len(targets) == 4:
+            setup_id += f":{targets[3]}"
 
         reasons = [str(r) for r in (selected.get("reasons") or []) if r]
         candidate = SetupCandidate(
@@ -1225,6 +1228,8 @@ class AtlasRuntime:
             tp1=tp1,
             tp2=tp2,
             tp3=tp3,
+            tp4=targets[3] if len(targets) == 4 else None,
+            rr_tp4=round(abs(targets[3] - entry) / risk, 4) if len(targets) == 4 else None,
             rr_tp1=round(rr_tp1, 4),
             rr_tp2=round(rr_tp2, 4),
             rr_tp3=round(rr_tp3, 4),
@@ -1240,6 +1245,7 @@ class AtlasRuntime:
                    if (selected.get("risk_plan") or {}).get(key) is not None},
                 "model": (selected.get("risk_plan") or {}).get("cost_model"),
                 "partial_exit_weights": (selected.get("risk_plan") or {}).get("partial_exit_weights") or weights,
+                **({"tick_size": selected.get("tick_size")} if len(targets) == 4 else {}),
             },
             status=SetupStatus.DISCOVERED.value,
             setup_type=SetupType.LIMIT.value if entry_type == "LIMIT" else SetupType.MARKET.value,
@@ -1256,6 +1262,8 @@ class AtlasRuntime:
             regime_fit=fit,
             model_id=selected.get("model_id"),
             killzone=dict(selected.get("killzone") or {}),
+            smc_motor_support_verified=selected.get("smc_motor_support_verified") is True,
+            smc_motor_graduated_verified=selected.get("smc_motor_graduated_verified") is True,
             trace_id=trace_id,
         )
         return candidate

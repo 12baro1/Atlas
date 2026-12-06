@@ -277,7 +277,7 @@ def build_selected_strategy_card(result):
             "tp_levels": [],
             "rr": None,
             "net_rr": None,
-            "reason": "Beş işlem stratejisi içinde seçilebilir, doğrulanmış bir işlem planı yok.",
+            "reason": report.get("smc_motor_wait_reason") or "Beş işlem stratejisi içinde seçilebilir, doğrulanmış bir işlem planı yok.",
             "critical_blocks": ["NO_SELECTED_STRATEGY_PLAN"],
             "strategy_diagnostics": [
                 {
@@ -308,19 +308,16 @@ def build_selected_strategy_card(result):
     try:
         entry = float(selected.get("entry"))
         stop = float(selected.get("stop_loss"))
-        targets = [float(selected.get(key)) for key in ("tp1", "tp2", "tp3")]
+        from target_ladder import prices as target_prices, valid_geometry
+        targets = list(map(float, target_prices(selected)))
     except (TypeError, ValueError, OverflowError):
         entry = stop = None
         targets = []
     valid_numbers = (
-        entry is not None and stop is not None and len(targets) == 3
+        entry is not None and stop is not None and len(targets) in {3, 4}
         and all(math.isfinite(value) and value > 0 for value in [entry, stop, *targets])
     )
-    geometry_valid = False
-    if valid_numbers and direction == "LONG":
-        geometry_valid = stop < entry < targets[0] < targets[1] < targets[2]
-    elif valid_numbers and direction == "SHORT":
-        geometry_valid = stop > entry > targets[0] > targets[1] > targets[2]
+    geometry_valid = valid_numbers and valid_geometry(direction, entry, stop, targets)
     risk_distance = abs(entry - stop) if valid_numbers else 0.0
     risk_validation = selected.get("risk_validation") or {}
     risk_plan = selected.get("risk_plan") or {}

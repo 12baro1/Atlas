@@ -40,9 +40,16 @@ def _evaluate(data, *, evidence_only):
     prior_width = (prior_band[2] - prior_band[0]) / max(prior_band[1], 1e-12)
     compression_threshold = sorted(bandwidths)[max(0, int((len(bandwidths) - 1) * 0.50))]
     compressed = prior_width <= compression_threshold
-    publish(data, "volatility_breakout", breakout_evidence.get("direction"),
+    side = breakout_evidence.get("direction")
+    quality = _candle_quality(candles[-1]) if side in {"LONG", "SHORT"} else None
+    boundary = breakout_evidence.get("upper" if side == "LONG" else "lower")
+    distance = abs(breakout_evidence["close"] - boundary) / atr if quality and boundary is not None else None
+    publish(data, "volatility_breakout", side,
             acceptance=breakout_evidence.get("state"), compression=compressed,
-            volatility=volatility_evidence.get("state"))
+            volatility=volatility_evidence.get("state"), distance_atr=distance,
+            relative_volume=_relative_volume(candles, 20) if quality else None,
+            candle_body=quality["body_ratio"] if quality else None,
+            candle_direction=quality["direction"] if quality else None)
     if evidence_only:
         return None
     previous = candles[-21:-1]

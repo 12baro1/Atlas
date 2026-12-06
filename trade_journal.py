@@ -151,7 +151,7 @@ class TradeJournal:
             "closed_at": None,
             "entry": trade.get("entry"),
             "stop_loss": trade.get("stop_loss"),
-            "take_profit": trade.get("tp3") or trade.get("take_profit"),
+            "take_profit": trade.get("tp4") or trade.get("tp3") or trade.get("take_profit"),
             "entry_type": trade.get("entry_type") or self._analysis_segment_value(analysis, "entry", "entry_type", "UNKNOWN"),
             "poi_source": trade.get("poi_source") or self._analysis_segment_value(analysis, "entry", "poi_source", "UNKNOWN"),
             "regime": trade.get("regime") or self._analysis_segment_value(analysis, "market_regime", "regime", "UNKNOWN"),
@@ -160,6 +160,7 @@ class TradeJournal:
             "tp1": trade.get("tp1"),
             "tp2": trade.get("tp2"),
             "tp3": trade.get("tp3"),
+            **({"tp4": trade["tp4"]} if trade.get("tp4") is not None else {}),
             "result": None,
             "rr": trade.get("rr"),
             "pnl_rr": None,
@@ -1201,8 +1202,11 @@ class TradeJournal:
             return None
 
         side = outcome.get("direction", "LONG")
-        tps = [(i + 1, self._num(outcome.get(f"tp{i + 1}"))) for i in range(3)]
-        tps = [(i, tp) for i, tp in tps if tp is not None]
+        from target_ladder import fill_order, prices as target_prices
+        tps = [(i, self._num(tp)) for i, tp in enumerate(target_prices(outcome), 1) if tp is not None]
+        break_even_target = outcome.get("break_even_target", 3 if outcome.get("tp4") is not None else self._BREAK_EVEN_TARGET)
+        if outcome.get("tp4") is not None:
+            tps = fill_order(tps, side, break_even_target)
         weights = self._norm_partial_weights(outcome)
 
         risk = abs(entry - stop_loss)
@@ -1289,7 +1293,7 @@ class TradeJournal:
                     rr_tp = (entry - tp_price) / risk
                 realized += weight * rr_tp
                 reached.append(level_no)
-                stop_moved_this_target = level_no == self._BREAK_EVEN_TARGET
+                stop_moved_this_target = level_no == break_even_target
                 if stop_moved_this_target:
                     if side == "LONG":
                         trailing_stop = max(current_stop if current_stop is not None else stop_loss, entry)
@@ -1378,7 +1382,7 @@ class TradeJournal:
     def _finalize_signal_outcome(self, outcome):
         """TP/sl ile kapanmış sinyali kalıcı duruma geçirir."""
         # Never charge execution costs twice if a terminal outcome is finalized again.
-        finalized = outcome.get("status") in {"SL", "TP1", "TP2", "TP3"} and outcome.get("gross_realized_r") is not None
+        finalized = outcome.get("status") in {"SL", "TP1", "TP2", "TP3", "TP4"} and outcome.get("gross_realized_r") is not None
         gross_realized = float((outcome.get("gross_realized_r") if finalized else outcome.get("realized_r")) or 0.0)
         entry = self._num(outcome.get("entry"))
         stop_loss = self._num(outcome.get("stop_loss"))
@@ -1388,7 +1392,8 @@ class TradeJournal:
         cost_model = str(execution_costs.get("model") or "")
         if cost_model == "per_fill_maker_taker_with_market_friction":
             from execution_costs import realized_trade_cost
-            targets = [outcome.get("tp1"), outcome.get("tp2"), outcome.get("tp3")]
+            from target_ladder import prices as target_prices
+            targets = target_prices(outcome)
             reached_levels = list(outcome.get("tps_hit") or [])
             hit_sl = bool(outcome.get("hit_sl"))
             if hit_sl:
@@ -1448,7 +1453,7 @@ class TradeJournal:
         elif outcome.get("tps_hit"):
             # TP status is the highest numbered target actually reached, not
             # the count of targets. TP1+TP3 with no TP2 must still report TP3.
-            highest_hit = max(int(level) for level in outcome.get("tps_hit") if int(level) in (1, 2, 3))
+            highest_hit = max(int(level) for level in outcome.get("tps_hit") if int(level) in (1, 2, 3, 4))
             outcome["status"] = f"TP{highest_hit}"
             # A target can be touched while fees still make the whole trade net-negative.
             outcome["final_result"] = "WIN" if realized > 0 else "LOSS"
@@ -2124,16 +2129,18 @@ class TradeJournal:
 
     def _norm_partial_weights(self, outcome):
         """Normalize partial-close weights over TP levels present in this signal."""
-        raw = outcome.get("partial_weights")
+        from target_ladder import FOUR_WEIGHTS
+        count = 4 if outcome.get("tp4") is not None else 3
+        raw = outcome.get("partial_weights") or (FOUR_WEIGHTS if count == 4 else None)
         if isinstance(raw, dict):
-            supplied = [raw.get(f"tp{i}", 1.0) for i in range(1, 4)]
+            supplied = [raw.get(f"tp{i}", 1.0) for i in range(1, count + 1)]
         elif isinstance(raw, (list, tuple)):
             supplied = list(raw)
         else:
             supplied = self._signal_partial_weights()
 
         values = []
-        for index in range(3):
+        for index in range(count):
             value = supplied[index] if index < len(supplied) else 1.0
             try:
                 number = float(value)
@@ -2142,11 +2149,11 @@ class TradeJournal:
             values.append(number if math.isfinite(number) and number > 0 else 0.0)
 
         active_levels = [
-            i for i in range(1, 4)
+            i for i in range(1, count + 1)
             if self._num(outcome.get(f"tp{i}")) is not None
         ]
         if not active_levels:
-            active_levels = [1, 2, 3]
+            active_levels = list(range(1, count + 1))
 
         total = sum(values[i - 1] for i in active_levels)
         if total <= 0:
@@ -2157,7 +2164,7 @@ class TradeJournal:
         active = set(active_levels)
         return [
             values[i - 1] / total if i in active else 0.0
-            for i in range(1, 4)
+            for i in range(1, count + 1)
         ]
 
     def _weight_for(self, weights, level_no):
@@ -2283,7 +2290,7 @@ class TradeJournal:
 
     def register_signal_outcome(self, *, symbol, direction, timeframe="15m", entry, stop_loss, tp1=None, tp2=None, tp3=None,
                                 rr=None, confidence=None, grade=None, market_phase=None, setup_fingerprint=None,
-                                opened_at=None, signal_id=None, payload=None):
+                                opened_at=None, signal_id=None, payload=None, tp4=None):
         """Yeni sinyal için teorik sonuç takip kaydı oluşturur (PENDING).
 
         Aynı signal_id zaten kayıtlıysa tekrar eklemez (duplicate koruması).
@@ -2350,6 +2357,10 @@ class TradeJournal:
             "tps_hit": [],
             "payload": payload,
         }
+        if tp4 is not None:
+            from target_ladder import FOUR_WEIGHTS
+            outcome.update(tp4=self._norm_price(tp4), hit_tp4=False, break_even_target=3,
+                           partial_weights=(execution_costs or {}).get("partial_exit_weights") or FOUR_WEIGHTS)
         self._signal_outcomes.append(outcome)
         self._persist_signal_outcome(outcome)
         return outcome

@@ -76,6 +76,70 @@ def _observation_points(motor, row):
     return 0.0
 
 
+_MOTOR_CEILINGS = {
+    "trend_pullback": 1.5, "volatility_breakout": 1.5,
+    "mean_reversion": 0.75, "relative_strength": 0.75, "orderflow_momentum": 1.0,
+}
+
+
+def normalized_conflict(direction, pool, *, graduated=False):
+    """Compare strongest valid evidence per side (never sum correlated votes).
+
+    0–10 is within-motor evidence strength, not a calibrated probability.
+    A single verified Killzone level scores 8; two distinct same-side
+    verified levels score 10. Multiple model names on a level are one fact.
+    """
+    pool = pool if isinstance(pool, dict) else {}
+    if graduated:
+        from .strength import directional_vote, killzone_votes
+        votes = [
+            vote for motor in _MOTOR_CEILINGS
+            if isinstance(row := pool.get(motor), dict)
+            and (vote := directional_vote(motor, row)) is not None
+        ]
+        votes.extend(killzone_votes(pool.get("killzone")))
+    else:
+        votes = []
+        for motor, ceiling in _MOTOR_CEILINGS.items():
+            row = pool.get(motor)
+            if not isinstance(row, dict):
+                continue
+            score = 10 * _clamp(_observation_points(motor, row) / ceiling)
+            if score > 0:
+                votes.append({"motor": motor, "direction": row["direction"], "score": score})
+
+        kz = pool.get("killzone")
+        levels = {"LONG": set(), "SHORT": set()}
+        if isinstance(kz, dict):
+            for row in kz.get("observations") or ():
+                if not isinstance(row, dict):
+                    continue
+                side, level_id = row.get("direction"), row.get("level_id")
+                if side in levels and isinstance(level_id, str) and level_id:
+                    levels[side].add(level_id)
+        for side, seen in levels.items():
+            if seen:
+                votes.append({"motor": "killzone", "direction": side,
+                              "score": 10.0 if len(seen) >= 2 else 8.0,
+                              "level_count": len(seen)})
+    opposite = {"LONG": "SHORT", "SHORT": "LONG"}.get(direction)
+    supporting = max((v["score"] for v in votes if v["direction"] == direction), default=0.0)
+    opposing = max((v["score"] for v in votes if v["direction"] == opposite), default=0.0)
+    gap = opposing - supporting
+    # The frozen legacy scale remains available for paired replay controls.
+    floor = 4.0 if graduated else 8.0
+    # Avoid treating a mathematical 4.0 as below the inclusive boundary
+    # because of binary round-off. Keep the original legacy comparison exact.
+    veto_opposition, veto_gap = (round(opposing, 12), round(gap, 12)) if graduated else (opposing, gap)
+    return {
+        "direction": direction,
+        "support": round(supporting, 4), "opposition": round(opposing, 4),
+        "gap": round(gap, 4),
+        "would_wait": bool(opposite) and veto_opposition >= floor and veto_gap >= 4.0,
+        "votes": [{**v, "score": round(v["score"], 4)} for v in votes],
+    }
+
+
 def score_evidence(direction, pool):
     """Return directional advisory evidence without mutating any candidate.
 

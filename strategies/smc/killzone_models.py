@@ -319,8 +319,11 @@ def confirm_opportunity(opportunity, micro, context, data, *, observe_only=False
         context["silver_start_ms"] <= bars[break_index].time < context["silver_end_ms"]
     ):
         return [], "SILVER_BULLET_STRUCTURE_OUTSIDE_WINDOW"
-    if not any(sign * (bar.close - bar.open) >= 0.6 * atr
-               for bar in bars[max(start, break_index - 2):break_index + 3]):
+    displacement_body = max(
+        (sign * (bar.close - bar.open)
+         for bar in bars[max(start, break_index - 2):break_index + 3]), default=0,
+    )
+    if displacement_body < .6 * atr:
         return [], "KILLZONE_5M_DISPLACEMENT_MISSING"
     spot = _current_price(data)
     if spot is None:
@@ -335,6 +338,11 @@ def confirm_opportunity(opportunity, micro, context, data, *, observe_only=False
             "direction": direction,
             "price": level["price"],
             "level_id": level.get("id") or level.get("level_id"),
+            "break_event_id": latest["event_id"],
+            "distance_atr": (max(0, sign * (bars[-1].close - break_price) / atr)
+                             if break_price is not None else None),
+            "displacement_atr": max(.6, displacement_body / atr),
+            "break_age_5m": (bars[-1].time - bars[break_index].time) / FIVE_MS,
         }], None
 
     stop_pivot = next((point for point in reversed(pivots)

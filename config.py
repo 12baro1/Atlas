@@ -148,6 +148,16 @@ class Config:
     # strength after candidate selection (post-filter channel, PR #305 baseline).
     # Exactly one channel is active so advisory is never double-counted in the
     # final selection rank.
+    # Experimental entry-only gate; not enabled by default.
+    SMC_MOTOR_CONFLICT_WAIT = _env_or_rc("ATLAS_SMC_MOTOR_CONFLICT_WAIT", "0").strip().lower() in {"1", "true", "yes"}
+    SMC_MOTOR_REQUIRE_SUPPORT = _env_or_rc(
+        "ATLAS_SMC_MOTOR_REQUIRE_SUPPORT", "1" if SMC_MOTOR_CONFLICT_WAIT else "0",
+    ).strip().lower() in {"1", "true", "yes"}
+    SMC_MOTOR_GRADUATED_SCORE = _env_or_rc(
+        "ATLAS_SMC_MOTOR_GRADUATED_SCORE",
+        "1" if SMC_MOTOR_CONFLICT_WAIT or SMC_MOTOR_REQUIRE_SUPPORT else "0",
+    ).strip().lower() in {"1", "true", "yes"}
+    SMC_FOUR_TARGETS = _env_or_rc("ATLAS_SMC_FOUR_TARGETS", "0").strip().lower() in {"1", "true", "yes"}
     SMC_ADVISORY_ENTRY_EVIDENCE = _env_or_rc("ATLAS_SMC_ADVISORY_ENTRY_EVIDENCE", "0").strip().lower() in {"1", "true", "yes"}
     AUTO_EXPAND_TIGHT_STOPS = False
     REJECT_TIGHT_STOPS = True
@@ -470,6 +480,15 @@ class Config:
         cls.ROUND_TRIP_COST_RATE = float(_env_or_rc("ATLAS_ROUND_TRIP_COST_RATE", str(cls.ROUND_TRIP_COST_RATE)))
         cls.STOP_SPREAD_BUFFER_RATE = float(_env_or_rc("ATLAS_STOP_SPREAD_BUFFER_RATE", str(cls.STOP_SPREAD_BUFFER_RATE)))
         cls.STOP_SLIPPAGE_BUFFER_RATE = float(_env_or_rc("ATLAS_STOP_SLIPPAGE_BUFFER_RATE", str(cls.STOP_SLIPPAGE_BUFFER_RATE)))
+        cls.SMC_MOTOR_CONFLICT_WAIT = _env_or_rc("ATLAS_SMC_MOTOR_CONFLICT_WAIT", "0").strip().lower() in {"1", "true", "yes"}
+        cls.SMC_MOTOR_REQUIRE_SUPPORT = _env_or_rc(
+            "ATLAS_SMC_MOTOR_REQUIRE_SUPPORT", "1" if cls.SMC_MOTOR_CONFLICT_WAIT else "0",
+        ).strip().lower() in {"1", "true", "yes"}
+        cls.SMC_MOTOR_GRADUATED_SCORE = _env_or_rc(
+            "ATLAS_SMC_MOTOR_GRADUATED_SCORE",
+            "1" if cls.SMC_MOTOR_CONFLICT_WAIT or cls.SMC_MOTOR_REQUIRE_SUPPORT else "0",
+        ).strip().lower() in {"1", "true", "yes"}
+        cls.SMC_FOUR_TARGETS = _env_or_rc("ATLAS_SMC_FOUR_TARGETS", "0").strip().lower() in {"1", "true", "yes"}
         cls.SMC_ADVISORY_ENTRY_EVIDENCE = _env_or_rc("ATLAS_SMC_ADVISORY_ENTRY_EVIDENCE", str(cls.SMC_ADVISORY_ENTRY_EVIDENCE)).strip().lower() in {"1", "true", "yes"}
         cls.REJECT_TIGHT_STOPS = _env_or_rc("ATLAS_REJECT_TIGHT_STOPS", "1").strip().lower() in {"1", "true", "yes"}
         # Analysis-only mode: never re-enable exchange order execution from environment.

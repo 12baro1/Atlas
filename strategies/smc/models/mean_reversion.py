@@ -50,7 +50,9 @@ def _evaluate(data, regime, *, evidence_only):
                "SHORT" if zscore is not None and zscore > 0 and prev_close > prev_upper > close else None)
     vwap = _vwap(candles[-20:])
     publish(data, "mean_reversion", reentry, zscore=zscore, rsi=rsi,
-            divergence=divergence_evidence.get("state"), vwap=vwap)
+            divergence=divergence_evidence.get("state"), vwap=vwap, rsi_delta=rsi - previous_rsi,
+            reentry_atr=((close - prev_lower) if reentry == "LONG" else (prev_upper - close)) / atr
+            if reentry else None)
     if evidence_only:
         return None
     direction = None

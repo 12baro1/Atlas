@@ -38,7 +38,7 @@ class RREngine:
 
         return round(rr, 2)
 
-    def calculate_breakdown(self, entry, stop_loss, tp1=None, tp2=None, tp3=None, selection_rule="max_rr"):
+    def calculate_breakdown(self, entry, stop_loss, tp1=None, tp2=None, tp3=None, selection_rule="max_rr", *, tp4=None):
         """TP1/TP2/TP3 için RR dökümü ve nihai seçimi üretir."""
         if entry is None or stop_loss is None:
             return None
@@ -52,7 +52,7 @@ class RREngine:
             return None
 
         rr_by_tp = {}
-        tp_values = {"tp1": tp1, "tp2": tp2, "tp3": tp3}
+        tp_values = {"tp1": tp1, "tp2": tp2, "tp3": tp3, "tp4": tp4}
 
         for tp_name, tp_value in tp_values.items():
             rr_value = self.calculate_rr(entry, stop_loss, tp_value)

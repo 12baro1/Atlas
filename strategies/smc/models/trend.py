@@ -49,7 +49,8 @@ def _evaluate(data, *, evidence_only):
     bearish_dmi = directional["minus_di"] > directional["plus_di"]
     trend_direction = ("LONG" if e20 > e50 and bullish_dmi and trend_slope > 0 else
                        "SHORT" if e20 < e50 and bearish_dmi and trend_slope < 0 else None)
-    publish(data, "trend_pullback", trend_direction, adx=adx_value, slope_atr=trend_slope)
+    publish(data, "trend_pullback", trend_direction, adx=adx_value, slope_atr=trend_slope,
+            dmi_gap=directional["plus_di"] - directional["minus_di"], efficiency=efficiency)
     if evidence_only:
         return None
     if (e20 > e50 and bullish_dmi and entry > e1 and entry <= e1 + 1.50 * atr

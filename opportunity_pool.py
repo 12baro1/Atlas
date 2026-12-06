@@ -41,6 +41,7 @@ class SetupStatus(Enum):
     TP1 = "TP1"                        # First target hit
     TP2 = "TP2"                        # Second target hit
     TP3 = "TP3"                        # Third target hit
+    TP4 = "TP4"                        # Fourth target hit
     INVALIDATED = "INVALIDATED"        # Setup no longer valid
     EXPIRED = "EXPIRED"                # Time-based expiry
     REJECTED = "REJECTED"              # Failed validation
@@ -133,6 +134,10 @@ class SetupCandidate:
     regime_fit: Optional[float] = None
     model_id: Optional[str] = None
     killzone: dict = field(default_factory=dict)
+    smc_motor_support_verified: bool = False
+    smc_motor_graduated_verified: bool = False
+    tp4: Optional[float] = None
+    rr_tp4: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -158,7 +163,9 @@ class SetupCandidate:
                 continue
             value = filtered[name]
             try:
-                if fdef.type == "float":
+                if name in {"smc_motor_support_verified", "smc_motor_graduated_verified"}:
+                    filtered[name] = value is True
+                elif fdef.type == "float":
                     filtered[name] = None if value is None else float(value)
                 elif fdef.type == "int":
                     filtered[name] = None if value is None else int(value)
@@ -574,11 +581,15 @@ class OpportunityPool:
         existing.evidence_at_ms = new.evidence_at_ms
         existing.model_id = new.model_id
         existing.killzone = new.killzone
+        existing.smc_motor_support_verified = new.smc_motor_support_verified
+        existing.smc_motor_graduated_verified = new.smc_motor_graduated_verified
         existing.entry_price = new.entry_price
         existing.stop_loss = new.stop_loss
         existing.tp1 = new.tp1
         existing.tp2 = new.tp2
         existing.tp3 = new.tp3
+        existing.tp4 = new.tp4
+        existing.rr_tp4 = new.rr_tp4
         existing.rr_tp1 = new.rr_tp1
         existing.rr_tp2 = new.rr_tp2
         existing.rr_tp3 = new.rr_tp3
@@ -793,9 +804,16 @@ class OpportunityPool:
         from strategy_catalog import LIVE_SETUP_STRATEGY_IDS
         if candidate.strategy_id not in LIVE_SETUP_STRATEGY_IDS:
             return "LEGACY_STRATEGY_NOT_LIVE"
-        if not candidate.model_id:
-            return None
         from config import Config
+        if not candidate.model_id:
+            if Config.SMC_MOTOR_REQUIRE_SUPPORT and candidate.smc_motor_support_verified is not True:
+                return "SMC_MOTOR_SUPPORT_REVALIDATION_REQUIRED"
+            if (Config.SMC_MOTOR_GRADUATED_SCORE and (Config.SMC_MOTOR_REQUIRE_SUPPORT or Config.SMC_MOTOR_CONFLICT_WAIT)
+                    and candidate.smc_motor_graduated_verified is not True):
+                return "SMC_MOTOR_SCALE_REVALIDATION_REQUIRED"
+            if (candidate.tp4 is not None) != Config.SMC_FOUR_TARGETS:
+                return "SMC_TARGET_LADDER_REVALIDATION_REQUIRED"
+            return None
         if not Config.KILLZONE_ENABLED:
             return "KILLZONE_DISABLED"
         # Old standalone session plans must not replace native opportunities
@@ -1003,7 +1021,7 @@ class OpportunityPool:
                 
                 if status == SetupStatus.ENTERED.value:
                     candidate.entered_at_ms = int(time.time() * 1000)
-                elif status in (SetupStatus.TP1.value, SetupStatus.TP2.value, SetupStatus.TP3.value):
+                elif status in (SetupStatus.TP1.value, SetupStatus.TP2.value, SetupStatus.TP3.value, SetupStatus.TP4.value):
                     candidate.current_tp = int(status[-1]) if status[-1].isdigit() else 0
                 elif status in self.CLOSED_STATUSES:
                     # Terminal status: archive and leave the active pool; never
