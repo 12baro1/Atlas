@@ -56,6 +56,10 @@ DONE = "done"
 FAILED = "failed"
 
 
+class InvalidScanResult(ValueError):
+    """A completed analysis cannot be represented as a staged observation."""
+
+
 class ScanQueue:
     """Durable, crash-safe scan work queue with scan periods (generations)."""
 
@@ -242,6 +246,21 @@ class ScanQueue:
         ).fetchone()
         return int(row[0]) if row else 0
 
+    @property
+    def operator_paused(self) -> bool:
+        row = self._thread_conn().execute(
+            "SELECT value FROM scan_meta WHERE key='operator_paused'"
+        ).fetchone()
+        return row is not None and row[0] == "1"
+
+    def set_operator_paused(self, paused: bool) -> None:
+        """Persist user intent without touching any scan jobs or leases."""
+        with self._transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO scan_meta(key, value) VALUES('operator_paused', ?)",
+                ("1" if paused else "0",),
+            )
+
     def enqueue(self, symbols: List[str], batch_tag: Optional[str] = None,
                 generation: Optional[int] = None) -> int:
         """Add symbols to the queue for a scan generation.
@@ -315,6 +334,10 @@ class ScanQueue:
         """Atomically claim the oldest pending symbol of the current generation."""
         now_ms = int(time.time() * 1000)
         with self._transaction() as conn:
+            # Check in the same transaction as the claim so a concurrent
+            # persisted pause cannot be overtaken by a new lease.
+            if self.operator_paused:
+                return None
             # Recover expired leases first so crashed workers release jobs.
             gen = self.current_generation()
             conn.execute(
@@ -367,8 +390,13 @@ class ScanQueue:
             retries = int(row[1])
             if ok:
                 if result is not None:
-                    conn.execute("INSERT OR REPLACE INTO cycle_results VALUES(?,?,?)",
-                                 (gen, clean, json.dumps(result, allow_nan=False)))
+                    try:
+                        if not isinstance(result, dict):
+                            raise TypeError("Cycle result must be an object")
+                        payload = json.dumps(result, allow_nan=False)
+                    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+                        raise InvalidScanResult("invalid_cycle_result") from exc
+                    conn.execute("INSERT OR REPLACE INTO cycle_results VALUES(?,?,?)", (gen, clean, payload))
                 conn.execute(
                     "UPDATE scan_jobs SET state = ?, completed_at_ms = ?, "
                     "last_error = NULL, lease_until_ms = NULL "

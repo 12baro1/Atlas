@@ -140,11 +140,12 @@ class TradeJournal:
     def register_trade(self, trade, analysis=None, symbol=None, timestamp=None, metadata=None):
         """Açılan işlemi trade journal'a yazar."""
         now = int(timestamp or time.time() * 1000)
-        snapshot = self._latest_snapshot(symbol=symbol)
+        trade_symbol = symbol or trade.get("symbol") or (analysis or {}).get("symbol")
+        snapshot = self._latest_snapshot(symbol=trade_symbol) if trade_symbol else None
 
         record = {
             "id": self._uuid("trade"),
-            "symbol": symbol or trade.get("symbol") or (analysis or {}).get("symbol", "UNKNOWN"),
+            "symbol": trade_symbol or "UNKNOWN",
             "side": trade.get("side") or trade.get("direction", "NONE"),
             "status": "OPEN",
             "opened_at": now,
@@ -156,7 +157,6 @@ class TradeJournal:
             "poi_source": trade.get("poi_source") or self._analysis_segment_value(analysis, "entry", "poi_source", "UNKNOWN"),
             "regime": trade.get("regime") or self._analysis_segment_value(analysis, "market_regime", "regime", "UNKNOWN"),
             "volatility_ratio": trade.get("volatility_ratio") if trade.get("volatility_ratio") is not None else self._analysis_segment_value(analysis, "market_regime", "volatility_ratio", None),
-            "market_phase": trade.get("market_phase") or self._analysis_segment_value(analysis, "market_phase", "phase", "UNKNOWN"),
             "tp1": trade.get("tp1"),
             "tp2": trade.get("tp2"),
             "tp3": trade.get("tp3"),
@@ -235,7 +235,6 @@ class TradeJournal:
         """
         opened_at = trade.get("opened_at") or 0
         side = trade.get("side", "LONG")
-        entry = trade.get("entry")
         stop_loss = trade.get("stop_loss")
         tps = [trade.get(k) for k in ("tp1", "tp2", "tp3")]
         tps = [tp for tp in tps if isinstance(tp, (int, float)) and tp]
@@ -250,25 +249,14 @@ class TradeJournal:
             if high is None or low is None:
                 continue
 
-            hit_tp = False
-            if tps:
-                tp = tps[0]
-                if side == "LONG":
-                    hit_sl = low <= stop_loss if stop_loss is not None else False
-                    hit_tp = high >= tp
-                else:
-                    hit_sl = high >= stop_loss if stop_loss is not None else False
-                    hit_tp = low <= tp
+            if side == "LONG":
+                hit_sl = stop_loss is not None and low <= stop_loss
+                hit_tp = bool(tps) and high >= tps[0]
             else:
-                if side == "LONG":
-                    hit_sl = low <= stop_loss if stop_loss is not None else False
-                else:
-                    hit_sl = high >= stop_loss if stop_loss is not None else False
+                hit_sl = stop_loss is not None and high >= stop_loss
+                hit_tp = bool(tps) and low <= tps[0]
 
-            # SL'ye TP'den önce vurulursa LOSS, önce TP vurulursa WIN
-            if hit_sl and hit_tp:
-                # Intrabar sıralaması bilinmediği için muhafazakâr: SL'yi önce kabul et.
-                hit_tp = False
+            # When both levels are touched, preserve the conservative SL-first rule.
             if hit_sl:
                 exit_price = stop_loss
                 return self.close_trade(
@@ -870,7 +858,7 @@ class TradeJournal:
             if snapshot.get("symbol") == symbol:
                 return snapshot
         # Başka bir sembolün snapshot'unu bu trade'e iliştirme; yanlış
-        # session/killzone/killzone/market_phase atıflarını önle.
+        # session/killzone/market_phase atıflarını önle.
         return None
 
     def _find_trade(self, trade_id):
@@ -1390,6 +1378,23 @@ class TradeJournal:
         payload = outcome.get("payload") if isinstance(outcome.get("payload"), dict) else {}
         execution_costs = payload.get("execution_costs") if isinstance(payload.get("execution_costs"), dict) else {}
         cost_model = str(execution_costs.get("model") or "")
+        fee_rr, spread_slippage_rr, execution_cost_rr = self._outcome_costs_in_r(
+            outcome, entry, stop_loss, risk_distance, execution_costs, cost_model,
+        )
+        outcome["initial_risk_distance"] = round(risk_distance, 12)
+        outcome["cost_model"] = cost_model or "legacy_round_trip"
+        outcome["gross_realized_r"] = round(gross_realized, 4)
+        outcome["fee_rr"] = round(fee_rr, 4)
+        outcome["spread_slippage_rr"] = round(spread_slippage_rr, 4)
+        outcome["execution_cost_rr"] = round(execution_cost_rr, 4)
+        outcome["realized_r"] = round(gross_realized - execution_cost_rr, 4)
+        if self._set_terminal_signal_status(outcome):
+            outcome["resolved_at"] = int(time.time() * 1000)
+        self._persist_signal_outcome(outcome)
+        return outcome
+
+    def _outcome_costs_in_r(self, outcome, entry, stop_loss, risk_distance, execution_costs, cost_model):
+        """Value the recorded fill path without mutating the outcome."""
         if cost_model == "per_fill_maker_taker_with_market_friction":
             from execution_costs import realized_trade_cost
             from target_ladder import prices as target_prices
@@ -1435,13 +1440,11 @@ class TradeJournal:
             fee_rr = fee_cost / risk_distance if entry is not None and risk_distance > 0 else 0.0
             spread_slippage_rr = spread_slippage_cost / risk_distance if risk_distance > 0 else 0.0
             execution_cost_rr = fee_rr + spread_slippage_rr
-        outcome["initial_risk_distance"] = round(risk_distance, 12)
-        outcome["cost_model"] = cost_model or "legacy_round_trip"
-        outcome["gross_realized_r"] = round(gross_realized, 4)
-        outcome["fee_rr"] = round(fee_rr, 4)
-        outcome["spread_slippage_rr"] = round(spread_slippage_rr, 4)
-        outcome["execution_cost_rr"] = round(execution_cost_rr, 4)
-        outcome["realized_r"] = round(gross_realized - execution_cost_rr, 4)
+        return fee_rr, spread_slippage_rr, execution_cost_rr
+
+    @staticmethod
+    def _set_terminal_signal_status(outcome):
+        """Apply the recorded exit classification and report whether it is terminal."""
         realized = outcome["realized_r"]
         if outcome.get("hit_sl") and not outcome.get("tps_hit"):
             outcome["status"] = "SL"
@@ -1460,11 +1463,8 @@ class TradeJournal:
         else:
             outcome["status"] = "PENDING"
             outcome["final_result"] = None
-            self._persist_signal_outcome(outcome)
-            return outcome
-        outcome["resolved_at"] = int(time.time() * 1000)
-        self._persist_signal_outcome(outcome)
-        return outcome
+            return False
+        return True
 
     def expire_stale_signal_outcomes(self, now_ms=None, candles=None):
         """Expiry süresi geçm PENDING sinyalleri EXPIRED yapar."""

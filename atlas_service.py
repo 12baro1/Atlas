@@ -145,6 +145,22 @@ def _load_environment() -> None:
     load_dotenv(Path(__file__).resolve().with_name(".env"), override=False)
 
 
+def _supervise_scan(runtime, logger):
+    status = runtime.scan_progress()
+    if status.get("operator_paused"):
+        return status
+    if status.get("stalled_symbol"):
+        raise RuntimeError(f"Scan worker stalled across two lease periods: {status['stalled_symbol']}")
+    if not status.get("workers_running"):
+        logger.error("Durable scan worker stopped; attempting recovery")
+        runtime._scan_service.ensure_workers()
+        status = runtime.scan_progress()
+        # The operator may have requested a pause during the recovery check.
+        if not status.get("workers_running") and not status.get("operator_paused"):
+            raise RuntimeError("Atlas durable scan worker stopped unexpectedly")
+    return status
+
+
 def main() -> int:
     _load_environment()
 
@@ -205,7 +221,18 @@ def main() -> int:
 
     # The durable ScanService is the only background analysis pipeline.
     # The legacy full_scan loop would duplicate the durable scanner's work.
-    runtime = AtlasRuntime(symbols=symbols, logger=logger, full_scan=False, scan_universe_limit=max_symbols)
+    class HeadlessRuntime(AtlasRuntime):
+        # The Telegram command facade is explicit here. Runtime.start() and
+        # Runtime.stop() remain lifecycle operations and never change intent.
+        def stop_scan(self):
+            return self._scan_service.stop_scan(pause=True)
+
+        def resume_scan(self):
+            started = self._scan_service.ensure_workers(resume=True)
+            status = self._scan_service.status()
+            return {"progress": status, "started": started or (status["workers_running"] and not status.get("operator_paused"))}
+
+    runtime = HeadlessRuntime(symbols=symbols, logger=logger, full_scan=False, scan_universe_limit=max_symbols)
     telegram_commands = create_telegram_command_service(runtime, logger=logger)
     if telegram_commands is not None:
         runtime.attach_telegram_service(telegram_commands)
@@ -221,11 +248,12 @@ def main() -> int:
     )
     logger.info("Selected symbols: %s", ", ".join(symbols))
 
-    # Supersede unfinished generations above the configured cap.
-    migrated = runtime._scan_service.enforce_universe_limit()
-    if (migrated is not None and not migrated.get("rebuilt")
-            and int(runtime._scan_queue.progress().get("total") or 0) > max_symbols):
-        raise RuntimeError(f"Cannot migrate legacy scan queue to top-{max_symbols} volume ranking")
+    # A paused restart must not replace the persisted queue generation.
+    if not runtime._scan_service.operator_paused:
+        migrated = runtime._scan_service.enforce_universe_limit()
+        if (migrated is not None and not migrated.get("rebuilt")
+                and int(runtime._scan_queue.progress().get("total") or 0) > max_symbols):
+            raise RuntimeError(f"Cannot migrate legacy scan queue to top-{max_symbols} volume ranking")
 
     runtime.start(daemon=True)
     if telegram_commands is not None:
@@ -236,15 +264,7 @@ def main() -> int:
     try:
         notify_systemd("READY=1")
         while not stop_event.wait(5):
-            scan_status = runtime.scan_progress()
-            if scan_status.get("stalled_symbol"):
-                raise RuntimeError(f"Scan worker stalled across two lease periods: {scan_status['stalled_symbol']}")
-            if not scan_status.get("workers_running"):
-                logger.error("Durable scan worker stopped; attempting recovery")
-                runtime.resume_scan()
-                scan_status = runtime.scan_progress()
-                if not scan_status.get("workers_running"):
-                    raise RuntimeError("Atlas durable scan worker stopped unexpectedly")
+            scan_status = _supervise_scan(runtime, logger)
 
             generation = int(scan_status.get("generation") or 0)
             complete = bool(scan_status.get("complete"))
@@ -263,7 +283,7 @@ def main() -> int:
 
             # Replace the old parallel full-scan loop with a scheduled enqueue
             # into the same durable queue. No second set of analysis workers.
-            if time.monotonic() >= next_scheduled_scan:
+            if not scan_status.get("operator_paused") and time.monotonic() >= next_scheduled_scan:
                 if complete:
                     scheduled = runtime.start_scan(limit=max_symbols)
                     logger.info(

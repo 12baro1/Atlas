@@ -17,6 +17,7 @@ import logging
 from pathlib import Path
 from gateio_futures import request_metrics
 from market_plan_safety import MAX_MARKET_SIGNAL_AGE_MS
+from scan_queue import InvalidScanResult
 import sqlite3
 import threading
 import time
@@ -30,6 +31,35 @@ SCAN_PUBLICATION_BATCH_SIZE = 10
 POOL_REVALIDATION_INTERVAL = 60  # seconds, across all continuous workers
 POOL_REVALIDATION_LEAD = 15 * 60  # seconds before the freshness limit
 POOL_REVALIDATION_COOLDOWN = 15 * 60  # seconds per symbol
+
+
+def _validate_cycle_result(symbol, result):
+    """Check the internal publication contract before persisting an observation."""
+    if (not isinstance(result, dict) or result.get("symbol") != symbol
+            or any(type(result.get(key)) is not int for key in ("cutoff", "observed"))
+            or "setup" not in result):
+        raise InvalidScanResult("invalid_cycle_result")
+    for values in (result.get("broken"), result.get("blocked_strategies", ())):
+        if not isinstance(values, (list, tuple)) or any(not isinstance(item, str) for item in values):
+            raise InvalidScanResult("invalid_cycle_result")
+    setup = result["setup"]
+    if setup is not None:
+        from opportunity_pool import SetupCandidate
+
+        try:
+            valid_setup = (isinstance(setup, dict) and setup.get("symbol") == symbol
+                           and SetupCandidate.from_dict(dict(setup)) is not None)
+        except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+            raise InvalidScanResult("invalid_cycle_result") from exc
+        if not valid_setup:
+            raise InvalidScanResult("invalid_cycle_result")
+    if "funnel" in result:
+        funnel = result["funnel"]
+        if (not isinstance(funnel, dict)
+                or any(type(funnel.get(key)) is not int for key in ("raw", "passed"))
+                or not isinstance(funnel.get("rejected"), (list, tuple))
+                or any(not isinstance(reason, str) for reason in funnel["rejected"])):
+            raise InvalidScanResult("invalid_cycle_result")
 
 
 class ScanService:
@@ -57,6 +87,7 @@ class ScanService:
         self._monitored_job = None
         self.runtime = runtime
         self.queue = queue
+        self._operator_paused = getattr(queue, "operator_paused", False) is True
         self.inventory = inventory
         self.worker_count = max(1, int(worker_count))
         self.analysis_gap_seconds = max(0.0, float(analysis_gap_seconds))
@@ -69,14 +100,23 @@ class ScanService:
     # Lifecycle (independent of Telegram)
     # ------------------------------------------------------------------
 
-    def ensure_workers(self) -> bool:
+    @property
+    def operator_paused(self) -> bool:
+        return self._operator_paused
+
+    def ensure_workers(self, *, resume=False) -> bool:
         """Start worker threads if they are not running yet.
 
-        Called at service startup and before each scan command; a pending
-        queue from a previous session resumes automatically.
+        Startup, scheduler and recovery do not clear an operator pause.
+        Only the operator's resume command can clear it.
         """
         with self._worker_lock:
             alive = [worker for worker in self._workers if worker.is_alive()]
+            if self._operator_paused:
+                if not resume or alive:
+                    return False
+                self.queue.set_operator_paused(False)
+                self._operator_paused = False
             if alive:
                 # Never clear the shared stop event while a previous worker is
                 # still finishing an in-flight analysis. Doing so would revive
@@ -98,7 +138,7 @@ class ScanService:
             self._workers_started = True
             return True
 
-    def stop_scan(self, timeout_seconds: float = 10.0) -> Dict[str, Any]:
+    def stop_scan(self, timeout_seconds: float = 10.0, *, pause=False) -> Dict[str, Any]:
         """Signal workers to stop after their current job.
 
         Claimed jobs keep their lease; an unfinished lease expires and is
@@ -107,6 +147,9 @@ class ScanService:
         with self._worker_lock:
             # Serialize shutdown against ensure_workers(): otherwise a new
             # start could clear the stop event between set() and join().
+            if pause and not self._operator_paused:
+                self.queue.set_operator_paused(True)
+                self._operator_paused = True
             self._stop_event.set()
             workers = list(self._workers)
             deadline = time.monotonic() + max(0, timeout_seconds)
@@ -243,14 +286,19 @@ class ScanService:
         - A larger request during an unfinished generation extends that same
         generation without resetting completed jobs or checkpoints.
         """
+        if self._operator_paused:
+            return {"started": False, "reason": "operator_paused", "progress": self.queue.progress()}
         # "Scan all" means all of the configured liquid universe.
         if self.continuous:
             # The worker owns network ranking and publication; commands read the durable queue.
-            ranking = self.queue.generation_ranking()
-            ranked = (ranking.get("symbols") or [])[:self.universe_limit]
-            requested = self.universe_limit if limit is None else min(max(0, int(limit)), self.universe_limit)
-            selected = ranked[:requested]
-            self.queue.reorder_pending(selected + ranked[len(selected):])
+            with self._worker_lock:
+                if self._operator_paused:
+                    return {"started": False, "reason": "operator_paused", "progress": self.queue.progress()}
+                ranking = self.queue.generation_ranking()
+                ranked = (ranking.get("symbols") or [])[:self.universe_limit]
+                requested = self.universe_limit if limit is None else min(max(0, int(limit)), self.universe_limit)
+                selected = ranked[:requested]
+                self.queue.reorder_pending(selected + ranked[len(selected):])
             self.ensure_workers()
             return {"started": bool(ranked), "selected": len(selected), "universe_size": len(ranked),
                     "continuous": True, "universe_limit": self.universe_limit,
@@ -349,6 +397,7 @@ class ScanService:
     def status(self) -> Dict[str, Any]:
         progress = self.queue.progress()
         progress["workers_running"] = self.is_running()
+        progress["operator_paused"] = self._operator_paused
         inventory_status = self.inventory.status()
         ranking = self.queue.generation_ranking()
         if ranking.get("ranking_source"):
@@ -538,6 +587,9 @@ class ScanService:
                     result = None
                 ok = bool(outcome.get("ok")) and (not self.continuous or result is not None)
                 error = None if ok else str(outcome.get("error") or "analysis_failed")
+            except sqlite3.Error:
+                # A database/connection failure is not an invalid market result.
+                raise
             except Exception as exc:
                 ok, result, error = False, None, str(exc)[:180]
             finally:
@@ -545,7 +597,13 @@ class ScanService:
             # If SQLite is busy the lease can expire and the job can be reclaimed.
             # Do not turn a database write failure into a failed market analysis.
             publication = {"result": result, "stage_failure": True} if self.continuous else {}
-            self.queue.complete(symbol, ok=ok, claim=job, error=error, **publication)
+            try:
+                if ok and self.continuous:
+                    _validate_cycle_result(symbol, result)
+                self.queue.complete(symbol, ok=ok, claim=job, error=error, **publication)
+            except InvalidScanResult:
+                ok, error = False, "invalid_cycle_result"
+                self.queue.complete(symbol, ok=False, claim=job, error=error, stage_failure=True)
             finished = time.monotonic()
             logger.info("Scan symbol=%s ok=%s elapsed_ms=%.0f gate_requests=%d gate_ms=%.0f", symbol, ok,
                         (finished-started)*1000, metrics.count-requests_before,

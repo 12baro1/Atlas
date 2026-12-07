@@ -13,6 +13,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import deepcopy
 
+import hashlib
 import json
 import logging
 import math
@@ -249,6 +250,9 @@ class OpportunityPool:
         self._lock = threading.RLock()
         self._batch_depth = 0
         self._publication = None
+        # This is only a write-through cache for successful JSON mirror writes.
+        # SQLite remains authoritative and snapshots are never skipped.
+        self._json_mirror_state = {}
         
         # In-memory pools
         self._candidates: Dict[str, SetupCandidate] = {}      # All candidates
@@ -584,8 +588,12 @@ class OpportunityPool:
     def _update_candidate(self, existing: SetupCandidate, new: SetupCandidate):
         """Update existing candidate with newer data."""
         existing.updated_at_ms = int(time.time() * 1000)
-        existing.requires_revalidation = new.requires_revalidation
+        existing.requires_revalidation = new.requires_revalidation or not new.evidence_at_ms
         existing.evidence_at_ms = new.evidence_at_ms
+        existing.entry_distance_pct = new.entry_distance_pct
+        existing.regime_fit = new.regime_fit
+        existing.regime = new.regime
+        existing.market_phase = new.market_phase
         existing.model_id = new.model_id
         existing.killzone = new.killzone
         existing.smc_motor_support_verified = new.smc_motor_support_verified
@@ -934,12 +942,13 @@ class OpportunityPool:
                     # Only recent observed entry distance may influence the score.
                     # A saved entry distance can be obsolete after a few minutes.
                     distance = finite(c.entry_distance_pct)
-                    evidence_age = now_ms - int(c.evidence_at_ms or c.validated_at_ms or 0)
-                    if distance is not None and distance >= 0 and 0 <= evidence_age <= 5 * 60_000:
+                    evidence_stamp = c.evidence_at_ms
+                    observed = bool(evidence_stamp and 0 < evidence_stamp <= now_ms)
+                    if observed and distance is not None and distance >= 0 and now_ms - evidence_stamp <= 5 * 60_000:
                         score += 0.08 * max(0.0, 1.0 - distance / 0.03)
 
                     fit = finite(c.regime_fit)
-                    if fit is not None and 0 <= fit <= 1:
+                    if observed and fit is not None and 0 <= fit <= 1:
                         score += 0.08 * fit
 
                     # Historical performance is only a ranking adjustment
@@ -1235,37 +1244,45 @@ class OpportunityPool:
                         self.load_all()
                         raise
             
-            # JSON mirror: best effort, kept for tooling and rollback safety
-            try:
-                self._save_json(self.CANDIDATE_DB, {
-                    "version": 1,
-                    "updated_at": int(time.time() * 1000),
-                    "candidates": {k: v.to_dict() for k, v in self._candidates.items()}
-                })
-                self._save_json(self.VALIDATED_DB, {
-                    "version": 1,
-                    "updated_at": int(time.time() * 1000),
-                    "validated": {k: v.to_dict() for k, v in self._validated.items()}
-                })
-                self._save_json(self.ACTIVE_DB, {
-                    "version": 1,
-                    "updated_at": int(time.time() * 1000),
-                    "active": {k: v.to_dict() for k, v in self._active.items()}
-                })
-                self._save_json(self.HISTORY_DB, {
-                    "version": 1,
-                    "updated_at": int(time.time() * 1000),
-                    "history": self._history
-                })
-            except Exception as e:
-                logger.error(f"JSON pool mirror failed: {e}")
+            # Mirror each file independently, so a failure does not block the
+            # other mirrors or falsely mark the failed file as current.
+            for filename, key, records in (
+                (self.CANDIDATE_DB, "candidates", self._candidates),
+                (self.VALIDATED_DB, "validated", self._validated),
+                (self.ACTIVE_DB, "active", self._active),
+                (self.HISTORY_DB, "history", self._history),
+            ):
+                try:
+                    payload = records if key == "history" else {k: v.to_dict() for k, v in records.items()}
+                    self._save_json(filename, {"version": 1, key: payload})
+                except Exception as e:
+                    logger.error("JSON pool mirror failed for %s: %s", filename, e)
+
+    @staticmethod
+    def _mirror_file_stamp(path):
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
     
     def _save_json(self, filename: str, data: Dict[str, Any]):
         path = self.base_path / filename
+        # Exclude the wall-clock timestamp from identity; it describes the
+        # last actual mirror write, not the latest SQLite checkpoint.
+        body = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        digest = hashlib.sha256(body.encode("utf-8")).digest()
+        previous = self._json_mirror_state.get(filename)
+        if previous is not None and previous[0] == digest and previous[1] == self._mirror_file_stamp(path):
+            return
         tmp_path = path.with_name(f".{path.stem}.{os.getpid()}.tmp")
         with tmp_path.open("w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+            f.write(body[:-1])
+            f.write(f',"updated_at":{int(time.time() * 1000)}}}')
         os.replace(tmp_path, path)
+        stamp = self._mirror_file_stamp(path)
+        if stamp is not None:
+            self._json_mirror_state[filename] = digest, stamp
     
     def load_all(self):
         """Load all pools from SQLite (primary) or migrate from legacy JSON."""

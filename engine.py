@@ -546,102 +546,7 @@ class AtlasEngine:
             smc_advisory=smc_advisory,
         )
         selected = strategy_report.get("selected")
-        if isinstance(selected, dict):
-            selected_risk = dict(selected.get("risk_plan") or {})
-            selected_entry = dict(execution_state.get("entry") or {})
-            selected_entry.update({
-                "valid": True,
-                "direction": selected["direction"],
-                "entry_type": selected["entry_type"],
-                "entry": selected["entry"],
-                "stop_loss": selected["stop_loss"],
-                "reason": "Selected by the shared setup decision",
-                "entry_reason_code": "SHARED_STRATEGY_SELECTION",
-                "setup_reasoning": {
-                    "selected_id": selected.get("strategy_id"),
-                    "candidate_count": strategy_report.get("candidate_count", 0),
-                    "thesis": selected.get("strategy") or selected.get("strategy_id"),
-                    "supporting_evidence": list(selected.get("reasons") or []),
-                    "opposing_evidence": list(selected.get("opposing_evidence") or []),
-                    "supporting_event_ids": list(selected.get("supporting_event_ids") or []),
-                    "opposing_event_ids": list(selected.get("opposing_event_ids") or []),
-                    "killzone_advisory": selected.get("killzone_advisory"),
-                    "market_context": list(selected.get("market_context") or [strategy_report.get("regime", {}).get("label", "UNKNOWN")]),
-                },
-            })
-            if selected.get("stop_model") == "SMC_PROTECTED_STRUCTURE":
-                selected_entry.update(stop_source=selected["stop_model"],
-                                      stop_anchor=selected.get("stop_anchor"),
-                                      stop_anchor_source=selected.get("stop_anchor_source"),
-                                      stop_buffer=abs(selected["stop_loss"] - selected["stop_anchor"]))
-            if selected.get("strategy_id") != "smc":
-                selected_entry.pop("poi_zone", None)
-            selected_risk.update({
-                "entry": selected["entry"], "stop_loss": selected["stop_loss"],
-                "tp1": selected["tp1"], "tp2": selected["tp2"], "tp3": selected["tp3"],
-                **({"tp4": selected["tp4"]} if selected.get("tp4") is not None else {}),
-                "risk_setup_valid": True,
-            })
-            execution_state["entry"] = selected_entry
-            execution_state["risk"] = selected_risk
-            execution_state["dynamic_tp"] = {
-                "tp1": selected["tp1"], "tp2": selected["tp2"], "tp3": selected["tp3"],
-                **({"tp4": selected["tp4"]} if selected.get("tp4") is not None else {}),
-                "synthetic_targets": selected.get("target_model") == "R_MULTIPLE_FALLBACK",
-            }
-            execution_state["rr"] = {
-                "rr": selected.get("rr_tp1"),
-                "weighted_rr": selected_risk.get("weighted_rr"),
-                "weighted_net_rr": selected_risk.get("weighted_net_rr"),
-                "target_max_rr": selected_risk.get("target_max_rr"),
-                "partial_exit_weights": selected.get("partial_exit_weights") or {},
-            }
-            execution_state["signal"] = {
-                **(execution_state.get("signal") or {}),
-                "signal": selected["direction"],
-                "confidence": selected.get("strength", 0),
-                "strength": selected.get("strength", 0),
-                "grade": "SELECTED",
-                "decision_action": "EXECUTE",
-                "gated_by_decision": False,
-                "wait_reason": None,
-                "strategy_id": selected.get("strategy_id"),
-            }
-            decision_state = {
-                "action": "EXECUTE", "signal": selected["direction"],
-                "reason": "Best setup selected after the shared filter",
-                "decision_authority": "SMC_SETUP_SELECTOR",
-                "selected_strategy_id": selected.get("strategy_id"),
-            }
-        else:
-            conflict = next((
-                row["smc_motor_conflict"]
-                for row in (strategy_report.get("diagnostics") or {}).get("strategies", ())
-                if row.get("status") == "WAIT_MOTOR_CONFLICT"
-            ), None)
-            wait_reason = (
-                f"Motor çatışması: destek {conflict['support']:.1f}/10, karşı {conflict['opposition']:.1f}/10"
-                if conflict else strategy_report.get("smc_motor_wait_reason") or "No setup passed the shared filter"
-            )
-            execution_state["entry"] = {
-                **(execution_state.get("entry") or {}),
-                "valid": False, "direction": "WAIT", "entry": None, "stop_loss": None,
-                "reason": wait_reason,
-            }
-            execution_state["risk"] = {}
-            execution_state["dynamic_tp"] = {}
-            execution_state["rr"] = {}
-            execution_state["signal"] = {
-                **(execution_state.get("signal") or {}),
-                "signal": "WAIT", "confidence": 0, "decision_action": "SKIP",
-                "gated_by_decision": True, "wait_reason": wait_reason,
-            }
-            decision_state = {
-                "action": "SKIP", "signal": "WAIT",
-                "reason": wait_reason,
-                "decision_authority": "SMC_SETUP_SELECTOR",
-                "selected_strategy_id": None,
-            }
+        decision_state = self._materialize_strategy_decision(execution_state, strategy_report, selected)
         record_stage(
             data,
             "FINAL_DECISION",
@@ -777,6 +682,106 @@ class AtlasEngine:
         )
 
         return result_payload
+
+    def _materialize_strategy_decision(self, execution_state, strategy_report, selected):
+        """Apply the final selector result to the execution payload without re-ranking."""
+        if isinstance(selected, dict):
+            selected_risk = dict(selected.get("risk_plan") or {})
+            selected_entry = dict(execution_state.get("entry") or {})
+            selected_entry.update({
+                "valid": True,
+                "direction": selected["direction"],
+                "entry_type": selected["entry_type"],
+                "entry": selected["entry"],
+                "stop_loss": selected["stop_loss"],
+                "reason": "Selected by the shared setup decision",
+                "entry_reason_code": "SHARED_STRATEGY_SELECTION",
+                "setup_reasoning": {
+                    "selected_id": selected.get("strategy_id"),
+                    "candidate_count": strategy_report.get("candidate_count", 0),
+                    "thesis": selected.get("strategy") or selected.get("strategy_id"),
+                    "supporting_evidence": list(selected.get("reasons") or []),
+                    "opposing_evidence": list(selected.get("opposing_evidence") or []),
+                    "supporting_event_ids": list(selected.get("supporting_event_ids") or []),
+                    "opposing_event_ids": list(selected.get("opposing_event_ids") or []),
+                    "killzone_advisory": selected.get("killzone_advisory"),
+                    "market_context": list(selected.get("market_context") or [strategy_report.get("regime", {}).get("label", "UNKNOWN")]),
+                },
+            })
+            if selected.get("stop_model") == "SMC_PROTECTED_STRUCTURE":
+                selected_entry.update(stop_source=selected["stop_model"],
+                                      stop_anchor=selected.get("stop_anchor"),
+                                      stop_anchor_source=selected.get("stop_anchor_source"),
+                                      stop_buffer=abs(selected["stop_loss"] - selected["stop_anchor"]))
+            if selected.get("strategy_id") != "smc":
+                selected_entry.pop("poi_zone", None)
+            selected_risk.update({
+                "entry": selected["entry"], "stop_loss": selected["stop_loss"],
+                "tp1": selected["tp1"], "tp2": selected["tp2"], "tp3": selected["tp3"],
+                **({"tp4": selected["tp4"]} if selected.get("tp4") is not None else {}),
+                "risk_setup_valid": True,
+            })
+            execution_state["entry"] = selected_entry
+            execution_state["risk"] = selected_risk
+            execution_state["dynamic_tp"] = {
+                "tp1": selected["tp1"], "tp2": selected["tp2"], "tp3": selected["tp3"],
+                **({"tp4": selected["tp4"]} if selected.get("tp4") is not None else {}),
+                "synthetic_targets": selected.get("target_model") == "R_MULTIPLE_FALLBACK",
+            }
+            execution_state["rr"] = {
+                "rr": selected.get("rr_tp1"),
+                "weighted_rr": selected_risk.get("weighted_rr"),
+                "weighted_net_rr": selected_risk.get("weighted_net_rr"),
+                "target_max_rr": selected_risk.get("target_max_rr"),
+                "partial_exit_weights": selected.get("partial_exit_weights") or {},
+            }
+            execution_state["signal"] = {
+                **(execution_state.get("signal") or {}),
+                "signal": selected["direction"],
+                "confidence": selected.get("strength", 0),
+                "strength": selected.get("strength", 0),
+                "grade": "SELECTED",
+                "decision_action": "EXECUTE",
+                "gated_by_decision": False,
+                "wait_reason": None,
+                "strategy_id": selected.get("strategy_id"),
+            }
+            decision_state = {
+                "action": "EXECUTE", "signal": selected["direction"],
+                "reason": "Best setup selected after the shared filter",
+                "decision_authority": "SMC_SETUP_SELECTOR",
+                "selected_strategy_id": selected.get("strategy_id"),
+            }
+        else:
+            conflict = next((
+                row["smc_motor_conflict"]
+                for row in (strategy_report.get("diagnostics") or {}).get("strategies", ())
+                if row.get("status") == "WAIT_MOTOR_CONFLICT"
+            ), None)
+            wait_reason = (
+                f"Motor çatışması: destek {conflict['support']:.1f}/10, karşı {conflict['opposition']:.1f}/10"
+                if conflict else strategy_report.get("smc_motor_wait_reason") or "No setup passed the shared filter"
+            )
+            execution_state["entry"] = {
+                **(execution_state.get("entry") or {}),
+                "valid": False, "direction": "WAIT", "entry": None, "stop_loss": None,
+                "reason": wait_reason,
+            }
+            execution_state["risk"] = {}
+            execution_state["dynamic_tp"] = {}
+            execution_state["rr"] = {}
+            execution_state["signal"] = {
+                **(execution_state.get("signal") or {}),
+                "signal": "WAIT", "confidence": 0, "decision_action": "SKIP",
+                "gated_by_decision": True, "wait_reason": wait_reason,
+            }
+            decision_state = {
+                "action": "SKIP", "signal": "WAIT",
+                "reason": wait_reason,
+                "decision_authority": "SMC_SETUP_SELECTOR",
+                "selected_strategy_id": None,
+            }
+        return decision_state
 
     def record_closed_trade_learning(self, trade):
         """Feed a closed trade result into the adaptive learning engine."""
@@ -3002,20 +3007,6 @@ class AtlasEngine:
         self._telegram_threads = alive_threads
         if pending:
             self.logger.warning("Telegram flush timeout: pending_threads=%s", pending)
-
-    def _apply_decision_to_signal(self, signal, decision):
-        """Decision sonucunu sinyal metadatasina isler; yonu bozmaz."""
-        action = (decision or {}).get("action")
-        if action in ["EXECUTE", "EXECUTE_WITH_CAUTION"]:
-            enriched = dict(signal or {})
-            enriched["gated_by_decision"] = False
-            enriched["decision_action"] = action
-            return enriched
-
-        enriched = dict(signal or {})
-        enriched["gated_by_decision"] = True
-        enriched["decision_action"] = action or "WAIT"
-        return enriched
 
     def _resolve_trade_direction_from_decision(self, signal_action, decision_action):
         """Yeni/legacy decision aksiyonlarini LONG/SHORT/WAIT formatina normalize eder."""
