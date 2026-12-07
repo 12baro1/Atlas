@@ -1,4 +1,5 @@
 import time
+import logging
 import math
 import os
 import threading
@@ -38,6 +39,62 @@ _cache_lock = threading.Lock()
 _killzone_cache = OrderedDict()
 _killzone_fetch_lock = threading.Lock()
 _killzone_exchange = GateFuturesExchange(timeout=3, max_retries=1)
+_feed_health = OrderedDict()
+_MAX_FEED_HEALTH_ENTRIES = 4096
+_SOURCE = "GATEIO_PUBLIC_REST"
+logger = logging.getLogger("atlas.data_engine")
+
+
+class _IncompleteCandles(list):
+    """Usable subset for existing consumers, but not suitable for caching."""
+
+    def __init__(self, candles, reason):
+        super().__init__(candles)
+        self.reason = reason
+
+
+def _record_feed_result(key, started, reason=None, *, fallback=False):
+    now = time.monotonic()
+    with _cache_lock:
+        old = _feed_health.get(key) or {}
+        if started < old.get("observed", started):
+            return
+        streak = (old.get("consecutive_failures", 0) + 1) if reason else 0
+        log_failure = bool(reason and (
+            streak == 1 or reason != old.get("reason") or now - old.get("logged", now) >= 60
+        ))
+        _feed_health[key] = {
+            "source": _SOURCE, "reason": reason, "consecutive_failures": streak,
+            "fallback": "FRESH_CACHE" if fallback else None, "observed": started,
+            "logged": now if log_failure else old.get("logged", now),
+        }
+        _feed_health.move_to_end(key)
+        if len(_feed_health) > _MAX_FEED_HEALTH_ENTRIES:
+            _feed_health.popitem(last=False)
+    if log_failure:
+        feed, symbol, timeframe, limit = key
+        logger.warning("Candle feed degraded | source=%s feed=%s symbol=%s timeframe=%s limit=%s "
+                       "reason=%s consecutive_failures=%s fallback=%s",
+                       _SOURCE, feed, symbol, timeframe, limit, reason, streak,
+                       "FRESH_CACHE" if fallback else "NONE")
+
+
+def candle_feed_health(symbol):
+    """Return last candle/SMT fetch health, without counting cache hits as successes."""
+    with _cache_lock:
+        return {
+            f"{feed}:{timeframe}:{limit}": {k: v for k, v in row.items() if k not in {"observed", "logged"}}
+            for (feed, name, timeframe, limit), row in _feed_health.items() if name == symbol
+        }
+
+
+def _candle_failure(candles):
+    return getattr(candles, "reason", None) or (None if candles else "EMPTY_OHLCV_RESPONSE")
+
+
+def _fetch_failure(exc):
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    return f"FETCH_ERROR:HTTP_{code}" if isinstance(code, int) else "FETCH_ERROR:" + type(exc).__name__
 
 
 def _fetch(symbol, timeframe, limit, *, provider=None):
@@ -49,16 +106,21 @@ def _fetch(symbol, timeframe, limit, *, provider=None):
     discarded; the last candle is retained only after its timeframe closes.
     """
     provider = provider or exchange
-    raw = provider.fetch_ohlcv(symbol, timeframe, limit=limit) or []
+    raw = provider.fetch_ohlcv(symbol, timeframe, limit=limit)
+    if raw is not None and not isinstance(raw, (list, tuple)):
+        return _IncompleteCandles([], "INVALID_OHLCV_RESPONSE")
+    if not raw:
+        return _IncompleteCandles([], "EMPTY_OHLCV_RESPONSE")
     try:
         timeframe_ms = int(provider.parse_timeframe(timeframe) * 1000)
         now_ms = int(provider.milliseconds())
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
-        return []
+        return _IncompleteCandles([], "UNVERIFIABLE_OHLCV_CLOCK")
     if min(timeframe_ms, now_ms) <= 0:
-        return []
+        return _IncompleteCandles([], "UNVERIFIABLE_OHLCV_CLOCK")
 
     candles = []
+    forming = 0
     previous_time = None
     for row in raw:
         if not isinstance(row, (list, tuple)) or len(row) < 6:
@@ -79,6 +141,8 @@ def _fetch(symbol, timeframe, limit, *, provider=None):
             continue
         previous_time = timestamp
         if timestamp + timeframe_ms > now_ms:
+            if timestamp <= now_ms:
+                forming += 1
             continue
         candles.append(Candle(
             time=timestamp,
@@ -88,6 +152,17 @@ def _fetch(symbol, timeframe, limit, *, provider=None):
             close=close,
             volume=volume,
         ))
+    if not candles:
+        return _IncompleteCandles([], "NO_CLOSED_OHLCV_ROWS")
+    if len(candles) + forming != len(raw):
+        return _IncompleteCandles(candles, "INVALID_OHLCV_ROWS")
+    if any(right.time - left.time != timeframe_ms for left, right in zip(candles, candles[1:])):
+        return _IncompleteCandles(candles, "GAPPED_OHLCV_HISTORY")
+    if candles[-1].time + 2 * timeframe_ms <= now_ms:
+        return _IncompleteCandles(candles, "LATEST_CLOSED_OHLCV_MISSING")
+    expected = min(limit, 2000) if isinstance(limit, int) and limit > 0 else len(raw)
+    if len(raw) < expected:
+        return _IncompleteCandles(candles, "SHORT_OHLCV_HISTORY")
     return candles
 
 
@@ -99,38 +174,51 @@ def _bar_period(timeframe):
 
 def fetch_candles(symbol, timeframe, limit, force_refresh=False):
     ttl = TF_CACHE_TTL_SECONDS.get(timeframe, 0)
-    if ttl <= 0:
-        return _fetch(symbol, timeframe, limit)
-    now = time.monotonic()
-    # limit'i anahtara kat: aynı sembol/ZF farklı limitlerle istenirse
-    # birbirinin önbellek kaydını kirletip warmup eksikliği yaratmasın.
+    started = time.monotonic()
+    # The requested warm-up depth is part of the cache identity.
     key = (symbol, timeframe, limit)
-    period = _bar_period(timeframe)
+    health_key = ("OHLCV", *key)
+    period = _bar_period(timeframe) if ttl > 0 else None
     cache = _killzone_cache if timeframe == "5m" else _cache
     max_entries = 24 if timeframe == "5m" else MAX_CANDLE_CACHE_ENTRIES
 
-    if not force_refresh:
+    if ttl > 0 and not force_refresh:
         with _cache_lock:
             cached = cache.get(key)
-            if cached is not None and now - cached[1] <= ttl and cached[2] == period:
+            if cached is not None and started - cached[1] <= ttl and cached[2] == period:
                 cache.move_to_end(key)
                 return cached[0]
 
-    candles = (_fetch(symbol, timeframe, limit, provider=_killzone_exchange)
-               if timeframe == "5m" else _fetch(symbol, timeframe, limit))
-    with _cache_lock:
-        cached = cache.get(key)
-        if cached is None or now >= cached[1]:
-            cache[key] = (candles, now, period)
-            cache.move_to_end(key)
-            if len(cache) > max_entries:
-                cache.popitem(last=False)
+    try:
+        candles = (_fetch(symbol, timeframe, limit, provider=_killzone_exchange)
+                   if timeframe == "5m" else _fetch(symbol, timeframe, limit))
+        reason = _candle_failure(candles)
+    except Exception as exc:
+        _record_feed_result(health_key, started, _fetch_failure(exc))
+        if ttl > 0:
+            with _cache_lock:
+                cached = cache.get(key)
+                if cached is not None and cached[1] <= started:
+                    cache.pop(key, None)
+        raise
+
+    if ttl > 0:
+        with _cache_lock:
+            cached = cache.get(key)
+            if cached is None or started >= cached[1]:
+                if reason:
+                    cache.pop(key, None)
+                else:
+                    cache[key] = (candles, started, period)
+                    cache.move_to_end(key)
+                    if len(cache) > max_entries:
+                        cache.popitem(last=False)
+    _record_feed_result(health_key, started, reason)
     return candles
 
 
 def fetch_killzone_5m(symbol):
     """The Killzone verifier calls this only after finding a 15m opportunity."""
-    # Share the same result across overlapping analyses of the same symbol.
     with _killzone_fetch_lock:
         return fetch_candles(symbol, "5m", 96)
 
@@ -140,7 +228,6 @@ def invalidate_all():
     with _cache_lock:
         _cache.clear()
         _killzone_cache.clear()
-    if "_smt_cache" in globals():
         _smt_cache.clear()
 
 
@@ -463,6 +550,7 @@ def get_market_data(symbol, force_refresh=False, use_websocket=True, *, build_ev
 
     # DataEngine normalizasyonu: _fetch yalnızca tamamen kapanmış, geçerli ve
     # sıralı mumları tutar; oluşmakta olan mum analiz dışıdır.
+    data["candle_feed_health"] = candle_feed_health(symbol)
     candle_counts = {tf: len(data.get(tf) or []) for tf in TIMEFRAMES}
     last_15m_age_ms = None
     if data.get("15m"):
@@ -479,7 +567,8 @@ def get_market_data(symbol, force_refresh=False, use_websocket=True, *, build_ev
                    else "STALE" if last_15m_age_ms is not None else "UNKNOWN"),
         availability="AVAILABLE" if all(candle_counts.get(tf) for tf in ("1w", "1d", "4h", "15m")) else "UNAVAILABLE",
         reason=None if all(candle_counts.get(tf) for tf in ("1w", "1d", "4h", "15m")) else "INCOMPLETE_OHLCV_TIMEFRAMES",
-        detail={"candle_counts": candle_counts, "last_closed_15m_age_ms": last_15m_age_ms},
+        detail={"candle_counts": candle_counts, "last_closed_15m_age_ms": last_15m_age_ms,
+                "candle_feed_health": data["candle_feed_health"]},
     )
 
     data["sector_peer_universe"] = {}
@@ -586,30 +675,44 @@ _smt_cache = {}
 
 
 def get_smt_universe(force_refresh=False):
-    """Return cached BTC/ETH OHLCV comparison data for SMT on all supported TFs."""
+    """Use complete comparison data, or an unexpired same-period fallback."""
     universe = {}
     for symbol in _SMT_SYMBOLS:
         frames = {}
         for timeframe in _SMT_TIMEFRAMES:
             key = (symbol, timeframe)
-            now = time.monotonic()
-            cached = _smt_cache.get(key)
+            limit = TIMEFRAMES[timeframe]
+            health_key = ("SMT", symbol, timeframe, limit)
+            started = time.monotonic()
             ttl = _SMT_CACHE_TTL_SECONDS[timeframe]
             period = _bar_period(timeframe)
-            if (
-                not force_refresh
-                and cached is not None
-                and cached[2] == period
-                and now - cached[1] <= ttl
-            ):
+            with _cache_lock:
+                cached = _smt_cache.get(key)
+                degraded = (_feed_health.get(health_key) or {}).get("consecutive_failures", 0)
+            if not force_refresh and not degraded and cached and cached[2] == period and started - cached[1] <= ttl:
                 frames[timeframe] = cached[0]
                 continue
             try:
-                candles = fetch_candles(symbol, timeframe, TIMEFRAMES[timeframe], force_refresh=force_refresh)
-                _smt_cache[key] = (candles, now, period)
+                candles = fetch_candles(symbol, timeframe, limit, force_refresh=force_refresh)
+                reason = _candle_failure(candles)
+            except Exception as exc:
+                candles, reason = [], _fetch_failure(exc)
+            if not reason:
+                with _cache_lock:
+                    source = _cache.get((symbol, timeframe, limit))
+                    # Reusing an OHLCV cache hit must not restart its clock.
+                    observed = min(started, source[1]) if source and source[0] is candles else started
+                    cached = _smt_cache.get(key)
+                    if cached is None or observed >= cached[1]:
+                        _smt_cache[key] = (candles, observed, period)
                 frames[timeframe] = candles
-            except Exception:
-                # Recheck age after a failed request, which can consume the remaining TTL.
-                frames[timeframe] = cached[0] if cached and cached[2] == _bar_period(timeframe) and time.monotonic() - cached[1] <= ttl else []
+                _record_feed_result(health_key, started)
+                continue
+
+            with _cache_lock:
+                cached = _smt_cache.get(key)
+            usable = bool(cached and cached[2] == _bar_period(timeframe) and time.monotonic() - cached[1] <= ttl)
+            frames[timeframe] = cached[0] if usable else (candles or [])
+            _record_feed_result(health_key, started, reason, fallback=usable)
         universe[symbol] = frames
     return universe

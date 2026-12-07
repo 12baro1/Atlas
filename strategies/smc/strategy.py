@@ -126,6 +126,15 @@ def generate(result, data=None):
     analysis = result.get("analysis") if isinstance(result.get("analysis"), dict) else {}
     entry_state = analysis.get("entry") if isinstance(analysis.get("entry"), dict) else result.get("entry")
     entry_state = entry_state if isinstance(entry_state, dict) else {}
+    reason = entry_state.get("entry_reason_code")
+    # Preserve explicit terminal failures; legacy scores and soft waits are
+    # still advisory and must not block the common selector.
+    if entry_state.get("valid") is False and (
+        reason == "TP1_ALREADY_REACHED_NO_REMAINING_TARGET"
+        or (entry_state.get("entry_type") == "LIMIT" and reason == "INVALID_STOP_DIRECTION")
+    ):
+        analysis["smc_mandatory_gate_reason"] = reason
+        return None
     source_risk = result.get("risk") if isinstance(result.get("risk"), dict) else {}
     dynamic_tp = result.get("dynamic_tp") if isinstance(result.get("dynamic_tp"), dict) else {}
     signal = result.get("signal") if isinstance(result.get("signal"), dict) else {}

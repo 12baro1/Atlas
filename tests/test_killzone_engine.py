@@ -332,7 +332,10 @@ def test_live_5m_fetch_uses_one_cached_request_per_candle(monkeypatch):
     provider = Mock()
     provider.parse_timeframe.return_value = 300
     provider.milliseconds.side_effect = lambda: clock[0] * 1000
-    provider.fetch_ohlcv.side_effect = lambda *_a, **_k: [[(clock[0] - 300) * 1000, 1, 2, 1, 2, 1]]
+    provider.fetch_ohlcv.side_effect = lambda *_a, **_k: [
+        [(clock[0] - 300 * offset) * 1000, 1, 2, 1, 2, 1]
+        for offset in range(96, 0, -1)
+    ]
     monkeypatch.setattr(data_engine, "_killzone_exchange", provider)
     data_engine.invalidate_all()
     try:

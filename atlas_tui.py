@@ -6,6 +6,7 @@ import math
 import os
 import re
 import threading
+import time
 import traceback
 from collections import deque
 
@@ -938,8 +939,44 @@ class AtlasTUIApp(App):
                 continue
             # Ranking is a heuristic sort key, not a win probability.
             score = quality * 0.55 + confidence * 0.25 + min(rr, 5.0) * 4
-            candidates.append((score, card, outcome.get("elapsed_ms", 0), raw))
-        if not candidates:
+            candidates.append((score, card, outcome))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        verified = []
+        limit = max(1, min(int(result_limit), 20))
+        expired_reason = "MARKET_DISPLAY_VERIFICATION_EXPIRED"
+
+        def still_fresh(items):
+            now_ms = int(time.time() * 1000)
+            valid = [item for item in items if item[3] is None or now_ms <= item[3]]
+            dropped = len(items) - len(valid)
+            if dropped:
+                blocker_counts[expired_reason] = blocker_counts.get(expired_reason, 0) + dropped
+            return valid
+
+        for score, card, outcome in candidates:
+            verified_until = None
+            if card.get("entry_type") == "MARKET":
+                verified_until, reason = self.runtime.verify_requested_market(outcome)
+                if verified_until is None:
+                    blocker_counts[reason] = blocker_counts.get(reason, 0) + 1
+                    continue
+            verified.append((score, card, outcome, verified_until))
+            # A later MARKET request can consume an earlier candidate's freshness.
+            verified = still_fresh(verified)
+            if len(verified) >= limit:
+                break
+
+        tracked = []
+        for score, card, outcome, verified_until in still_fresh(verified):
+            raw = outcome["result"]
+            if verified_until is None:
+                self.runtime.track_requested_result(raw)
+            elif self.runtime.track_requested_result(raw, market_verified_until=verified_until) is False:
+                blocker_counts[expired_reason] = blocker_counts.get(expired_reason, 0) + 1
+                continue
+            tracked.append((score, card, outcome, verified_until))
+        shown = still_fresh(tracked)
+        if not shown:
             message = (
                 "ŞU AN GEÇERLİ İŞLEM YOK\n\n"
                 "Taranan piyasalarda Atlas'ın işlem koşullarını geçen kurulum bulunmadı. "
@@ -964,14 +1001,10 @@ class AtlasTUIApp(App):
             if errors:
                 message += "\n\nAnaliz edilemeyenler: " + "; ".join(errors[:3])
             return message
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        shown = candidates[:max(1, min(int(result_limit), 20))]
-        # Only setups actually shown to the user are added to daily tracking.
-        for _score, _card, _elapsed, selected_raw in shown:
-            self.runtime.track_requested_result(selected_raw)
         heading = "EN İYİ KURULUMLAR" if len(shown) > 1 else "EN İYİ BULUNAN KURULUM"
         sections = [heading]
-        for rank, (score, card, elapsed, _raw) in enumerate(shown, start=1):
+        for rank, (score, card, outcome, _) in enumerate(shown, start=1):
+            elapsed = outcome.get("elapsed_ms", 0)
             sections.append(
                 "\n============ #" + str(rank) + " | SIRALAMA PUANI "
                 + f"{score:.1f}" + " ============\n"
@@ -979,7 +1012,7 @@ class AtlasTUIApp(App):
                 + f"\nAnaliz süresi: {elapsed / 1000:.1f} sn"
             )
         sections.append(
-            f"\nTarama: {len(symbols)} piyasa | Geçerli kurulum: {len(candidates)}"
+            f"\nTarama: {len(symbols)} piyasa | İlk kontrolden geçen: {len(candidates)}"
             + f" | Gösterilen: {len(shown)}"
             + "\nSıralama puanı kazanma olasılığı değildir."
         )

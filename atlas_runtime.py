@@ -6,6 +6,7 @@ import copy
 import logging
 import math
 import os
+import sqlite3
 import threading
 import traceback
 from weakref import WeakValueDictionary
@@ -412,8 +413,8 @@ class AtlasRuntime:
                 })
             return items
 
-    def track_requested_result(self, result):
-        """Track a cached setup only after a Telegram command explicitly requests it."""
+    def track_requested_result(self, result, *, market_verified_until=None):
+        """Track a requested setup; recheck a supplied MARKET deadline under the journal lock."""
         if not isinstance(result, dict):
             return None
         signal = result.get("signal") or {}
@@ -426,6 +427,8 @@ class AtlasRuntime:
         if not bool(getattr(Config, "SIGNAL_TRACKING_ENABLED", True)):
             return None
         with self._journal_lock:
+            if market_verified_until is not None and int(time.time() * 1000) > market_verified_until:
+                return False
             return self.engine._register_tracked_signal(
                 result.get("symbol") or "UNKNOWN",
                 result,
@@ -729,7 +732,19 @@ class AtlasRuntime:
         self.logger.warning("MARKET opportunity hidden | symbol=%s reason=%s", candidate.symbol, reason)
         return False
 
-    def _preflight_market_candidate(self, data, plan):
+    def verify_requested_market(self, outcome):
+        """Check the same selected plan using its original market snapshot."""
+        plan = (outcome["result"].get("strategy_lab") or {}).get("selected")
+        if not isinstance(plan, dict) or plan.get("entry_type") != "MARKET":
+            return None, "MARKET_PLAN_UNVERIFIED"
+        verified_until = []
+        ok, reason = self._preflight_market_candidate(
+            {"symbol": outcome["symbol"], "snapshot_timestamp_ms": outcome.get("snapshot_timestamp_ms")},
+            plan, on_verified_until=verified_until.append,
+        )
+        return (verified_until[0] if ok and verified_until else None), reason
+
+    def _preflight_market_candidate(self, data, plan, *, on_verified_until=None):
         from market_plan_safety import check_market_plan
         from data_engine import exchange as market_exchange
 
@@ -737,6 +752,7 @@ class AtlasRuntime:
         safe, reason = check_market_plan(
             market_exchange, symbol, plan["direction"], plan["entry"], plan["stop_loss"],
             data.get("snapshot_timestamp_ms"), tp1=plan["tp1"],
+            **({"on_verified_until": on_verified_until} if on_verified_until is not None else {}),
             costs={**(plan.get("risk_plan") or {}), "tick_size": plan.get("tick_size")} if plan.get("tp4") is not None
             else plan.get("risk_plan"),
             **({"structural_targets": [plan["tp2"], plan["tp3"], plan["tp4"]]}
@@ -822,9 +838,9 @@ class AtlasRuntime:
 
     def analyze_for_cycle(self, symbol):
         return self._analyze_symbol(symbol, force_refresh=False, from_scan=True, track_signal=False,
-                                    use_websocket=False)
+                                    use_websocket=False, propagate_db_errors=True)
 
-    def _analyze_symbol(self, raw_symbol, force_refresh=False, from_scan=False, scan_index=None, scan_total=None, track_signal=None, use_websocket=True):
+    def _analyze_symbol(self, raw_symbol, force_refresh=False, from_scan=False, scan_index=None, scan_total=None, track_signal=None, use_websocket=True, *, propagate_db_errors=False):
         symbol = self.normalize_symbol(raw_symbol)
         if not symbol:
             return {"ok": False, "error": "symbol_required"}
@@ -978,9 +994,12 @@ class AtlasRuntime:
                 "symbol": symbol,
                 "result": result,
                 "cycle_result": evidence,
+                "snapshot_timestamp_ms": data.get("snapshot_timestamp_ms"),
                 "elapsed_ms": int(time.time() * 1000) - started,
             }
         except Exception as exc:
+            if propagate_db_errors and isinstance(exc, sqlite3.Error):
+                raise
             self._inc("failed")
             error_trace = traceback.format_exc()
             self._error = error_trace

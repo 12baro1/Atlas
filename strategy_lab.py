@@ -26,9 +26,7 @@ from strategies.smc.submotors import dealing_range, liquidity_draw, poi_freshnes
 from shared.microstructure_services import cumulative_volume_delta, liquidation_events, beta_stability, relative_volume
 from strategies.orderflow.analytics import build_footprint, liquidity_walls, build_orderflow_evidence
 from shared.analysis_context import analysis_scope, cached_analysis
-from shared.specialist_evidence import (
-    STRATEGY_SPECIALIST_MOTORS, evidence_for_strategy, attach_strategy_evidence,
-)
+from shared.specialist_evidence import STRATEGY_SPECIALIST_MOTORS
 from shared.analysis_services import (
     _value, _valid_ohlc, _series, _ema, _atr, _adx, _candle_quality,
     _relative_volume, _directional_movement, _efficiency_ratio, _rsi,
@@ -452,16 +450,6 @@ def _common_filter_result(status):
     if status == "BLOCKED_COMMON_FILTER":
         return "REJECTED"
     return "NOT_REACHED"
-
-
-def _strategy_specialist_evidence(data, strategy_id):
-    """Read the strategy's assigned shared specialist outputs, never peer strategy decisions."""
-    return evidence_for_strategy(data, strategy_id)
-
-
-def _attach_strategy_specialist_evidence(candidate, records):
-    """Record the specialist evidence actually made available to this setup."""
-    return attach_strategy_evidence(candidate, records)
 
 
 def _setup_diagnostic(strategy_id, data, regime, smc_result=None):
@@ -961,82 +949,8 @@ class SevenStrategyLab:
         }
 
     @analysis_scope
-    def analyze(self, data, smc_result=None, performance_by_strategy=None, *, market_preflight=None, smc_advisory=None):
-        """Run five independent setup generators, one shared filter, one selector."""
-        ensure_trace(data)
-        if not isinstance(smc_advisory, dict):
-            smc_advisory = self.prepare_smc_advisory_evidence(
-                data, killzone_analysis=(smc_result or {}).get("analysis")
-            )
-        if isinstance(smc_advisory.get("data"), dict):
-            data = smc_advisory["data"]
-        if not isinstance(data.get("shared_market_evidence"), dict):
-            from shared.market_data_services import build_shared_market_evidence
-            data = dict(data)
-            data["shared_market_evidence"] = build_shared_market_evidence(data)
-        regime = smc_advisory.get("regime") if isinstance(smc_advisory.get("regime"), dict) else _regime(data)
-        record_stage(
-            data,
-            "SHARED_MARKET_EVIDENCE",
-            timestamp_ms=data.get("snapshot_timestamp_ms"),
-            source="SHARED_ANALYSIS_SERVICES",
-            freshness="UNKNOWN",
-            availability="AVAILABLE",
-            detail={
-                "regime": regime.get("label"),
-                "regime_trend": regime.get("trend"),
-                "note": "Shared services produce market evidence only; strategy decisions stay in each generator.",
-            },
-        )
-        evaluators = {
-            "trend_pullback": lambda: _trend_pullback(data),
-            "volatility_breakout": lambda: _volatility_breakout(data),
-            "mean_reversion": lambda: _mean_reversion(data, regime),
-            "orderflow_momentum": lambda: _orderflow_momentum(data),
-            "smc": lambda: _smc_candidate(smc_result, data),
-        }
-
-        if self.live_smc_only:
-            evaluators = {"smc": evaluators["smc"]}
-        expected = LIVE_SETUP_STRATEGY_IDS if self.live_smc_only else TRADE_STRATEGY_IDS
-        if set(evaluators) != expected:
-            raise RuntimeError("Trade generator registry does not match its role policy.")
-
-        # Evidence-only specialists never return trade candidates.
-        specialist_evidence = smc_advisory.get("specialist_evidence") or {}
-        model_evidence = smc_advisory.get("model_evidence") or {}
-        motor_status = smc_advisory.get("motor_status") or {}
-        if not specialist_evidence:
-            from shared.specialist_metrics import (
-                analyze_relative_strength, analyze_liquidation_pressure,
-            )
-            try:
-                relative = analyze_relative_strength(data)
-                if not isinstance(relative, dict):
-                    raise TypeError("Relative strength evidence must be a mapping")
-            except Exception as exc:
-                if not self.live_smc_only:
-                    raise
-                logging.getLogger(__name__).warning(
-                    "SMC advisory motor relative_strength failed: %s", type(exc).__name__
-                )
-                relative = {"state": "ERROR", "direction": None}
-            specialist_evidence = {"relative_strength": relative}
-            if not self.live_smc_only:
-                # OI/funding change alone cannot identify a directional liquidation.
-                specialist_evidence["liquidation_cascade"] = analyze_liquidation_pressure(data)
-        allowed_specialists = {"relative_strength"} if self.live_smc_only else SPECIALIST_IDS
-        if set(specialist_evidence) != allowed_specialists:
-            raise RuntimeError("Evidence-only specialist registry is inconsistent.")
-        for specialist_id, evidence in specialist_evidence.items():
-            evidence["role"] = "SHARED_SPECIALIST"
-            evidence["setup_generation"] = False
-            evidence["data_usage"] = _strategy_data_usage(specialist_id, data, smc_result)
-        data = dict(data, shared_specialist_evidence=specialist_evidence)
-        if self.live_smc_only:
-            data["_smc_model_evidence"] = model_evidence
-
-
+    def _generate_native_candidates(self, evaluators, data, regime, smc_result, specialist_evidence):
+        """Run native evaluators without applying any shared eligibility policy."""
         # Stage 1: each strategy only creates its own setup. No common risk,
         # edge, ranking, fee, or portfolio gate runs in these evaluators.
         generated = []
@@ -1122,27 +1036,10 @@ class SevenStrategyLab:
                     strategy=strategy_id,
                     filter_result="NOT_REACHED",
                 )
+        return generated, results
 
-        # The legacy research lab can still reproduce historical comparisons.
-        # The live SMC suite never calls the legacy Killzone plan generator.
-        native_results = list(results)
-        killzone_models = list(smc_advisory.get("killzone_models") or [])
-        alternatives = []
-        killzone_error = None
-        if Config.KILLZONE_ENABLED and not self.live_smc_only:
-            from strategies.smc.strategy import generate_killzone
-
-            try:
-                alternatives, killzone_models = generate_killzone(smc_result, data)
-            except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
-                logging.getLogger(__name__).warning("Killzone evidence unavailable | %s", type(exc).__name__)
-                killzone_error = f"KILLZONE_EVALUATION_ERROR:{type(exc).__name__}"
-                alternatives = []
-            for item in alternatives:
-                item["setup_id"] = f"setup-smc-{len(generated) + 1:02d}"
-                item["data_usage"] = _strategy_data_usage("smc", data, smc_result)
-                generated.append(item)
-
+    def _filter_candidates(self, generated, data, regime, model_evidence):
+        """Apply the common gate in generator order and preserve rejected candidates for diagnostics."""
         # Stage 2: the only shared eligibility gate. All five strategies
         # arrive here under identical rules. It owns geometry, stop-risk,
         # execution friction, and minimum net-RR checks.
@@ -1189,7 +1086,7 @@ class SevenStrategyLab:
                     continue
                 # _finalize_candidate_geometry mutates candidate with stop_loss, tp1, tp2, tp3
                 # Fall through to geometry validation below.
-            
+
             _snap_candidate_to_exchange_tick(candidate, data.get("tick_size"))
             if self.live_smc_only and candidate["strategy_id"] == "smc" and Config.SMC_FOUR_TARGETS:
                 fees = {
@@ -1341,7 +1238,10 @@ class SevenStrategyLab:
             candidate["status"] = "FILTERED_SETUP"
             eligible.append(candidate)
             _record_common_filter(candidate, "PASSED")
+        return eligible
 
+    def _select_candidate(self, eligible, market_preflight):
+        """Select one candidate, retrying in ranking order after a failed MARKET preflight."""
         # Stage 3: one deterministic authority selects exactly one complete
         # candidate. No strategy can bypass the common filter or win via an
         # unvalidated historical-performance promotion flag.
@@ -1361,6 +1261,111 @@ class SevenStrategyLab:
                 candidate["status"] = "FILTERED_NOT_SELECTED"
                 candidate["rejection_stage"] = "SINGLE_DECISION"
                 candidate["rejection_reasons"] = ["Another eligible setup ranked higher"]
+        return selected
+
+    def analyze(self, data, smc_result=None, performance_by_strategy=None, *, market_preflight=None, smc_advisory=None):
+        """Run five independent setup generators, one shared filter, one selector."""
+        ensure_trace(data)
+        if not isinstance(smc_advisory, dict):
+            smc_advisory = self.prepare_smc_advisory_evidence(
+                data, killzone_analysis=(smc_result or {}).get("analysis")
+            )
+        if isinstance(smc_advisory.get("data"), dict):
+            data = smc_advisory["data"]
+        if not isinstance(data.get("shared_market_evidence"), dict):
+            from shared.market_data_services import build_shared_market_evidence
+            data = dict(data)
+            data["shared_market_evidence"] = build_shared_market_evidence(data)
+        regime = smc_advisory.get("regime") if isinstance(smc_advisory.get("regime"), dict) else _regime(data)
+        record_stage(
+            data,
+            "SHARED_MARKET_EVIDENCE",
+            timestamp_ms=data.get("snapshot_timestamp_ms"),
+            source="SHARED_ANALYSIS_SERVICES",
+            freshness="UNKNOWN",
+            availability="AVAILABLE",
+            detail={
+                "regime": regime.get("label"),
+                "regime_trend": regime.get("trend"),
+                "note": "Shared services produce market evidence only; strategy decisions stay in each generator.",
+            },
+        )
+        evaluators = {
+            "trend_pullback": lambda: _trend_pullback(data),
+            "volatility_breakout": lambda: _volatility_breakout(data),
+            "mean_reversion": lambda: _mean_reversion(data, regime),
+            "orderflow_momentum": lambda: _orderflow_momentum(data),
+            "smc": lambda: _smc_candidate(smc_result, data),
+        }
+
+        if self.live_smc_only:
+            evaluators = {"smc": evaluators["smc"]}
+        expected = LIVE_SETUP_STRATEGY_IDS if self.live_smc_only else TRADE_STRATEGY_IDS
+        if set(evaluators) != expected:
+            raise RuntimeError("Trade generator registry does not match its role policy.")
+
+        # Evidence-only specialists never return trade candidates.
+        specialist_evidence = smc_advisory.get("specialist_evidence") or {}
+        model_evidence = smc_advisory.get("model_evidence") or {}
+        motor_status = smc_advisory.get("motor_status") or {}
+        if not specialist_evidence:
+            from shared.specialist_metrics import (
+                analyze_relative_strength, analyze_liquidation_pressure,
+            )
+            try:
+                relative = analyze_relative_strength(data)
+                if not isinstance(relative, dict):
+                    raise TypeError("Relative strength evidence must be a mapping")
+            except Exception as exc:
+                if not self.live_smc_only:
+                    raise
+                logging.getLogger(__name__).warning(
+                    "SMC advisory motor relative_strength failed: %s", type(exc).__name__
+                )
+                relative = {"state": "ERROR", "direction": None}
+            specialist_evidence = {"relative_strength": relative}
+            if not self.live_smc_only:
+                # OI/funding change alone cannot identify a directional liquidation.
+                specialist_evidence["liquidation_cascade"] = analyze_liquidation_pressure(data)
+        allowed_specialists = {"relative_strength"} if self.live_smc_only else SPECIALIST_IDS
+        if set(specialist_evidence) != allowed_specialists:
+            raise RuntimeError("Evidence-only specialist registry is inconsistent.")
+        for specialist_id, evidence in specialist_evidence.items():
+            evidence["role"] = "SHARED_SPECIALIST"
+            evidence["setup_generation"] = False
+            evidence["data_usage"] = _strategy_data_usage(specialist_id, data, smc_result)
+        data = dict(data, shared_specialist_evidence=specialist_evidence)
+        if self.live_smc_only:
+            data["_smc_model_evidence"] = model_evidence
+
+
+        generated, results = self._generate_native_candidates(
+            evaluators, data, regime, smc_result, specialist_evidence,
+        )
+
+        # The legacy research lab can still reproduce historical comparisons.
+        # The live SMC suite never calls the legacy Killzone plan generator.
+        native_results = list(results)
+        killzone_models = list(smc_advisory.get("killzone_models") or [])
+        alternatives = []
+        killzone_error = None
+        if Config.KILLZONE_ENABLED and not self.live_smc_only:
+            from strategies.smc.strategy import generate_killzone
+
+            try:
+                alternatives, killzone_models = generate_killzone(smc_result, data)
+            except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
+                logging.getLogger(__name__).warning("Killzone evidence unavailable | %s", type(exc).__name__)
+                killzone_error = f"KILLZONE_EVALUATION_ERROR:{type(exc).__name__}"
+                alternatives = []
+            for item in alternatives:
+                item["setup_id"] = f"setup-smc-{len(generated) + 1:02d}"
+                item["data_usage"] = _strategy_data_usage("smc", data, smc_result)
+                generated.append(item)
+
+        eligible = self._filter_candidates(generated, data, regime, model_evidence)
+
+        selected = self._select_candidate(eligible, market_preflight)
 
         status_rank = {
             "SELECTED": 4, "FILTERED_NOT_SELECTED": 3, "BLOCKED_ENTRY_PREFLIGHT": 2,

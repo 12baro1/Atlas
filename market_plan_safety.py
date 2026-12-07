@@ -88,13 +88,14 @@ def stop_breached(direction, stop, low, high):
 
 
 def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp1=None, costs=None, now_ms=None,
-                      structural_targets=None):
+                      structural_targets=None, on_verified_until=None):
     """Return (is_actionable, reason), failing closed on missing market evidence.
 
     Caller supplies a newly produced or still-actionable stored MARKET plan.
     One fresh ticker and bounded 1m OHLCV range are required. Only 2m-old or
     newer entry signals qualify; unchanged historical MARKETs must not be
-    advertised as fresh opportunities indefinitely.
+    advertised as fresh opportunities indefinitely. Optionally report the
+    earlier of signal and quote expiry to a consumer that batches results.
     """
     now = int(time.time() * 1000) if now_ms is None else int(now_ms)
     try:
@@ -171,4 +172,6 @@ def check_market_plan(exchange, symbol, direction, entry, stop, signal_ms, *, tp
             return False, "MARKET_ENTRY_QUALITY_REJECTED"
     except Exception:
         return False, "MARKET_VERIFICATION_UNAVAILABLE"
+    if on_verified_until is not None:
+        on_verified_until(min(signal_time + MAX_MARKET_SIGNAL_AGE_MS, stamp + MAX_TICKER_AGE_MS))
     return True, "MARKET_FRESH_CONFIRMED"
