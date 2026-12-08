@@ -12,7 +12,7 @@ from core.candle import Candle
 from killzone_break import break_lost
 from tracking_history import BAR, MINUTE, TEN_SECONDS, QUARTER_HOUR, EvidenceMissing, candle_history_expired, indexed, matches, trades_match
 from market_plan_safety import MAX_MARKET_SIGNAL_AGE_MS, market_entry_risk_valid
-from telegram_prices import confirmed_target_levels, format_price, tracked_levels
+from telegram_prices import confirmed_target_levels, displayed_target_number, format_price, tracked_levels
 from trade_journal import TradeJournal
 
 
@@ -281,6 +281,14 @@ def apply_bar(plan, candle, width):
             return False
     if market:
         plan.update(entry=entry, tp1=adjusted["tp1"], entry_reached=True, entry_reached_at=candle.time)
+        costs = plan["payload"]["execution_costs"]
+        # Only newly marked plans may use price-ranked weights. A legacy
+        # pending/active record keeps the allocation it was originally shown.
+        if plan.get("tp4") is not None and costs.get("partial_exit_weight_basis") == "price_rank":
+            from target_ladder import four_weights_by_price, prices
+            weights = four_weights_by_price(plan["direction"], prices(plan))
+            plan["partial_weights"] = weights
+            plan["payload"] = {**plan["payload"], "execution_costs": {**costs, "partial_exit_weights": weights}}
     CandleSimulation().resolve_signal_outcome(plan, [candle])
     if plan["status"] != "PENDING":
         plan["resolved_at"] = candle.time + width
@@ -624,7 +632,7 @@ def save(conn, symbol, row, result):
     closure = f"\nSinyal kapandı · {plan['realized_r']:+.2f}R" if new_state == "CLOSED" else ""
     for level in new_targets:
         closing_target = plan["status"] != "SL" and level == new_targets[-1]
-        record(f"TP{level}", f"Sinyal takibi: TP{level} alındı." + (closure if closing_target else ""))
+        record(f"TP{level}", f"Sinyal takibi: TP{displayed_target_number(plan, level)} alındı." + (closure if closing_target else ""))
     if plan["status"] == "SL":
         record("STOP", "Sinyal takibi: stop görüldü." + closure)
     if new_state == "INVALIDATED" and plan.get("status") == "ENTRY_REJECTED":

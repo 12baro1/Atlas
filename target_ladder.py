@@ -10,6 +10,27 @@ FOUR_WEIGHTS = dict(zip(KEYS, (.20, .40, .24, .16)))
 EARLY_NET_R = .80
 
 
+def target_price_order(direction, targets):
+    """Return saved TP numbers from nearest to farthest on the profit side."""
+    order = list(range(1, len(targets) + 1))
+    direction = str(direction or "").upper()
+    if len(targets) != 4 or direction not in {"LONG", "SHORT"}:
+        return order
+    try:
+        numeric = [float(price) for price in targets]
+    except (TypeError, ValueError, OverflowError):
+        return order
+    if not all(math.isfinite(price) and price > 0 for price in numeric):
+        return order
+    return sorted(order, key=lambda level: numeric[level - 1], reverse=direction == "SHORT")
+
+
+def four_weights_by_price(direction, targets):
+    """Allocate rank weights without moving any saved target or stop trigger."""
+    return {KEYS[saved - 1]: FOUR_WEIGHTS[KEYS[rank]]
+            for rank, saved in enumerate(target_price_order(direction, targets))}
+
+
 def prices(plan):
     return [plan.get(k) for k in KEYS[:4 if plan.get("tp4") is not None else 3]]
 

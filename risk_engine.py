@@ -11,7 +11,7 @@ from rr_engine import RREngine
 from utils.atr import atr as calculate_atr
 from config import Config
 from execution_costs import estimate_plan_cost, estimate_stop_cost
-from target_ladder import KEYS, FOUR_WEIGHTS
+from target_ladder import KEYS, FOUR_WEIGHTS, four_weights_by_price
 
 class RiskEngine:
 
@@ -20,11 +20,11 @@ class RiskEngine:
         self.logger = logging.getLogger("atlas.risk")
 
 
-    def _resolve_partial_exit_weights(self, rr_by_tp):
+    def _resolve_partial_exit_weights(self, rr_by_tp, *, four_weights=None):
         """Match the signal journal's normalized TP exit weights."""
         four = "tp4" in (rr_by_tp or {})
         names = KEYS if four else KEYS[:3]
-        raw = FOUR_WEIGHTS if four else getattr(Config, "SIGNAL_OUTCOME_PARTIAL_WEIGHTS", "0.5,0.3,0.2")
+        raw = (four_weights or FOUR_WEIGHTS) if four else getattr(Config, "SIGNAL_OUTCOME_PARTIAL_WEIGHTS", "0.5,0.3,0.2")
         if isinstance(raw, dict):
             supplied = [raw.get(name, 1.0) for name in names]
         elif isinstance(raw, str):
@@ -137,7 +137,17 @@ class RiskEngine:
             risk["rr"] = rr
             risk["rr_basis"] = "max_target"
 
-            partial_exit_weights, weighted_rr = self._resolve_partial_exit_weights(rr_by_tp)
+            price_weights = (four_weights_by_price(
+                "LONG" if entry_price > final_stop else "SHORT",
+                [tp_values.get(key) for key in KEYS],
+            ) if "tp4" in rr_by_tp and all(k in tp_values for k in KEYS) else None)
+            partial_exit_weights, weighted_rr = self._resolve_partial_exit_weights(
+                rr_by_tp, four_weights=price_weights,
+            )
+            if price_weights:
+                risk["partial_exit_weight_basis"] = "price_rank"
+            else:
+                risk.pop("partial_exit_weight_basis", None)
             if weighted_rr is not None:
                 plan_cost = estimate_plan_cost(
                     entry_price=entry_price,

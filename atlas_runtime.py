@@ -1263,6 +1263,7 @@ class AtlasRuntime:
                    ("maker_fee_rate", "taker_fee_rate", "spread_rate", "slippage_rate")
                    if (selected.get("risk_plan") or {}).get(key) is not None},
                 "model": (selected.get("risk_plan") or {}).get("cost_model"),
+                "partial_exit_weight_basis": (selected.get("risk_plan") or {}).get("partial_exit_weight_basis"),
                 "partial_exit_weights": (selected.get("risk_plan") or {}).get("partial_exit_weights") or weights,
                 **({"tick_size": selected.get("tick_size")} if len(targets) == 4 else {}),
             },
