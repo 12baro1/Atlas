@@ -1,6 +1,7 @@
 """On-demand Telegram command interface for the headless Atlas service.
 
-Only the configured chat receives replies and durable virtual-position events.
+The configured chat receives Atlas commands and durable virtual-position events.
+The opt-in Gate account command is routed to a separate private owner chat only.
 
 Slash command support:
 - /btc, /eth, /sol — quick symbol analysis
@@ -32,7 +33,10 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from strategy_catalog import TRADE_STRATEGY_LABELS, SPECIALIST_LABELS, SMC_ADVISORY_MODELS
-from telegram_prices import confirmed_target_levels, format_price as _format_price, format_plan_levels, tracked_levels
+from telegram_prices import (
+    confirmed_target_levels, displayed_overlap, displayed_targets, displayed_target_number,
+    format_price as _format_price, format_plan_levels, target_display_order, tracked_levels,
+)
 
 import requests
 
@@ -49,6 +53,7 @@ TELEGRAM_API = "https://api.telegram.org"
 MAX_MESSAGE_LENGTH = 3900
 MAX_COMMAND_AGE_SECONDS = 900
 MAX_QUEUED_COMMANDS = 8
+GATE_ACCOUNT_COMMAND = '/gercekislemler'
 
 LOGGER = logging.getLogger("atlas.telegram.commands")
 
@@ -83,13 +88,15 @@ def split_message(value: str, limit: int = MAX_MESSAGE_LENGTH) -> list[str]:
 
 
 def _confirmed_targets(plan):
-    return [f"TP{level}" for level in confirmed_target_levels(plan)]
+    return [f"TP{level}" for level in sorted(displayed_target_number(plan, i)
+                                             for i in confirmed_target_levels(plan))]
 
 
 def _post_exit_note(plan):
     if "post_exit_hits" not in plan:
         return None
-    levels = ", ".join(f"TP{i}" for i in plan["post_exit_hits"])
+    levels = ", ".join(f"TP{i}" for i in sorted(displayed_target_number(plan, i)
+                                                for i in plan["post_exit_hits"]))
     note = levels or "henüz doğrulanmış ek hedef yok"
     if plan.get("post_exit_incomplete"):
         note += " (veri kısmi)"
@@ -118,13 +125,12 @@ def _format_islemler_levels(plan, state):
         lines.append(f"İlk stop: {_format_price(original_stop)}")
     hits = set(confirmed_target_levels(plan))
     targets = []
-    for level in (1, 2, 3, 4):
-        value = plan.get(f"tp{level}")
+    for label, level, value in displayed_targets(plan):
         if value is not None:
             mark = ""
             if state != "WAITING":
                 mark = "✓ " if level in hits else "○ "
-            targets.append(f"{mark}TP{level}: {_format_price(value)}")
+            targets.append(f"{mark}TP{label}: {_format_price(value)}")
     if state == "WAITING":
         if targets:
             lines.append(" · ".join(targets))
@@ -197,16 +203,14 @@ def _outcome_progress(item):
         int(level) for level in (item.get("tps_hit") or [])
         if str(level).isdigit() and int(level) in (1, 2, 3, 4)
     })
-    available = [
-        level for level in (1, 2, 3, 4)
-        if item.get(f"tp{level}") is not None
-    ]
-    remaining = [level for level in available if level not in hit_levels]
-    if not hit_levels:
+    labels = sorted(displayed_target_number(item, level) for level in hit_levels)
+    remaining = [label for label, saved, price in displayed_targets(item)
+                 if price is not None and saved not in hit_levels]
+    if not labels:
         return "Hedef bekleniyor", hit_levels
-    progress = "/".join(f"TP{level}" for level in hit_levels) + " ALINDI"
+    progress = "/".join(f"TP{label}" for label in labels) + " ALINDI"
     if remaining:
-        progress += "  |  " + "/".join(f"TP{level}" for level in remaining) + " TAKİPTE"
+        progress += "  |  " + "/".join(f"TP{label}" for label in remaining) + " TAKİPTE"
     return progress, hit_levels
 
 
@@ -241,10 +245,12 @@ def _format_outcome_item(item, state):
     symbol = str(item.get("symbol") or "?").replace(":USDT", "")
     direction = str(item.get("direction") or "?").upper()
     progress, hit_levels = _outcome_progress(item)
+    shown_status = (f"TP{displayed_target_number(item, int(status[-1]))}"
+                    if status in {"TP1", "TP2", "TP3", "TP4"} else status)
     lines = [
         f"{symbol} | {direction}",
         f"Strateji: {_outcome_strategy(item)}",
-        f"Durum: {state or status}",
+        f"Durum: {state or shown_status}",
     ]
     if item.get("entry_type"):
         lines.append(f"Emir: {str(item.get('entry_type')).upper()}")
@@ -252,10 +258,9 @@ def _format_outcome_item(item, state):
         lines.append(f"Giriş: {_format_price(item.get('entry'))}")
     if item.get("stop_loss") is not None:
         lines.append(f"Stop Loss: {_format_price(item.get('stop_loss'))}")
-    for level in (1, 2, 3, 4):
-        value = item.get(f"tp{level}")
+    for label, _, value in displayed_targets(item):
         if value is not None:
-            lines.append(f"TP{level}: {_format_price(value)}")
+            lines.append(f"TP{label}: {_format_price(value)}")
     rr = item.get("rr")
     if rr is None:
         try:
@@ -267,7 +272,7 @@ def _format_outcome_item(item, state):
                 rr = abs(tp1 - entry) / risk
         except (TypeError, ValueError, OverflowError):
             rr = None
-    lines.append(f"TP1 RR (brüt): {_format_rr(rr) if rr is not None else 'Hesaplanmadı'}")
+    lines.append(f"TP{displayed_target_number(item, 1)} RR (brüt): {_format_rr(rr) if rr is not None else 'Hesaplanmadı'}")
     if item.get("net_rr") is not None:
         lines.append(f"Net RR: {_format_rr(item.get('net_rr'))}")
     if status == "PENDING":
@@ -354,6 +359,8 @@ def format_daily_signal_report(outcomes, now=None):
         for item in daily
     )
 
+    reordered = any(displayed_target_number(item, 1) != 1 for item in daily)
+    progress_label = "Referans hedef alındı, takip sürüyor" if reordered else "TP1 alındı, TP2/TP3 takipte"
     lines = [
         divider,
         "ATLAS | SETUP VE İŞLEM TAKİBİ",
@@ -364,7 +371,7 @@ def format_daily_signal_report(outcomes, now=None):
         f"Giriş bekliyor: {len(waiting)}",
         f"Sonuçlanan: {len(completed)}",
         f"Giriş olmadı (süresi doldu): {len(no_entry)}",
-        f"TP1 alındı, TP2/TP3 takipte: {tp1_tracking}",
+        f"{progress_label}: {tp1_tracking}",
         f"Giriş seviyesi mumda görüldü: {reached_count}",
         f"MARKET referansı (fill teyitsiz): {market_reference_count}",
     ]
@@ -390,7 +397,8 @@ def format_daily_signal_report(outcomes, now=None):
         f"Kayıp: {_format_rr(negative)}",
         f"Net: {_format_rr(net)}",
         divider,
-        "TP1 kısmi hedef olarak kaydedilir; işlem kapanmaz ve kalan hedefler takip edilir.",
+        ("Kısmi hedef alındığında kalan hedefler takip edilir." if reordered else
+         "TP1 kısmi hedef olarak kaydedilir; işlem kapanmaz ve kalan hedefler takip edilir."),
         "Giriş seviyesinin mumda görülmesi, borsada emir/fill gerçekleştiği anlamına gelmez.",
     ])
     return "\n".join(lines)
@@ -408,7 +416,7 @@ def _format_telegram_card(card, elapsed_ms=0):
         valid_numbers = len(targets) in {3, 4} and all(math.isfinite(value) and value > 0 for value in numbers)
     except (TypeError, ValueError, OverflowError):
         valid_numbers = False
-    from target_ladder import overlap_notice, valid_geometry
+    from target_ladder import FOUR_WEIGHTS, valid_geometry
     geometry_valid = valid_numbers and valid_geometry(direction, numbers[0], numbers[1], numbers[2:])
     executable = (
         direction in {"LONG", "SHORT"}
@@ -433,6 +441,16 @@ def _format_telegram_card(card, elapsed_ms=0):
         rr = card.get("weighted_net_rr")
     if rr is None:
         rr = card.get("rr")
+    order = target_display_order(direction, targets)
+    shown = [targets[level - 1] for level in order]
+    details = []
+    if len(shown) == 4:
+        weights = card.get("partial_exit_weights") or FOUR_WEIGHTS
+        shares = " / ".join(f"%{weights.get(f'tp{level}', FOUR_WEIGHTS[f'tp{level}']) * 100:.0f}"
+                            for level in order)
+        break_even_label = order.index(3) + 1
+        suffix = "de" if break_even_label in {1, 2} else "te"
+        details.append(f"Paylar: {shares} · Stop TP{break_even_label}'{suffix} girişe")
     lines = [
         "━━━━━━━━━━━━━━━━━━━━",
         f"ATLAS | {symbol} — {direction}",
@@ -441,13 +459,11 @@ def _format_telegram_card(card, elapsed_ms=0):
         "━━━━━━━━━━━━━━━━━━━━",
         f"Giriş ({entry_type}): {_format_price(card.get('entry'), grouping=False)}",
         f"SL: {_format_price(card.get('stop_loss'), grouping=False)}",
-        f"TP1: {_format_price(targets[0], grouping=False)}",
-        f"TP2: {_format_price(targets[1], grouping=False)}",
-        f"TP3: {_format_price(targets[2], grouping=False)}",
-        *([f"TP4: {_format_price(targets[3], grouping=False)}", "Paylar: %20 / %40 / %24 / %16 · Stop TP3'te girişe"]
-          if len(targets) == 4 else []),
-        *([notice] if (notice := overlap_notice(numbers[2:])) else []),
+        *(f"TP{i}: {_format_price(price, grouping=False)}" for i, price in enumerate(shown, 1)),
+        *details,
+        *([notice] if (notice := displayed_overlap(shown)) else []),
         f"Net RR: {_format_rr(rr) if rr is not None else 'Hesaplanmadı'}",
+        "Maliyet: plan tahmini, Gate hesap kaydı değil.",
         "Durum: LIMIT giriş bekleniyor." if entry_type == "LIMIT"
         else "Durum: MARKET planı hazır; borsaya emir gönderilmedi.",
         "━━━━━━━━━━━━━━━━━━━━",
@@ -555,6 +571,8 @@ class TelegramCommandService:
         self.runtime = runtime
         self.token = str(token or "").strip()
         self.chat_id = str(chat_id or "").strip()
+        from gate_account_read import private_chat_id
+        self._gate_private_chat_id = private_chat_id(self.chat_id)
         self.logger = logger or LOGGER
         self.stop_flag = threading.Event()
         self._thread = None
@@ -805,8 +823,17 @@ class TelegramCommandService:
             chat_id, sender_id, is_bot, bool(message.get("text"))
         )
 
-        # Chat ID validation
-        if chat_id != self.chat_id:
+        raw_command = str(message.get("text") or "").strip()
+        head, _, suffix = raw_command.partition("@")
+        gate_command = head.lower() == GATE_ACCOUNT_COMMAND and (
+            not suffix or bool(self._bot_username and suffix.lower() == self._bot_username)
+        )
+        if gate_command and (not update.get("message") or chat.get("type") != "private"
+                             or not self._gate_private_chat_id or chat_id != self._gate_private_chat_id
+                             or str(sender_id) != chat_id):
+            return
+        # Only the account command can enter from the dedicated private chat.
+        if chat_id != self.chat_id and not gate_command:
             self.logger.warning(
                 "Telegram message ignored: configured group chat ID does not match "
                 "(configured=%s received=%s)",
@@ -827,7 +854,13 @@ class TelegramCommandService:
             self.logger.info("Ignoring stale Telegram update (age=%ss)", now_ts - message_ts)
             return
 
-        raw_command = str(message.get("text") or "").strip()
+        if gate_command:
+            try:
+                self._command_queue.put_nowait((raw_command, "gercekislemler", chat_id))
+            except queue.Full:
+                self.logger.warning("Private Gate account command queue full")
+            return
+
         if not raw_command:
             return
 
@@ -848,19 +881,22 @@ class TelegramCommandService:
             self.logger.warning("Telegram command queue full; rejecting command: %s", command[:80])
             self._queue_overflow.set()
 
-    def _send_command_reply(self, message: str) -> bool:
+    def _send_command_reply(self, message: str, *, private_recipient=None) -> bool:
+        if private_recipient is not None and (
+            not self._gate_private_chat_id or private_recipient != self._gate_private_chat_id
+        ):
+            return False
         # requests.Session is not thread-safe. Background analyses may finish
         # concurrently, so serialize access to the dedicated reply session.
         with self._reply_lock:
             for part in split_message(message):
                 for attempt in range(2):
                     try:
-                        self._api(
-                            "sendMessage",
-                            {"chat_id": self.chat_id, "text": part, "disable_web_page_preview": True},
-                            timeout=10,
-                            session=self._reply_session,
-                        )
+                        payload = {"chat_id": private_recipient or self.chat_id, "text": part,
+                                   "disable_web_page_preview": True}
+                        if private_recipient is not None:
+                            payload["protect_content"] = True
+                        self._api("sendMessage", payload, timeout=10, session=self._reply_session)
                         break
                     except TelegramDeliveryError as exc:
                         self.logger.warning("Telegram command delivery | state=%s retry_after=%s", exc.state, exc.retry_after)
@@ -950,10 +986,17 @@ class TelegramCommandService:
     def _command_worker_loop(self) -> None:
         while not self.stop_flag.is_set():
             try:
-                raw_command, command_label = self._command_queue.get(timeout=0.5)
+                queued = self._command_queue.get(timeout=0.5)
             except queue.Empty:
                 continue
             try:
+                if len(queued) == 3:
+                    _, _, private_recipient = queued
+                    if private_recipient and private_recipient == self._gate_private_chat_id:
+                        from gate_account_read import render_account
+                        self._send_command_reply(render_account(), private_recipient=private_recipient)
+                    continue
+                raw_command, command_label = queued
                 self.logger.info("Telegram command execution started: %s", command_label[:80])
                 if self._dispatch_background_analysis(raw_command, command_label):
                     self.logger.info(
@@ -1287,7 +1330,8 @@ class TelegramCommandService:
             strategy=item.strategy_name, decision_action="EXECUTE", entry_type=item.entry_type,
             entry=item.entry_price, stop_loss=item.stop_loss, tp_levels=[item.tp1,item.tp2,item.tp3] + ([item.tp4] if getattr(item, "tp4", None) is not None else []),
             killzone=getattr(item, "killzone", None), confidence=item.confidence,
-            net_rr=item.net_rr_after_costs))
+            net_rr=item.net_rr_after_costs,
+            partial_exit_weights=(getattr(item, "execution_costs", None) or {}).get("partial_exit_weights")))
 
     def handle_history(self) -> str:
         """Show recent completed and invalidated signal records."""
@@ -1429,7 +1473,7 @@ class TelegramCommandService:
                 f"Strateji: {_format_strategy_name(item.strategy_name)} | Emir: {entry_type}",
                 f"Giriş: {_format_price(item.entry_price)} | SL: {_format_price(item.stop_loss)}",
                 format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3,
-                                   tp4=getattr(item, "tp4", None)).split("\n", 1)[1],
+                                   tp4=getattr(item, "tp4", None), direction=item.direction).split("\n", 1)[1],
                 f"Net RR: {_format_rr(item.net_rr_after_costs)}",
             ])
             if entry_type == "MARKET":
@@ -1581,7 +1625,7 @@ class TelegramCommandService:
         for index, item in enumerate(best, 1):
             lines.append(f"{index}. {item.symbol.replace(':USDT','')} | {item.direction} | "
                          f"{_format_strategy_name(item.strategy_name)} | {_format_rr(item.net_rr_after_costs)}")
-            lines.append(format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3, tp4=getattr(item, "tp4", None)))
+            lines.append(format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3, tp4=getattr(item, "tp4", None), direction=item.direction))
             if count == 20 and item.entry_type == "MARKET":
                 lines.append("MARKET · Güncel giriş kontrolü için /setup " + item.symbol.split("/")[0])
             if getattr(item, "killzone", None):
@@ -1648,7 +1692,7 @@ class TelegramCommandService:
         status = pool.follow_best_reply(self.chat_id, displayed, requested_at).get(symbol)
         if status is None:
             return f"{preference}\nHavuzdaki setup değişti veya süresi doldu. Güncel plan için /ekle {base}"
-        levels = format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3, tp4=getattr(item, "tp4", None))
+        levels = format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3, tp4=getattr(item, "tp4", None), direction=item.direction)
         return f"{preference}\n{item.direction} · {item.entry_type}\n{levels}\n{self._setup_tracking_message(item, status)}"
 
     def handle_islemler(self) -> str:
@@ -1823,10 +1867,8 @@ class TelegramCommandService:
                     f"Strateji: {_format_strategy_name(item.strategy_name)} | Emir: {entry_type}",
                     f"Giriş: {_format_price(item.entry_price)}",
                     f"Stop Loss: {_format_price(item.stop_loss)}",
-                    f"TP1: {_format_price(item.tp1)}",
-                    f"TP2: {_format_price(item.tp2)}",
-                    f"TP3: {_format_price(item.tp3)}",
-                    *([f"TP4: {_format_price(item.tp4)}"] if getattr(item, "tp4", None) is not None else []),
+                    *(f"TP{label}: {_format_price(price)}" for label, _, price in displayed_targets(vars(item))
+                      if price is not None),
                     f"RR (ağırlıklı): {_format_rr(getattr(item, 'risk_reward', None))}",
                     f"Net RR: {_format_rr(item.net_rr_after_costs)} | Durum: {item.status}",
                     "",
@@ -1834,16 +1876,15 @@ class TelegramCommandService:
         if active:
             lines.extend(["", f"KABUL EDİLMİŞ / AKTİF ({len(active)})"])
             for item in active:
-                progress = f"TP{item.current_tp} ALINDI" if item.current_tp else "Hedef bekleniyor"
+                progress = (f"TP{displayed_target_number(vars(item), item.current_tp)} ALINDI"
+                            if item.current_tp else "Hedef bekleniyor")
                 lines.extend([
                     f"{str(item.symbol).replace(':USDT', '')} | {item.direction}",
                     f"Strateji: {_format_strategy_name(item.strategy_name)} | Durum: {item.status}",
                     f"Giriş: {_format_price(item.entry_filled_price or item.entry_price)}",
                     f"Koruma Stop Loss: {_format_price(item.trailing_stop or item.stop_loss)}",
-                    f"TP1: {_format_price(item.tp1)}",
-                    f"TP2: {_format_price(item.tp2)}",
-                    f"TP3: {_format_price(item.tp3)}",
-                    *([f"TP4: {_format_price(item.tp4)}"] if getattr(item, "tp4", None) is not None else []),
+                    *(f"TP{label}: {_format_price(price)}" for label, _, price in displayed_targets(vars(item))
+                      if price is not None),
                     f"Net RR: {_format_rr(getattr(item, 'net_rr_after_costs', None))}",
                     f"İlerleme: {progress}",
                     "",
