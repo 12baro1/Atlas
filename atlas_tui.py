@@ -794,6 +794,8 @@ class AtlasTUIApp(App):
                 lines.append(f"Maliyet sonrası ağırlıklı net RR: {selected.get('estimated_net_rr')} — gerçek fill/slippage garantisi değildir.")
             for reason in selected.get("reasons") or []:
                 lines.append(f"• {reason}")
+        from strategies.smc.liquidity_diagnostics import format_liquidity_diagnostics
+        lines.extend(format_liquidity_diagnostics(result.get("smc_liquidity_diagnostics")))
         _add_data_usage_section(lines, report)
         active_setup = result.get("active_setup")
         if isinstance(active_setup, dict) and active_setup.get("restored"):

@@ -15,7 +15,9 @@ from collections import defaultdict, deque
 from strategy_catalog import TRADE_STRATEGY_IDS, LIVE_SETUP_STRATEGY_IDS, SPECIALIST_IDS
 from typing import Any, Dict, Optional
 from config import Config
-from data_engine import exchange, get_correlation_universe, get_market_data, get_smt_universe
+from data_engine import (
+    critical_setup_candle_issues, exchange, get_correlation_universe, get_market_data, get_smt_universe,
+)
 from engine import AtlasEngine
 from strategy_outcome_journal import StrategyOutcomeJournal
 from manual_trade_service import ManualTradeService
@@ -865,6 +867,19 @@ class AtlasRuntime:
             with lock:
                 data = get_market_data(symbol, force_refresh=force_refresh, use_websocket=bool(use_websocket and not from_scan),
                                        build_evidence=False)
+                candle_issues = critical_setup_candle_issues(data)
+                if candle_issues:
+                    self._inc("skipped")
+                    detail = ", ".join(f"{tf}: {reason}" for tf, reason in candle_issues.items())
+                    self._log(f"WAIT {symbol}: incomplete_critical_candles ({detail})")
+                    # A feed failure is not evidence of a broken SMC setup.
+                    # Never stage a new setup or invalidate tracking on this evidence.
+                    return {
+                        "ok": False,
+                        "symbol": symbol,
+                        "error": f"incomplete_critical_candles ({detail})",
+                        "candle_issues": candle_issues,
+                    }
                 # Never base live SMC confirmation on a still-forming 15m candle.
                 # Backtests use historical candles and do not pass through this live-runtime filter.
                 from timing import closed_htf_candles
@@ -982,6 +997,13 @@ class AtlasRuntime:
                     if invalidate:
                         for strategy in evidence["broken"]:
                             invalidate(symbol=symbol, strategy_id=strategy, reason="STRATEGY_STRUCTURE_BROKEN", evidence=evidence)
+
+            # Display only: keep it out of setup, pool, tracking and scan payloads.
+            if not from_scan and track_signal and selected:
+                from strategies.smc.liquidity_diagnostics import liquidity_diagnostics
+                info = liquidity_diagnostics(data.get("4h") or data.get("4H"), closed_15m, selected)
+                if info is not None:
+                    result = {**result, "smc_liquidity_diagnostics": info}
 
             self._inc("success")
             if from_scan:

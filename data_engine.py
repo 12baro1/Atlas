@@ -92,6 +92,19 @@ def _candle_failure(candles):
     return getattr(candles, "reason", None) or (None if candles else "EMPTY_OHLCV_RESPONSE")
 
 
+def critical_setup_candle_issues(data):
+    """Surface faults on the actual 4H/15m series, not prior fetch health."""
+    issues = {}
+    for timeframe in ("4h", "15m"):
+        candles = data.get(timeframe, data.get(timeframe.upper()))
+        reason = getattr(candles, "reason", None)
+        # A newly listed market may have fewer rows than requested but
+        # still be continuous and fresh; preserve the engine's warm-up rules.
+        if reason and reason != "SHORT_OHLCV_HISTORY":
+            issues[timeframe] = reason
+    return issues
+
+
 def _fetch_failure(exc):
     code = getattr(getattr(exc, "response", None), "status_code", None)
     return f"FETCH_ERROR:HTTP_{code}" if isinstance(code, int) else "FETCH_ERROR:" + type(exc).__name__

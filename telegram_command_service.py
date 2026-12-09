@@ -1172,6 +1172,18 @@ class TelegramCommandService:
         )
         if not outcome.get("ok"):
             reason = str(outcome.get("error") or "")
+            candle_issues = outcome.get("candle_issues")
+            if candle_issues:
+                descriptions = {
+                    "GAPPED_OHLCV_HISTORY": "Mum serisinde boşluk var",
+                    "LATEST_CLOSED_OHLCV_MISSING": "Son kapanmış mum eksik",
+                    "INVALID_OHLCV_ROWS": "Geçersiz mum verisi",
+                }
+                details = "\n".join(
+                    f"{tf}: {descriptions.get(issue, 'Mum verisi doğrulanamadı')}"
+                    for tf, issue in candle_issues.items()
+                )
+                return f"ATLAS | {symbol.upper()}\nKarar: BEKLE\n{details}"
             if reason.startswith("MARKET_"):
                 detail = {
                     "MARKET_STOP_ALREADY_HIT": "Stop seviyesi daha önce görüldü.",
@@ -1199,6 +1211,10 @@ class TelegramCommandService:
             card["strategy"] = analysis.get("strategy") or "SMC"
 
         message = _format_telegram_card(card, outcome.get("elapsed_ms", 0))
+        from strategies.smc.liquidity_diagnostics import format_liquidity_diagnostics
+        levels = format_liquidity_diagnostics(raw_result.get("smc_liquidity_diagnostics"))
+        if levels:
+            message += "\n\n" + "\n".join(levels)
         if "cycle_result" in outcome:
             row = outcome["cycle_result"]
             if row.get("setup") and card.get("decision_action") not in {"EXECUTE","EXECUTE_WITH_CAUTION"}:

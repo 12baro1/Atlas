@@ -115,6 +115,21 @@ def _tp1_touched_on_signal_candle(direction, candle, tp1):
     return extreme >= target if direction == "LONG" else extreme <= target
 
 
+def _h4_structure_with_confirmed_age(structure, closed_bars):
+    """Give SMC the age since the CHoCH could first be known from closed bars."""
+    decorated = []
+    last = len(closed_bars) - 1
+    for event in structure:
+        if isinstance(event, dict) and event.get("choch") is True:
+            pivot_confirmation = event.get("confirmation_index")
+            close_break = event.get("break_index")
+            if all(type(index) is int and 0 <= index <= last
+                   for index in (pivot_confirmation, close_break)):
+                event = {**event, "age_bars": last - max(pivot_confirmation, close_break)}
+        decorated.append(event)
+    return decorated
+
+
 class AtlasEngine:
     """Atlas'ın tüm analiz motorlarını yöneten ana sınıf."""
 
@@ -514,7 +529,9 @@ class AtlasEngine:
                 "entry": execution_state.get("entry") or {},
                 "setup_quality": execution_state.get("setup_quality") or {},
                 # SMC-only mandatory confluence inputs; other strategies do not consume these.
-                "smc_h4_structure": tf_analysis.get("h4", {}).get("structure", []),
+                "smc_h4_structure": _h4_structure_with_confirmed_age(
+                    tf_analysis.get("h4", {}).get("structure", []), h4,
+                ),
                 "smc_orderblocks": structure_state.get("orderblocks", []),
                 "smc_fvg": structure_state.get("fvg", []),
                 "smc_ote": context_state.get("ote", {}),
