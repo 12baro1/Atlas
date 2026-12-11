@@ -425,6 +425,26 @@ class PoolStore:
                              (now, chat, symbol))
             return True
 
+    def close_tracked(self, chat, symbol):
+        """Close one active plan in this chat without changing subscriptions."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                "SELECT revision,payload FROM chat_plans WHERE chat=? AND symbol=? AND state='ACTIVE' LIMIT 2",
+                (chat, symbol),
+            ).fetchall()
+            if not rows:
+                return "NOT_ACTIVE", None
+            if len(rows) != 1:
+                return "MULTIPLE", None
+            revision, payload = rows[0]
+            plan = telegram_tracking.close_remaining_at_verified_mark(json.loads(payload), int(time.time() * 1000))
+            if plan is None:
+                return "NO_FRESH_MARK", None
+            conn.execute("UPDATE chat_plans SET state='CLOSED',payload=? WHERE chat=? AND symbol=? AND revision=?",
+                         (json.dumps(plan, allow_nan=False), chat, symbol, revision))
+            return "CLOSED", plan
+
+
     def tracked(self, chat):
         return list(self.iter_tracked(chat))
 

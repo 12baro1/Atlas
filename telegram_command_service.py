@@ -108,6 +108,8 @@ def _trade_progress(plan):
     parts = [", ".join(targets) + " alındı"] if targets else []
     if plan.get("status") == "SL":
         parts.append("Stop")
+    elif plan.get("status") == "MANUAL_CLOSE":
+        parts.append("Elle kapatıldı")
     return " · ".join(parts)
 
 
@@ -571,8 +573,11 @@ class TelegramCommandService:
         self.runtime = runtime
         self.token = str(token or "").strip()
         self.chat_id = str(chat_id or "").strip()
+        from config import _env_or_rc
         from gate_account_read import private_chat_id
         self._gate_private_chat_id = private_chat_id(self.chat_id)
+        owner = _env_or_rc("ATLAS_TELEGRAM_OWNER_ID", "") or self._gate_private_chat_id
+        self._tracking_owner_id = owner if re.fullmatch(r"[1-9][0-9]{0,18}", owner) else ""
         self.logger = logger or LOGGER
         self.stop_flag = threading.Event()
         self._thread = None
@@ -873,9 +878,15 @@ class TelegramCommandService:
             self.logger.debug("Telegram text ignored: unrecognized command")
             return
 
+        is_manual_close = raw_command.startswith("/") and command.split()[0].lower() == "kapat"
+        if is_manual_close:
+            owner = chat_id if chat.get("type") == "private" else self._tracking_owner_id
+            if not update.get("message") or not owner or str(sender_id) != owner:
+                return
         self.logger.info("Telegram command queued: %s (chat_id=%s)", command[:80], chat_id)
         try:
-            self._command_queue.put_nowait((raw_command, command))
+            queued = (raw_command, command, None, message_ts + 30) if is_manual_close else (raw_command, command)
+            self._command_queue.put_nowait(queued)
             # Keep the group clean: send only the final command result.
         except queue.Full:
             self.logger.warning("Telegram command queue full; rejecting command: %s", command[:80])
@@ -995,6 +1006,13 @@ class TelegramCommandService:
                     if private_recipient and private_recipient == self._gate_private_chat_id:
                         from gate_account_read import render_account
                         self._send_command_reply(render_account(), private_recipient=private_recipient)
+                    continue
+                if len(queued) == 4:
+                    raw_command, _, _, deadline = queued
+                    if time.time() <= deadline:
+                        self._command_and_reply(raw_command)
+                    else:
+                        self._send_command_reply("Kapatma komutunun süresi geçti. Takip bu komutla kapatılmadı.")
                     continue
                 raw_command, command_label = queued
                 self.logger.info("Telegram command execution started: %s", command_label[:80])
@@ -1678,6 +1696,25 @@ class TelegramCommandService:
             return "Yeni setup takibe alınmadı. Önceki giriş takip ediliyor."
         return "Bu setup için /islemler listesinde güncel takip yok."
 
+    def handle_close_tracked(self, raw):
+        from telegram_tracking import tracked_cost_summary
+
+        ticker = re.fullmatch(r"([\w]{1,40}?)(?:/USDT(?::USDT)?|_USDT|USDT)?", raw.strip().upper())
+        if not ticker:
+            return "Kullanım: /kapat ERA"
+        base = ticker[1]
+        status, plan = get_opportunity_pool().tracking.close_tracked(self.chat_id, f"{base}/USDT:USDT")
+        if status == "NOT_ACTIVE":
+            return f"{base} için bu sohbette giriş teyitli açık takip yok."
+        if status == "MULTIPLE":
+            return f"{base} için birden fazla açık takip var. Hiçbiri kapatılmadı."
+        if status == "NO_FRESH_MARK":
+            return f"{base} için son 60 saniyede doğrulanmış fiyat yok. Takip açık kaldı."
+        return (f"{base} · Atlas takibi kapatıldı. Gate’e emir gönderilmedi.\n"
+                f"Kalan %{plan['manual_exit_fraction'] * 100:.1f} · "
+                f"Kapanış referansı: {_format_price(plan['manual_exit_price'])}\n"
+                f"{tracked_cost_summary(plan)}")
+
     def handle_remove_symbol(self, raw):
         return self._set_symbol_tracking(raw, enabled=False)
 
@@ -1713,7 +1750,7 @@ class TelegramCommandService:
 
     def handle_islemler(self) -> str:
         from telegram_tracking import (CandleSimulation, LIMIT_ENTRY_GAP_UNVERIFIED,
-                                       QUICK_VERIFICATION_ATTEMPTS, entry_confirmed)
+                                       QUICK_VERIFICATION_ATTEMPTS, entry_confirmed, tracked_cost_summary)
 
         rows = get_opportunity_pool().tracking.iter_tracked(self.chat_id)
         tz = ZoneInfo("Europe/Istanbul")
@@ -1809,8 +1846,11 @@ class TelegramCommandService:
                 if state == "WAITING" and plan.get("history_checked_at"):
                     checked = datetime.fromtimestamp(plan["history_checked_at"] / 1000, tz)
                     card.append(f"Son takip kontrolü {checked:%d.%m %H:%M} TSİ")
-                if state == "CLOSED" and (note := _post_exit_note(plan)):
-                    card.append(note)
+                if state == "CLOSED":
+                    if costs := tracked_cost_summary(plan):
+                        card.append(costs)
+                    if note := _post_exit_note(plan):
+                        card.append(note)
                 if state == "AMBIGUOUS":
                     card.append(
                         "Giriş henüz teyit edilmedi; SL/TP sonucu yazılmadı."

@@ -920,3 +920,19 @@ def test_killzone_card_shows_limit_invalidation_direction_and_exact_level():
         line = _killzone_card_lines(context, direction)[-1]
         assert "0.015234" in line and side in line
     assert all("iptal" not in line for line in _killzone_card_lines({"model": "Legacy"}, "LONG"))
+
+
+def test_islemler_separates_modeled_cost_from_gate_cost(monkeypatch):
+    import time
+    from types import SimpleNamespace
+    import telegram_command_service as telegram
+
+    row = dict(direction="SHORT", status="SL", entry=1.00, stop_loss=1.01,
+               realized_r=-1.07, gross_realized_r=-1, execution_cost_rr=.07,
+               fee_rr=.05, spread_slippage_rr=.02, resolved_at=int(time.time() * 1000))
+    tracking = SimpleNamespace(iter_tracked=lambda _: [("ERA/USDT:USDT", 1, "CLOSED", row)])
+    monkeypatch.setattr(telegram, "get_opportunity_pool", lambda: SimpleNamespace(tracking=tracking))
+    report = TelegramCommandService(None, "offline", "chat").handle_islemler()
+    assert "Tahmini sinyal neti: -1.07R · Brüt: -1.00R" in report
+    assert "komisyon 0.050R + spread/kayma 0.020R" in report
+    assert "Gate komisyonu ve fonlama bu sinyal kaydında doğrulanmadı." in report
