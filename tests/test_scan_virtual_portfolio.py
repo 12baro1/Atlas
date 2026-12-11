@@ -478,8 +478,11 @@ def test_menu_group_dispatch_arguments_and_service_failure(cmd, monkeypatch):
     raw = f"/{cmd.name}@atlas" + (f" {arg}" if cmd.takes_parameter else "")
     import time
     update = dict(message=dict(chat={"id":bot.chat_id},text=raw,date=int(time.time())))
+    if cmd.name == "kapat":
+        bot._tracking_owner_id = "123"
+        update["message"]["from"] = {"id": 123}
     bot._handle_update(update)
-    queued,_ = bot._command_queue.get_nowait()
+    queued, *_ = bot._command_queue.get_nowait()
     assert bot.execute_command(queued)=="sonuç"
     if cmd.takes_parameter:
         handler.assert_called_once_with(arg)

@@ -1370,7 +1370,7 @@ class TradeJournal:
     def _finalize_signal_outcome(self, outcome):
         """TP/sl ile kapanmış sinyali kalıcı duruma geçirir."""
         # Never charge execution costs twice if a terminal outcome is finalized again.
-        finalized = outcome.get("status") in {"SL", "TP1", "TP2", "TP3", "TP4"} and outcome.get("gross_realized_r") is not None
+        finalized = outcome.get("status") in {"SL", "TP1", "TP2", "TP3", "TP4", "MANUAL_CLOSE"} and outcome.get("gross_realized_r") is not None
         gross_realized = float((outcome.get("gross_realized_r") if finalized else outcome.get("realized_r")) or 0.0)
         entry = self._num(outcome.get("entry"))
         stop_loss = self._num(outcome.get("stop_loss"))
@@ -1401,7 +1401,10 @@ class TradeJournal:
             targets = target_prices(outcome)
             reached_levels = list(outcome.get("tps_hit") or [])
             hit_sl = bool(outcome.get("hit_sl"))
-            if hit_sl:
+            if outcome.get("exit_reason") == "MANUAL_CLOSE":
+                exit_reason = "MANUAL_CLOSE"
+                exit_price = self._num(outcome.get("manual_exit_price"))
+            elif hit_sl:
                 exit_reason = "TRAILING_STOP" if reached_levels else "STOP"
                 exit_price = self._num(outcome.get("trailing_stop"), stop_loss)
             else:
@@ -1415,7 +1418,7 @@ class TradeJournal:
                 exit_reason=exit_reason,
                 targets=targets,
                 reached_levels=reached_levels,
-                tp_weights=execution_costs.get("partial_exit_weights") or {},
+                tp_weights={f"tp{i}": weight for i, weight in enumerate(self._norm_partial_weights(outcome), 1)},
                 partial_exits=True,
                 maker_fee_rate=execution_costs.get("maker_fee_rate", 0.0002),
                 taker_fee_rate=execution_costs.get("taker_fee_rate", 0.0005),
@@ -1446,7 +1449,10 @@ class TradeJournal:
     def _set_terminal_signal_status(outcome):
         """Apply the recorded exit classification and report whether it is terminal."""
         realized = outcome["realized_r"]
-        if outcome.get("hit_sl") and not outcome.get("tps_hit"):
+        if outcome.get("exit_reason") == "MANUAL_CLOSE":
+            outcome["status"] = "MANUAL_CLOSE"
+            outcome["final_result"] = "WIN" if realized > 0 else "LOSS" if realized < 0 else "BREAKEVEN"
+        elif outcome.get("hit_sl") and not outcome.get("tps_hit"):
             outcome["status"] = "SL"
             outcome["final_result"] = "LOSS"
         elif outcome.get("hit_sl") and outcome.get("tps_hit"):
@@ -2131,7 +2137,13 @@ class TradeJournal:
         """Normalize partial-close weights over TP levels present in this signal."""
         from target_ladder import FOUR_WEIGHTS
         count = 4 if outcome.get("tp4") is not None else 3
-        raw = outcome.get("partial_weights") or (FOUR_WEIGHTS if count == 4 else None)
+        raw = outcome.get("partial_weights")
+        if not raw:
+            payload = outcome.get("payload") or {}
+            costs = payload.get("execution_costs") if isinstance(payload, dict) else None
+            if isinstance(costs, dict) and costs.get("model") == "per_fill_maker_taker_with_market_friction":
+                raw = costs.get("partial_exit_weights")
+        raw = raw or (FOUR_WEIGHTS if count == 4 else None)
         if isinstance(raw, dict):
             supplied = [raw.get(f"tp{i}", 1.0) for i in range(1, count + 1)]
         elif isinstance(raw, (list, tuple)):

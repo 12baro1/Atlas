@@ -1100,3 +1100,38 @@ def test_short_stop_r_cost_is_not_charged_twice(tmp_path):
     second = journal._finalize_signal_outcome(first)
     assert second["realized_r"] == first["realized_r"]
     assert second["gross_realized_r"] == -1.0
+
+
+def test_cost_and_gross_share_the_saved_four_target_fill_quantities():
+    from telegram_tracking import CandleSimulation, tracked_cost_summary
+
+    plan = dict(entry=.04814, stop_loss=.04883, direction="SHORT", trailing_stop=.04814,
+                tp1=.04746, tp2=.04753, tp3=.04659, tp4=.03843,
+                tps_hit=[1, 2, 3], hit_sl=True, partial_weights=[.40, .20, .24, .16],
+                payload={"execution_costs": {
+                    "model": "per_fill_maker_taker_with_market_friction", "entry_type": "LIMIT",
+                    "partial_exit_weights": {"tp1": .20, "tp2": .40, "tp3": .24, "tp4": .16},
+                }})
+    risk = plan["stop_loss"] - plan["entry"]
+    target_notional = .40 * plan["tp1"] + .20 * plan["tp2"] + .24 * plan["tp3"]
+    stop_notional = .16 * plan["entry"]
+    plan["realized_r"] = (.84 * plan["entry"] - target_notional) / risk
+    gross = plan["realized_r"]
+    expected_fee = ((plan["entry"] + target_notional) * .0002 + stop_notional * .0005) / risk
+    expected_friction = stop_notional * (.0002 + .0003) / risk
+    sim = CandleSimulation()
+    sim._finalize_signal_outcome(plan)
+    assert plan["fee_rr"] == round(expected_fee, 4)
+    assert plan["spread_slippage_rr"] == round(expected_friction, 4)
+    assert plan["realized_r"] == round(gross - expected_fee - expected_friction, 4)
+    assert "Gate komisyonu ve fonlama bu sinyal kaydında doğrulanmadı." in tracked_cost_summary(plan)
+
+
+def test_cost_fallback_uses_model_allocations_when_tracking_lacks_weights():
+    from telegram_tracking import CandleSimulation
+
+    plan = dict(tp1=101, tp2=102, tp3=103, payload={"execution_costs": {
+        "model": "per_fill_maker_taker_with_market_friction",
+        "partial_exit_weights": {"tp1": .6, "tp2": .3, "tp3": .1},
+    }})
+    assert CandleSimulation()._norm_partial_weights(plan) == pytest.approx([.6, .3, .1])

@@ -133,6 +133,7 @@ Komutlar **sadece slash (`/`) formatında** çalışır:
 - `/analiz BTC` — Belirtilen coin analizi
 - `/20tara` `/30tara` `/50tara` `/100tara` — N piyasa tara
 - `/tumtara` — Tüm desteklenen USDT perpetual piyasaları tara
+- `/kapat ERA` — Açık Atlas takibinde alınmış TP’leri korur, kalan miktarı son 60 saniyede Atlas’ın doğruladığı fiyattan kapatır. Fiyat doğrulanamazsa takip açık kalır. Gate’e emir göndermez; komisyon ve spread/kayma sinyal tahminidir. Grup kullanımı için `ATLAS_TELEGRAM_OWNER_ID` (veya zaten tanımlı `ATLAS_GATE_READ_CHAT_ID`) Telegram kullanıcı ID’si olmalı.
 - `/kaldir ARB`, `/kaldır ARB`, `/çıkart ARB` veya `/cikart ARB` — Bu sohbetin ARB takibini durdurur ve sembolü `/islemler` listesinden çıkarır.
 - `/ekle ARB` — Yeni bir geçerli plan geldiğinde bu sohbette ARB takibini başlatır.
 - `/eniyi5` — Arka plan havuzundan en iyi 5 setup (yeni tarama **başlatmaz**)

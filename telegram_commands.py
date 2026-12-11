@@ -49,6 +49,7 @@ TELEGRAM_COMMANDS = [
     TelegramCommand("havuz", "Havuzdaki doğrulanmış setup listesini göster", "handle_pool", "setup"),
     TelegramCommand("havuzdurum", "Kalıcı setup havuzu durumu", "handle_pool_status", "setup"),
     TelegramCommand("setup", "Belirtilen sembolün havuz setup detayları (örn: /setup BTC)", "handle_setup_symbol", "setup", True, "symbol"),
+    TelegramCommand("kapat", "Yalnız Atlas takibindeki kalan miktarı kapat (örn: /kapat ERA)", "handle_close_tracked", "setup", True, "symbol"),
     TelegramCommand("kaldir", "Sembolü bu sohbetin işlem takibinden çıkar (örn: /kaldir BNB)", "handle_remove_symbol", "setup", True, "symbol"),
     TelegramCommand("cikart", "Sembolü bu sohbetin işlem takibinden çıkar (örn: /çıkart ARB)", "handle_remove_symbol", "setup", True, "symbol"),
     TelegramCommand("ekle", "Sembolün takibini aç ve güncel setup varsa ekle", "handle_add_symbol", "setup", True, "symbol"),

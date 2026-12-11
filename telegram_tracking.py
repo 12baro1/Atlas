@@ -421,6 +421,7 @@ def mark_position(plan, price, stamp):
     sign = 1 if plan["direction"] == "LONG" else -1
     plan["open_r"] = sign * (price - plan["entry"]) * remaining / abs(plan["entry"] - plan["stop_loss"])
     plan["mark_time"] = stamp
+    plan["mark_price"] = price
 
 
 def evaluate_live(symbol, state, raw, now, read_trades):
@@ -614,6 +615,73 @@ def entry_confirmed(plan):
     return bool((plan.get("entry_reached") and plan.get("entry_reached_at")) or confirmed_target_levels(plan))
 
 
+MAX_MANUAL_CLOSE_MARK_AGE_MS = 60_000
+
+
+def close_remaining_at_verified_mark(plan, now):
+    """Close only the remaining paper quantity at the last verified price."""
+    from target_ladder import prices
+
+    if plan.get("status") != "PENDING" or not entry_confirmed(plan):
+        return None
+    stamp, verified = plan.get("mark_time"), plan.get("verified_until")
+    if (type(stamp) is not int or type(verified) is not int
+            or verified not in (stamp, stamp + 1) or not 0 <= now - stamp <= MAX_MANUAL_CLOSE_MARK_AGE_MS):
+        return None
+    sim = CandleSimulation()
+    price = sim._num(plan.get("mark_price"))
+    entry, stop = (sim._num(plan.get(key)) for key in ("entry", "stop_loss"))
+    side = plan.get("direction")
+    if (side not in {"LONG", "SHORT"} or not all(
+            value is not None and math.isfinite(value) and value > 0 for value in (price, entry, stop))
+            or entry == stop):
+        return None
+    sign = 1 if side == "LONG" else -1
+    targets = prices(plan)
+    hits = confirmed_target_levels(plan)
+    weights = sim._norm_partial_weights(plan)
+    remaining = max(0.0, 1.0 - sum(weights[i - 1] for i in hits))
+    if remaining <= 1e-9:
+        return None
+    risk = abs(entry - stop)
+    # Reconstruct realized partials from their saved prices and sizes, then
+    # value only the still-open quantity at the confirmed reference.
+    realized = sum(sign * (float(targets[i - 1]) - entry) * weights[i - 1] / risk for i in hits)
+    realized += sign * (price - entry) * remaining / risk
+    closed = dict(plan, exit_reason="MANUAL_CLOSE", manual_exit_price=price,
+                  manual_exit_fraction=remaining, realized_r=realized,
+                  tps_hit=list(hits))
+    sim._finalize_signal_outcome(closed)
+    closed["resolved_at"] = now
+    closed.pop("open_r", None)
+    return closed
+
+
+def tracked_cost_summary(plan):
+    """Show saved estimates only; a tracked signal cannot verify account costs."""
+    def number(key):
+        try:
+            value = float(plan.get(key))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return value if math.isfinite(value) else None
+
+    net = number("realized_r")
+    if net is None:
+        return ""
+    gross = number("gross_realized_r")
+    cost = number("execution_cost_rr")
+    if gross is None or cost is None:
+        return f"Sinyal neti: {net:+.2f}R · Maliyet dökümü kaydedilmemiş"
+    fee, friction = number("fee_rr"), number("spread_slippage_rr")
+    lines = [f"Tahmini sinyal neti: {net:+.2f}R · Brüt: {gross:+.2f}R",
+             f"Tahmini kesinti: {cost:.3f}R"]
+    if fee is not None and friction is not None:
+        label = "sabit ücret varsayımı" if plan.get("cost_model") == "legacy_round_trip" else "komisyon"
+        lines[-1] += f" ({label} {fee:.3f}R + spread/kayma {friction:.3f}R)"
+    return "\n".join(lines) + "\nGate komisyonu ve fonlama bu sinyal kaydında doğrulanmadı."
+
+
 def save(conn, symbol, row, result):
     chat, revision, state, raw = row
     new_state, plan = result
@@ -629,7 +697,7 @@ def save(conn, symbol, row, result):
     if confirmed and not was_confirmed:
         record("ENTRY", "Sinyal takibi: giriş seviyesi görüldü.")
     new_targets = sorted(set(plan.get("tps_hit", [])) - set(old.get("tps_hit", [])))
-    closure = f"\nSinyal kapandı · {plan['realized_r']:+.2f}R" if new_state == "CLOSED" else ""
+    closure = "\nSinyal kapandı\n" + tracked_cost_summary(plan) if new_state == "CLOSED" else ""
     for level in new_targets:
         closing_target = plan["status"] != "SL" and level == new_targets[-1]
         record(f"TP{level}", f"Sinyal takibi: TP{displayed_target_number(plan, level)} alındı." + (closure if closing_target else ""))
