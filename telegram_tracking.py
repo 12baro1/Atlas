@@ -75,7 +75,8 @@ class CandleSimulation(TradeJournal):
 
 
 def event(conn, chat, symbol, revision, kind, message, plan):
-    message += "\n" + tracked_levels(plan)
+    if kind not in {"STOP", "CLOSED"} and not (kind.startswith("TP") and plan.get("status") == kind):
+        message += "\n" + tracked_levels(plan)
     conn.execute("INSERT OR IGNORE INTO chat_events(chat,symbol,revision,event,message) VALUES(?,?,?,?,?)",
                  (chat, symbol, revision, kind, f"{symbol.replace(':USDT', '')} — {message}"))
 
@@ -415,13 +416,14 @@ def recover_missing_bar(history, symbol, start, now, span):
     raise EvidenceMissing(f"{span // MINUTE}m geçmişi eksik, alt mumlar aralığı tamamlamıyor")
 
 
-def mark_position(plan, price, stamp):
+def mark_position(plan, price, stamp, *, source="trade"):
     weights = CandleSimulation()._norm_partial_weights(plan)
     remaining = 1 - sum(weights[i-1] for i in plan.get("tps_hit", []))
     sign = 1 if plan["direction"] == "LONG" else -1
     plan["open_r"] = sign * (price - plan["entry"]) * remaining / abs(plan["entry"] - plan["stop_loss"])
     plan["mark_time"] = stamp
     plan["mark_price"] = price
+    plan["mark_source"] = source
 
 
 def evaluate_live(symbol, state, raw, now, read_trades):
@@ -536,7 +538,7 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
                             resolved_at=stamp + width, invalidating_close=candle.close)
                 return "INVALIDATED", plan
             if plan["entry_reached"]:
-                mark_position(plan, candle.close, stamp + width)
+                mark_position(plan, candle.close, stamp + width, source="closed_candle")
             if recovered or refined or (not history and stamp == last_available):
                 break
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
@@ -625,8 +627,13 @@ def close_remaining_at_verified_mark(plan, now):
     if plan.get("status") != "PENDING" or not entry_confirmed(plan):
         return None
     stamp, verified = plan.get("mark_time"), plan.get("verified_until")
-    if (type(stamp) is not int or type(verified) is not int
-            or verified not in (stamp, stamp + 1) or not 0 <= now - stamp <= MAX_MANUAL_CLOSE_MARK_AGE_MS):
+    if type(stamp) is not int or not 0 <= now - stamp <= MAX_MANUAL_CLOSE_MARK_AGE_MS:
+        return None
+    source = plan.get("mark_source")
+    trade_mark = type(verified) is int and verified in (stamp, stamp + 1)
+    candle_mark = (source == "closed_candle" and verified is None
+                   and type(plan.get("next_bar_time")) is int and plan["next_bar_time"] == stamp)
+    if not (trade_mark or candle_mark):
         return None
     sim = CandleSimulation()
     price = sim._num(plan.get("mark_price"))
@@ -649,7 +656,7 @@ def close_remaining_at_verified_mark(plan, now):
     realized = sum(sign * (float(targets[i - 1]) - entry) * weights[i - 1] / risk for i in hits)
     realized += sign * (price - entry) * remaining / risk
     closed = dict(plan, exit_reason="MANUAL_CLOSE", manual_exit_price=price,
-                  manual_exit_fraction=remaining, realized_r=realized,
+                  manual_exit_fraction=remaining, manual_exit_mark_source=source or "trade", realized_r=realized,
                   tps_hit=list(hits))
     sim._finalize_signal_outcome(closed)
     closed["resolved_at"] = now
@@ -682,6 +689,25 @@ def tracked_cost_summary(plan):
     return "\n".join(lines) + "\nGate komisyonu ve fonlama bu sinyal kaydında doğrulanmadı."
 
 
+def compact_closure(plan):
+    """Headline gives the outcome, not merely the last price event."""
+    net = float(plan["realized_r"])
+    verdict = "Kârla kapandı" if net > 0 else "Zararla kapandı" if net < 0 else "Başa baş kapandı"
+    hits = sorted(displayed_target_number(plan, i) for i in confirmed_target_levels(plan))
+    reasons = [", ".join(f"TP{i}" for i in hits) + " alındı"] if hits else []
+    if plan.get("status") == "SL":
+        if plan.get("trailing_stop") == plan.get("entry"):
+            reasons.append("kalanı girişte kapandı" if hits else "girişte stop")
+        else:
+            reasons.append("kalanı stop oldu" if hits else "stop")
+    cost = plan.get("execution_cost_rr")
+    detail = " · ".join(reasons)
+    if isinstance(cost, (int, float)) and math.isfinite(cost):
+        detail += (" · " if detail else "") + f"Tahmini maliyet {cost:.3f}R"
+    header = f"{verdict} · {net:+.2f}R (Atlas takibi)"
+    return header + ("\n" + detail if detail else "")
+
+
 def save(conn, symbol, row, result):
     chat, revision, state, raw = row
     new_state, plan = result
@@ -697,12 +723,13 @@ def save(conn, symbol, row, result):
     if confirmed and not was_confirmed:
         record("ENTRY", "Sinyal takibi: giriş seviyesi görüldü.")
     new_targets = sorted(set(plan.get("tps_hit", [])) - set(old.get("tps_hit", [])))
-    closure = "\nSinyal kapandı\n" + tracked_cost_summary(plan) if new_state == "CLOSED" else ""
+    closure = compact_closure(plan) if new_state == "CLOSED" else ""
     for level in new_targets:
-        closing_target = plan["status"] != "SL" and level == new_targets[-1]
-        record(f"TP{level}", f"Sinyal takibi: TP{displayed_target_number(plan, level)} alındı." + (closure if closing_target else ""))
+        closing_target = new_state == "CLOSED" and plan["status"] != "SL" and level == new_targets[-1]
+        message = closure if closing_target else f"Sinyal takibi: TP{displayed_target_number(plan, level)} alındı."
+        record(f"TP{level}", message)
     if plan["status"] == "SL":
-        record("STOP", "Sinyal takibi: stop görüldü." + closure)
+        record("STOP", closure)
     if new_state == "INVALIDATED" and plan.get("status") == "ENTRY_REJECTED":
         if plan.get("exit_reason") == "KILLZONE_5M_STRUCTURE_BREAK_LOST":
             closed_at = datetime.fromtimestamp(plan["resolved_at"] / 1000, ZoneInfo("Europe/Istanbul"))

@@ -71,10 +71,59 @@ def test_manual_close_does_not_fabricate_when_evidence_is_missing(tmp_path, offs
 def test_group_close_only_queues_original_owner_command(monkeypatch):
     monkeypatch.setenv("ATLAS_TELEGRAM_OWNER_ID", "123")
     service = telegram.TelegramCommandService(None, "offline", "-100456")
+    replies = []
+    monkeypatch.setattr(service, "_send_command_reply", replies.append)
     now = int(time.time())
     message = dict(text="/kapat ERA", date=now, chat={"id": -100456, "type": "supergroup"})
     service._handle_update({"message": dict(message, **{"from": {"id": 456}})})
     service._handle_update({"edited_message": dict(message, **{"from": {"id": 123}})})
     assert service._command_queue.empty()
+    assert len(replies) == 1 and "yalnızca bot sahibi" in replies[0]
     service._handle_update({"message": dict(message, **{"from": {"id": 123}})})
     assert service._command_queue.get_nowait() == ("/kapat ERA", "kapat ERA", None, now + 30)
+
+
+def test_fresh_closed_candle_can_close_without_live_trade_cursor(tmp_path, monkeypatch):
+    from core.candle import Candle
+    from tracking_history import BAR
+    import pool_store
+
+    stamp = 1_800_000_000_000
+    monkeypatch.setattr(pool_store.time, "time", lambda: (stamp + 2000) / 1000)
+    store = PoolStore(str(tmp_path))
+    symbol = "ERA/USDT:USDT"
+    original = _seed(store, "123", symbol, stamp=stamp - BAR)
+    original.update(opened_at=stamp - 2*BAR, next_bar_time=stamp - BAR)
+    original.pop("verified_until")
+    with store._transaction() as conn:
+        conn.execute("UPDATE chat_plans SET payload=?", (json.dumps(original),))
+    store.advance_tracking(symbol, [Candle(stamp - BAR, .0478, .0479, .0477, .0478, 100)])
+    tracked = store.tracked("123")[0][3]
+    assert tracked["mark_source"] == "closed_candle"
+    assert "verified_until" not in tracked
+    status, plan = store.close_tracked("123", symbol)
+    assert status == "CLOSED"
+    assert plan["manual_exit_mark_source"] == "closed_candle"
+    assert plan["manual_exit_price"] == .0478
+    assert plan["tps_hit"] == [1, 2, 3]
+    store.close()
+
+
+def test_stop_after_take_profit_reports_positive_result():
+    from telegram_tracking import compact_closure
+
+    message = compact_closure(dict(status="SL", tps_hit=[1, 2], realized_r=.46,
+                                   execution_cost_rr=.051, entry=.533, trailing_stop=.533))
+    assert message == ("Kârla kapandı · +0.46R (Atlas takibi)\n"
+                       "TP1, TP2 alındı · kalanı girişte kapandı · Tahmini maliyet 0.051R")
+
+
+def test_missing_group_owner_returns_message_without_closing(monkeypatch):
+    bot = telegram.TelegramCommandService(None, "offline", "-100456")
+    bot._tracking_owner_id = ""
+    replies = []
+    monkeypatch.setattr(bot, "_send_command_reply", replies.append)
+    bot._handle_update({"message": {"text": "/kapat ERA", "date": int(time.time()),
+                                    "chat": {"id": -100456, "type": "supergroup"}, "from": {"id": 123}}})
+    assert bot._command_queue.empty()
+    assert len(replies) == 1 and "kullanıcı ID’si ayarlanmalı" in replies[0]

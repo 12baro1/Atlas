@@ -318,7 +318,8 @@ def test_background_worker_continues_targets_after_tp1_and_restart(tmp_path, mon
         bot._deliver_notifications()
         bot._deliver_notifications()
         messages = [call.args[1]["text"] for call in bot._api.call_args_list]
-        expected = ["TP1 alındı", "TP2 alındı", "TP3 alındı" if finish == "TP3" else "stop görüldü"]
+        expected = ["Sinyal takibi: TP1 alındı", "Sinyal takibi: TP2 alındı",
+                    "TP1, TP2, TP3 alındı" if finish == "TP3" else "kalanı girişte kapandı"]
         for event in expected:
             assert sum(event in message for message in messages) == 1
         assert not pool.tracking.pending_notifications("chat")
@@ -451,7 +452,7 @@ def test_bnb_short_keeps_partial_position_until_verified_stop(tmp_path, monkeypa
         assert closed["trailing_stop"] == closed["entry"]
         messages = [message for _, message in store.pending_notifications("chat")]
         assert any("TP2 alındı" in message for message in messages)
-        assert any("stop görüldü" in message for message in messages)
+        assert any("Kârla kapandı" in message and "kalanı girişte kapandı" in message for message in messages)
         store.follow_analysis("chat", dict(row, observed=row["observed"] + 1))
         assert [(row[1], row[2]) for row in store.tracked("chat")] == [(2, "WAITING"), (1, "CLOSED")]
     finally:
@@ -570,7 +571,7 @@ def test_live_trades_advance_before_bar_closes_and_resume_after_restart(tmp_path
         assert result["trailing_stop"] == result["entry"] and result["resolved_at"] == START+8501
         events = [r[0] for r in store._thread_conn().execute("SELECT event FROM chat_events ORDER BY id")]
         assert events == ["ENTRY", "TP1", "TP2", "STOP"]
-        assert any("stop görüldü.\nSinyal kapandı" in message
+        assert any("kalanı girişte kapandı" in message
                    for _, message in store.pending_notifications("chat"))
     finally:
         store.close()
