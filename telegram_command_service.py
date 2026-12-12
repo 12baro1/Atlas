@@ -881,7 +881,13 @@ class TelegramCommandService:
         is_manual_close = raw_command.startswith("/") and command.split()[0].lower() == "kapat"
         if is_manual_close:
             owner = chat_id if chat.get("type") == "private" else self._tracking_owner_id
-            if not update.get("message") or not owner or str(sender_id) != owner:
+            if not update.get("message"):
+                return
+            if not owner:
+                self._send_command_reply("Kapatma yapılmadı. Grupta /kapat için bot sahibinin Telegram kullanıcı ID’si ayarlanmalı.")
+                return
+            if str(sender_id) != owner:
+                self._send_command_reply("Kapatma yapılmadı. Grupta /kapat komutunu yalnızca bot sahibi kullanabilir.")
                 return
         self.logger.info("Telegram command queued: %s (chat_id=%s)", command[:80], chat_id)
         try:
@@ -1710,9 +1716,10 @@ class TelegramCommandService:
             return f"{base} için birden fazla açık takip var. Hiçbiri kapatılmadı."
         if status == "NO_FRESH_MARK":
             return f"{base} için son 60 saniyede doğrulanmış fiyat yok. Takip açık kaldı."
+        source_label = "son kapalı mum" if plan.get("manual_exit_mark_source") == "closed_candle" else "doğrulanmış işlem"
         return (f"{base} · Atlas takibi kapatıldı. Gate’e emir gönderilmedi.\n"
                 f"Kalan %{plan['manual_exit_fraction'] * 100:.1f} · "
-                f"Kapanış referansı: {_format_price(plan['manual_exit_price'])}\n"
+                f"Kapanış referansı: {_format_price(plan['manual_exit_price'])} ({source_label})\n"
                 f"{tracked_cost_summary(plan)}")
 
     def handle_remove_symbol(self, raw):
