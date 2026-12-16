@@ -94,10 +94,10 @@ def history(cache, start=BEGIN, stop=END, step=DAY):
         return dict(zip(SYMBOLS, pool.map(load, SYMBOLS)))
 
 
-def final_rate(cache, symbol):
-    rows = fetch(cache, symbol, 'fundingRate', END, END+60, DAY)
+def final_rate(cache, symbol, end=END):
+    rows = fetch(cache, symbol, 'fundingRate', end, end+60, DAY)
     if len(rows) != 1 or rows[0]['symbol'] != symbol+'USDT' or not (
-            END*1000 <= rows[0]['fundingTime'] < (END+60)*1000):
+            end*1000 <= rows[0]['fundingTime'] < (end+60)*1000):
         raise ValueError('Son fonlama eksik')
     r = float(rows[0]['fundingRate'])
     if not isfinite(r) or abs(r) >= 1:

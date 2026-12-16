@@ -129,3 +129,52 @@ def test_truncated_funding_page_requeried_in_disjoint_chunks(tmp_path, monkeypat
     monkeypatch.setattr(futures, 'urlopen', read)
     assert futures.fetch(tmp_path, 'BTC', 'fundingRate', 0, 2*DAY, DAY) == [2, 2]
     assert calls[1:] == [(0, DAY*1000-1), (DAY*1000, 2*DAY*1000-1)]
+
+
+def test_forward_waits_without_fetching_or_modifying_export(monkeypatch, tmp_path, capsys):
+    import sys
+    path = tmp_path/'r.json'
+    path.write_text('keep')
+    monkeypatch.setattr(sys, 'argv', ['seyir', '--forward', '--export', str(path)])
+    monkeypatch.setattr(s.time, 'time', lambda: s.FORWARD+DAY+299)
+    monkeypatch.setattr(s, 'experiment', lambda *a: pytest.fail('not a mature window'))
+    assert s.main() == 0
+    assert 'BEKLE' in capsys.readouterr().out
+    assert path.read_text() == 'keep'
+
+
+def test_forward_has_distinct_window_and_rejects_tuning_universe(monkeypatch):
+    assert len(set(s.SYMBOLS+s.EXTRA+s.FRESH+s.COMPLETE)) == 50
+    assert set(s.REPLICA)-set(s.COMPLETE) == {'FET', 'STX'}
+    end = s.FORWARD+DAY
+    seen = []
+    def fake_market(cache, symbol, forward_end):
+        assert forward_end == end
+        seen.append(symbol)
+        return None
+    def fake_replay(sym, data, start, stop):
+        assert (start, stop) == (s.FORWARD, end)
+        return []
+    monkeypatch.setattr(s, 'market', fake_market)
+    monkeypatch.setattr(s, 'replay', fake_replay)
+    out = s.experiment(None, forward_end=end)
+    assert len(seen) == 50 and set(out) == {'forward', 'forward_confirmed'}
+    assert out['forward']['summary']['win'] is None
+
+
+def test_passing_requires_all_gates_and_two_calendar_years():
+    valid = dict(n=60, win=.6, stress=.01, pf=1.2, without_best=.1, years={'a': .1, 'b': .2})
+    assert s.passed(valid)
+    for bad in (dict(n=59), dict(win=.59), dict(stress=0), dict(pf=1.19),
+                dict(without_best=0), dict(years={'a': 1, 'b': 0})):
+        assert not s.passed(dict(valid, **bad))
+
+
+def test_partial_settlement_hours_survive_parse():
+    rates = [dict(symbol='AXSUSDT', fundingTime=i*3600000, fundingRate=.0001)
+             for i in range(24)]
+    raw = [[0, 1, 1, 1, 1, 1, DAY*1000-1]]
+    d = futures.parse('AXS', raw, rates, 0, DAY, DAY, funding_step=3600)
+    assert len(d.rates) == 24
+    with pytest.raises(ValueError):
+        futures.parse('AXS', raw, rates, 0, DAY, DAY)

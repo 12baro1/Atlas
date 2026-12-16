@@ -1,6 +1,7 @@
 """Seyir. Delayed deep retracement experiment on USDT perpetuals."""
 import argparse
 import json
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -14,21 +15,30 @@ from .replay import FEE, FRICTION
 
 EXTRA = tuple('BNB TRX DOT ATOM ETC XLM UNI AAVE'.split())
 FRESH = tuple('NEAR FIL SAND AXS GALA CRV ALGO HBAR RUNE ICP'.split())
+REPLICA = tuple(('1000SHIB ZEC DASH XTZ COMP SNX KSM ZIL IOTA THETA EGLD MANA '
+                 'CHZ LDO APE OP AR FET GRT IMX STX SUSHI 1INCH DYDX').split())
+# Not enough pre-2023 history. Never substitute symbols based on returns.
+EXCLUDED = {'FET', 'STX'}
+COMPLETE = tuple(s for s in REPLICA if s not in EXCLUDED)
 LIFE = 6
 SPLIT = utc('2025-01-01')
+FORWARD = utc('2026-12-17')
 
 
-def market(cache, s):
+def market(cache, s, forward_end=None):
+    end = forward_end or END
     start = BEGIN if s in SYMBOLS else utc('2022-10-01')
+    if forward_end:
+        start = FORWARD-4*DAY  # warm-up only, no overlap in reported trades
 
     def collect(endpoint, days, interval):
         chunk = days*DAY
-        return [row for a in range(start, END, chunk)
-                for row in fetch(cache, s, endpoint, a, min(a+chunk, END), interval)]
+        return [row for a in range(start, end, chunk)
+                for row in fetch(cache, s, endpoint, a, min(a+chunk, end), interval)]
 
     data = parse(s, collect('klines', 240, BAR), collect('fundingRate', 290, DAY),
-                 start, END, BAR, funding_step=3600)
-    data.rates[END] = final_rate(cache, s)
+                 start, end, BAR, funding_step=3600)
+    data.rates[end] = final_rate(cache, s, end)
     return data
 
 
@@ -52,6 +62,22 @@ def plan(bars, window):
     return Plan(window, ref-depth, ref-2*depth, ref-depth/2)
 
 
+def settlement(s, p, time_in, entry, end, price, reason, low, fund):
+    risk = entry-p.stop
+    if risk <= 0 or not all(map(isfinite, (entry, price, low, risk, fund))):
+        raise ValueError('Geçersiz işlem')
+    gross = (price-entry)/risk
+    cost = (entry+price)*(FEE+FRICTION)/risk
+    net = gross-cost-fund/risk
+    adverse = low if reason == 'STOP' else price
+    extreme_cost = (entry+adverse)*(FEE+FRICTION)/risk
+    extreme = (adverse-entry-fund)/risk-extreme_cost
+    return dict(symbol=s, **asdict(p), entry_bar=stamp(time_in), entry=entry,
+                exit_end=end, exit_bar_end=stamp(end), exit=price, reason=reason,
+                gross=gross, cost=cost, funding=fund/risk, net=net,
+                stress=net-cost, extreme=extreme, extreme_cost=extreme_cost)
+
+
 def outcome(s, p, data):
     """No touch fills, same-bar profits or beneficial price improvement."""
     if data.bars[p.window].l >= p.limit:
@@ -71,16 +97,7 @@ def outcome(s, p, data):
             exit_price, reason = b.c, 'TIME'
         else:
             continue
-        risk = p.limit-p.stop
-        gross = (exit_price-p.limit)/risk
-        cost = (p.limit+exit_price)*(FEE+FRICTION)/risk
-        net = gross-cost-fund/risk
-        low = b.l if reason == 'STOP' else exit_price
-        extreme = (low-p.limit-fund-(p.limit+low)*(FEE+FRICTION))/risk
-        return dict(symbol=s, **asdict(p), entry_bar=stamp(p.window), exit_end=t+BAR,
-                    exit_bar_end=stamp(t+BAR), exit=exit_price, reason=reason,
-                    gross=gross, cost=cost, funding=fund/risk, net=net, stress=net-cost,
-                    extreme=extreme)
+        return settlement(s, p, p.window, p.limit, t+BAR, exit_price, reason, b.l, fund)
 
 
 def replay(s, data, start, end):
@@ -181,7 +198,6 @@ def confirmed(s, p, bars, rates):
     if i is None:
         return None
     entry = bars[i].o
-    risk = entry-p.stop
     fund = 0.
     for b in bars[i:]:
         end = b.t+60
@@ -198,15 +214,7 @@ def confirmed(s, p, bars, rates):
             price, reason = b.c, 'TIME'
         else:
             continue
-        cost = (entry+price)*(FEE+FRICTION)/risk
-        gross = (price-entry)/risk
-        net = gross-cost-fund/risk
-        low = b.l if reason == 'STOP' else price
-        extreme = (low-entry-fund-(entry+low)*(FEE+FRICTION))/risk
-        return dict(symbol=s, **asdict(p), entry_bar=stamp(bars[i].t), entry=entry,
-                    exit_end=end, exit_bar_end=stamp(end), exit=price, reason=reason,
-                    gross=gross, cost=cost, funding=fund/risk, net=net,
-                    stress=net-cost, extreme=extreme)
+        return settlement(s, p, bars[i].t, entry, end, price, reason, b.l, fund)
     raise ValueError('Dakika serisi yarım kaldı')
 
 
@@ -227,13 +235,16 @@ def filtered(cache, s, data, base):
     return rows
 
 
-def experiment(cache, minute=True):
+def experiment(cache, minute=True, replica=True, forward_end=None):
     def evaluate(s):
-        data = market(cache, s)
-        if s in SYMBOLS:
+        data = market(cache, s, forward_end)
+        if forward_end:
+            groups = [('forward', FORWARD, forward_end)]
+        elif s in SYMBOLS:
             groups = [('dev', utc('2021-01-01'), SPLIT), ('time', SPLIT, END)]
         else:
-            groups = [('extra' if s in EXTRA else 'fresh', utc('2023-01-01'), END)]
+            name = 'extra' if s in EXTRA else 'fresh' if s in FRESH else 'replica'
+            groups = [(name, utc('2023-01-01'), END)]
         out = {}
         for name, start, end in groups:
             base = replay(s, data, start, end)
@@ -241,10 +252,14 @@ def experiment(cache, minute=True):
             if minute:
                 out[name+'_confirmed'] = filtered(cache, s, data, base)
         return out
+    universe = SYMBOLS+EXTRA+FRESH+(COMPLETE if replica else ())
     with ThreadPoolExecutor(max_workers=5) as pool:
-        runs = list(pool.map(evaluate, SYMBOLS+EXTRA+FRESH))
+        runs = list(pool.map(evaluate, universe))
     result = {}
-    for group in ('dev', 'time', 'extra', 'fresh'):
+    groups = ('dev', 'time', 'extra', 'fresh') + (('replica',) if replica else ())
+    if forward_end:
+        groups = ('forward',)
+    for group in groups:
         for name in ([group, group+'_confirmed'] if minute else [group]):
             rows = sorted([r for run in runs for r in run.get(name, [])],
                           key=lambda r: (r['window'], r['symbol']))
@@ -258,17 +273,34 @@ def main():
     parser.add_argument('--cache', default=Path.home()/'.cache'/'pusula')
     parser.add_argument('--export', type=Path)
     parser.add_argument('--base-only', action='store_true', help='Dakikalık testi atla')
+    parser.add_argument('--initial', action='store_true', help='Sadece ilk 28 sembol')
+    parser.add_argument('--forward', action='store_true', help='Yalnız 17 Aralık 2026 sonrası tam günler')
     args = parser.parse_args()
+    forward_end = None
+    if args.forward:
+        if args.initial:
+            parser.error('İleri test sabit 50 sembol kullanır')
+        # Wait until the latest settlement can be queried, even near midnight.
+        forward_end = (int(time.time())-300)//DAY*DAY
+        if forward_end < FORWARD+DAY:
+            print('BEKLE · 17 Aralık 2026 UTC ile başlayan ilk tam gün henüz hazır değil.')
+            return 0
     try:
-        result = experiment(args.cache, not args.base_only)
+        result = experiment(args.cache, not args.base_only, not args.initial, forward_end)
         if args.export:
             args.export.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding='utf8')
     except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError, EOFError) as exc:
         print(f'BEKLE · Veri veya hesap doğrulanamadı ({type(exc).__name__}).')
         return 1
-    print('SEYİR · USDT sürekli vadeli · 15 Aralık 2026 dahil · UTC')
+    if forward_end:
+        print(f'SEYİR · İleri test · 17 Aralık 2026 – {stamp(forward_end-DAY)[:10]} dahil UTC')
+    else:
+        print('SEYİR · USDT sürekli vadeli · 15 Aralık 2026 dahil · UTC')
+    if not args.initial:
+        print('FET ve STX için başlangıç verisi eksik · Evren 50 kontrat')
     print('Küme              Adet Gün  İsabet   Net R   2× R    KF    Düşüş R')
-    labels = dict(dev='Geliştirme', time='Zaman', extra='Ek 8', fresh='Yeni 10')
+    labels = dict(dev='Geliştirme', time='Zaman', extra='Ek 8', fresh='Yeni 10', replica='Tekrar 22',
+                  forward='İleri test')
     for name, row in result.items():
         m = row['summary']
         group = labels[name.split('_')[0]]+(' / 1dk' if '_' in name else '')
@@ -276,7 +308,15 @@ def main():
         win = f"{m['win']:.1%}" if m['win'] is not None else '—'
         print(f"{group:17} {m['n']:4} {m['days']:3} {win:>7} {m['net']:7.2f}"
               f" {m['stress']:7.2f} {pf:>5} {m['dd']:8.2f}")
+    print('\nEn iyi üç giriş günü çıkarılırsa · Net R')
+    for key, label in labels.items():
+        if key in result:
+            base = result[key]['summary']['without_top_days']
+            alt = result.get(key+'_confirmed')
+            comparison = f" · teyit {alt['summary']['without_top_days']:+.2f}" if alt else ''
+            print(f'{label:12} doğrudan {base:+.2f}'+comparison)
     print('1dk = 1 dakika teyidi · KF = kâr faktörü · Gün = farklı giriş günü')
+    print('Her grup ayrı ölçülür. En az 60 işlem ve iki pozitif yıl gerekir.')
     print('İşlemler aynı piyasa hareketini paylaşabilir. Net R hesap getirisi değildir.')
     print('Geçmiş simülasyonu · Emir gönderilmez.')
     return 0
