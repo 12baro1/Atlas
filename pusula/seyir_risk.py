@@ -127,19 +127,24 @@ def symbol_events(cache, symbol, forward_end=None):
             t = shadow['window']
             if t < free:
                 continue
-            p = Plan(t, shadow['limit'], shadow['stop'], shadow['target'])
             raw = fetch(cache, symbol, 'klines', t, t+DAY, 60)
-            bars = minute_bars(raw, data.bars[t])
-            original = confirmed(symbol, p, bars, data.rates)
-            if original is None:
-                continue
-            free = original['exit_end']
-            fast = confirmed(symbol, p, bars, data.rates, max_minutes=HOLD)
-            late = confirmed(symbol, p, bars, data.rates, max_minutes=HOLD, delay=True)
-            for row in (original, fast, late):
-                if row is not None:
-                    row['_marks'] = mark_path(row, bars, data.rates)
-            yield Signal(utc(original['entry_bar']), symbol), original, fast, late
+            event = confirmed_event(symbol, shadow, minute_bars(raw, data.bars[t]), data.rates)
+            if event:
+                free = event[1]['exit_end']
+                yield event
+
+
+def confirmed_event(symbol, shadow, bars, rates):
+    p = Plan(shadow['window'], shadow['limit'], shadow['stop'], shadow['target'])
+    original = confirmed(symbol, p, bars, rates)
+    if original is None:
+        return None
+    fast = confirmed(symbol, p, bars, rates, max_minutes=HOLD)
+    late = confirmed(symbol, p, bars, rates, max_minutes=HOLD, delay=True)
+    for row in (original, fast, late):
+        if row is not None:
+            row['_marks'] = mark_path(row, bars, rates)
+    return Signal(utc(original['entry_bar']), symbol), original, fast, late
 
 
 def portfolio(events):
@@ -177,7 +182,7 @@ def experiment(cache, forward_end=None, development=False):
 
 
 def report(result):
-    names = {'forward': 'İleri test', 'development': 'Geliştirme', 'control': 'Yeni semboller'}
+    names = {'gate': 'Gate USDT vadeli', 'forward': 'İleri test', 'development': 'Geliştirme', 'control': 'Yeni semboller'}
     print(f"SEYİR · {names[result['period']]} · {len(result['symbols'])} kontrat")
     print('Sürüm        İşlem Gün  İsabet   Net R   2× R  Düşüş R   KF  Üç gün hariç R')
     for key, label in CASES.items():

@@ -178,7 +178,9 @@ def minute_bars(raw, first):
 
 def confirm(p, bars):
     touched = False
-    for j, b in enumerate(bars[:238]):
+    # A live observation or an incomplete archive may end during the two-bar wait.
+    for j in range(min(238, len(bars)-2)):
+        b = bars[j]
         if not b.traded:
             continue
         if b.l <= p.stop:
@@ -193,6 +195,10 @@ def confirm(p, bars):
     return None
 
 
+class IncompleteSeries(ValueError):
+    """A confirmed position did not reach any observable exit."""
+
+
 def confirmed(s, p, bars, rates, *, max_minutes=None, delay=False):
     i = confirm(p, bars)
     if i is None:
@@ -201,6 +207,8 @@ def confirmed(s, p, bars, rates, *, max_minutes=None, delay=False):
         # The original entry has to exist. Recheck the band after one more minute.
         wait = bars[i]
         i += 1
+        if i < 240 and i >= len(bars):
+            raise IncompleteSeries('Gecikmeli giriş dakikası eksik')
         if (i >= 240 or not bars[i].traded or wait.l <= p.stop or wait.h >= p.target
                 or not p.limit <= bars[i].o <= p.limit+.1*(p.limit-p.stop)):
             return None
@@ -227,7 +235,7 @@ def confirmed(s, p, bars, rates, *, max_minutes=None, delay=False):
         else:
             continue
         return settlement(s, p, bars[i].t, entry, end, price, reason, b.l, fund)
-    raise ValueError('Dakika serisi yarım kaldı')
+    raise IncompleteSeries('Dakika serisi yarım kaldı')
 
 
 def filtered(cache, s, data, base):
