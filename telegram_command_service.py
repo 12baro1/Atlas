@@ -1445,6 +1445,12 @@ class TelegramCommandService:
             "",
             "İŞLEM STRATEJİLERİ — setup üretir",
         ]
+        if live:
+            from config import Config
+            support = "zorunlu" if Config.SMC_MOTOR_REQUIRE_SUPPORT else "isteğe bağlı"
+            conflict = "açık" if Config.SMC_MOTOR_CONFLICT_WAIT else "kapalı"
+            lines.insert(2, f"Yeni planlar · {4 if Config.SMC_FOUR_TARGETS else 3} TP | "
+                            f"Yön desteği: {support} | Çatışma filtresi: {conflict}")
         for key, label in ({"smc": "SMC"} if live else TRADE_STRATEGY_LABELS).items():
             item = rows.get(key) or {}
             no_setup = sum(int(item.get(field, 0) or 0) for field in (
