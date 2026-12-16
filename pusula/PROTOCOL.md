@@ -13,3 +13,9 @@ Her dört saatte aynı anda kapanmış 10 mum serisine bak. Son 20 mumun gerçek
 Geliştirme dönemi 1 Ocak 2024 – 30 Haziran 2026, beş ayrı yarıyıl. Sekiz saatte bir tahmini %0,01 fonlama gideri. Yarıyıl başına işlem başına net R medyanı en yüksek modeli seç. Eşitlikte toplam net R. Her dönemde en az 5 kapanış, toplamda en az 50 işlem, en az 3 pozitif yarıyıl ve iki kat komisyon ve kaymada toplam pozitif sonuç iste. Hiçbiri geçmezse en yüksek medyanlı model yalnızca tanı amaçlı gösterilir.
 
 Son kontrol 1 Temmuz – 15 Aralık 2026 UTC dahil. Önceki Atlas çalışması son iki haftanın üç kontratını farklı kurallarla inceledi. Bu yüzden bu dönem tamamen kör bir deney sayılmaz. Gerçek fonlama kesintilerini yaklaşık kapanış değeriyle uygula, alacakları sayma. Çıkış mumu içinde olay sırası belirsizse gideri dahil et. Aynı kurallarla tek sefer değerlendir. Sonuç yetersizse parametreleri bu veriye uydurma. Son kontrolde en az 30 işlem ve hem normal hem iki kat işlem maliyetinde pozitif net R olmadan modeli ileriye dönük deneme için seçme.
+
+## İkinci deney — Denge
+
+İlk üç model geliştirme eşiğini geçemedi. Öncü 224 işlemde +5,09R, iki kat giderde −6,83R. Sapma 14 işlemde −7,42R. Yayılım 147 işlemde −5,31R. İlk protokoldeki seçim ve son kontrol değişmedi. Son dönem değerlendirilmeden önce kaydedilen bu ek hipotez keşif amaçlıdır.
+
+BTC son 7 günde diğer 9 kontratın en az 7’sini geride bıraktıysa bir tam 4 saatlik mum bekle. Koşul sürüyorsa eşit nominal tutarla BTC LONG ve 9 kontratın eşit ağırlıklı sepeti SHORT. Miktarları girişte sabitle. Üstünlük 3 veya altına inince ya da fark kapanışta −%4'e ulaşınca sonraki açılışta kapat. En fazla 42 mum (7 gün). Yeni karar için çıkıştan sonra en az bir kapalı mum bekle. R tek tarafın nominal değerinin %4'ü, kesin zarar sınırı yok. Her bacakta iki yönde maliyet, iki taraf için ayrı fonlama. Sistemin piyasa riski sıfırlanmaz. Aynı yarıyıllar, maliyet ve geçiş koşulları uygulanır. Son testten sonra yeni model seçilmez.
