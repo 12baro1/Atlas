@@ -10,3 +10,17 @@ Net kâr eden işlemlerin oranı en az %60 olacak. Sıfır sonuç da paydada. Ü
 - Sadece geliştirme kümesinde yeni fikirler araştırılabilir. Adayın kuralları kontrollerden önce kaydedilir. Her iki kontrolü geçmeden olumlu bir sonuç ilan edilmez. Sonradan kural değişirse yeni doğrulama verisi gerekir.
 
 Bir yön için her işlemde %0,055 komisyon ve %0,05 makas ile kayma payı alınır. Stres testinde bunlar ikiye katlanır. Fonlama ayrı hesaplanır. R ilk stop mesafesidir. Her iki seviyeye aynı mumda değerse önce stop sayılır. Yeni sinyal geçmişte kapanmış veriden üretilir. Geçmiş sonuçlar canlı işleme yetki vermez.
+
+## Sabitlenen aday · derin düşüşte toparlanma
+
+İlk araştırmada beş sembolde hızlı dönüşleri inceledik. 324 yön, zaman aralığı, eşik, fitil, eğilim ve çıkış birleşimi tarandı. Bazı yüksek isabetli örnekler çift giderde zarar etti. Ardından 10 sembolde derin harekete önceden seviye belirleyen iki yönü, beş derinliği ve iki gecikmeyi karşılaştırdık. Long tarafındaki beş ve altı ATR çevresinde stop ve hedef hassasiyetini ölçtük. Bu çoklu denemeler geliştirme sonuçlarını iyimser kılabilir.
+
+Seçim gerekçesi 2021–2024 yıllarının her birinde pozitif net R, en iyi üç giriş günü çıkarıldığında da pozitif sonuç, tam mum gecikmesi ve 150 üstü işlem. Geçmişte en yüksek görünen oran tek başına seçim nedeni olmadı.
+
+1. Her 4 saatlik UTC dilimi için önceki tam mumu bekleme süresi olarak ayır. Ondan önceki kapanış referanstır. O kapanışla biten son 20 gerçek aralığın aritmetik ortalamasını (ATR) al. Başlangıçta bir sembolde en fazla bir açık kayıt tutulur.
+2. Bir sonraki dört saatlik pencerede fiyat referanstan 6 ATR aşağıdaki seviyenin **altına** inerse long dolum varsay. Yalnızca dokunursa atla. Önceki pencerede olup bitene göre kural değiştirme. Daha düşük açılışta bile limit fiyatından maliyetlendir. Stop fiyatı sıfır veya altına iniyorsa baştan ele.
+3. Stop girişten 6 ATR aşağıda, hedef referansa dönüşün yarısında. Giriş mumunda stop geçerli, hedef geçersiz. Sonrasında hem stop hem hedef görülürse stop öncelikli. Açılış stopun altındaysa daha düşük açılış kullanılır. En geç giriş dahil altıncı mumun kapanışında çık. Sabit test bitimine altı mumdan az kalmışsa yeni deneme başlatma.
+4. Fonlamada yalnızca long aleyhine olan geçmiş oranları kullan. Giriş ve çıkış mumları dahil her mumun sonuna kadar olan kesintiyi mum kapanışıyla yaklaşık hesapla. Lehte ödemeleri dışarıda bırak. 2022 SOL kısa fonlama aralıklarını da dahil et.
+5. Tek bir R tutarını her sembol için eşit say. Aynı anda birden fazla coin risk taşıyabilir. En büyük düşüşü aynı dört saatlik dilimde kapananları birlikte toplayarak hesapla. Giriş günü yoğunlaşmasını ve en iyi üç giriş günü olmadan sonucu ayrıca göster. Fiyat boşluğu hassasiyeti için stopların ilgili mumun en düşük fiyatından çıktığı ayrı bir uç senaryo göster. Bu, gerçek dolum tahmini değildir.
+
+Geliştirme ve kontroller ayrı başlatılır. Sembol evrenleri, kontrol tarihleri, ana aday ve başarı eşiği sonuçlar görüldükten sonra değiştirilmeyecek.
