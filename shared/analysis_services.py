@@ -46,23 +46,34 @@ def _ema(values, period):
 @cached_analysis
 def _atr(candles, period=14):
     """Return Wilder-smoothed ATR using all available closed bars."""
+    values = _atr_window(candles, period, count=1)
+    return values[-1] if values else None
+
+
+def _atr_window(candles, period=14, *, count):
+    """Return the last count Wilder values in one pass, aligned to bar closes."""
     sample = list(candles or [])
-    if period <= 0 or len(sample) < period + 1:
-        return None
-    ranges = []
-    for previous, current in zip(sample[:-1], sample[1:]):
-        high, low, prev_close = _value(current, "high"), _value(current, "low"), _value(previous, "close")
+    if period <= 0 or count <= 0 or len(sample) <= period:
+        return []
+    result, seed = [], []
+    value = 0.0
+    for i in range(1, len(sample)):
+        current = sample[i]
+        high, low = _value(current, "high"), _value(current, "low")
+        prev_close = _value(sample[i - 1], "close")
         if high is None or low is None or prev_close is None or high < low:
-            return None
-        ranges.append(max(high - low, abs(high - prev_close), abs(low - prev_close)))
-    if len(ranges) < period:
-        return None
-    value = sum(ranges[:period]) / period
-    for current_range in ranges[period:]:
-        value = (value * (period - 1) + current_range) / period
-    return value if value and math.isfinite(value) and value > 0 else None
-
-
+            return []
+        tr = max(high - low, abs(high - prev_close), abs(low - prev_close))
+        if i <= period:
+            seed.append(tr)
+            if i < period:
+                continue
+            value = sum(seed) / period
+        else:
+            value = (value * (period - 1) + tr) / period
+        if i >= len(sample) - count:
+            result.append(value if math.isfinite(value) and value > 0 else None)
+    return result
 
 
 @cached_analysis

@@ -494,6 +494,7 @@ class BacktestRunner:
         self.tp1 = 0
         self.tp2 = 0
         self.tp3 = 0
+        self.tp4 = 0
         self.net_rr = 0.0
         self.funding_cost_r = 0.0
         self.funding_events_charged = 0
@@ -950,8 +951,8 @@ class BacktestRunner:
                 touched = candle.low <= limit_price if is_long else candle.high >= limit_price
                 # Assess a next-open MARKET replacement before using the full
                 # candle range: the open is known before any later target touch.
-                if not touched:
-                    fallback_ok, fallback_net_rr, fallback_reason = self._market_fallback_check(
+                if not gap_fill:
+                    fallback_ok, _, fallback_reason = self._market_fallback_check(
                         opened, limit_price, _price(stop), _price(risk.get("tp1")), signal_dir, risk
                     )
                     if fallback_ok:
@@ -1017,23 +1018,21 @@ class BacktestRunner:
         if stop is None:
             self.invalid_candidates += 1
             return None
-        from target_ladder import prices as target_prices
+        from target_ladder import four_weights_by_price, prices as target_prices, valid_geometry
         tps = [_price(p) for p in target_prices(risk)]
+        if len(tps) == 4 and None not in tps and (entry_price != _price(planned_entry) or entry_type in {"MARKETABLE_LIMIT", "MARKET_FALLBACK"}):
+            from target_ladder import early_target
+            fees = dict(maker_fee_rate=self.maker_fee_rate, taker_fee_rate=self.taker_fee_rate,
+                        spread_rate=self.spread_rate, slippage_rate=self.slippage_rate)
+            tps[0] = early_target(signal_dir, entry_price, stop, entry_type, risk.get("tick_size"),
+                                  fees, max(.8, Config.MIN_TP1_RR))
+            if risk.get("partial_exit_weight_basis") == "price_rank":
+                risk["partial_exit_weights"] = four_weights_by_price(signal_dir, tps)
         valid_tps = [target for target in tps if target is not None]
-        if signal_dir == "LONG":
-            if stop >= entry_price or any(target <= entry_price for target in valid_tps):
-                self.invalid_candidates += 1
-                return None
-            if valid_tps != sorted(valid_tps):
-                self.invalid_candidates += 1
-                return None
-        else:
-            if stop <= entry_price or any(target >= entry_price for target in valid_tps):
-                self.invalid_candidates += 1
-                return None
-            if valid_tps != sorted(valid_tps, reverse=True):
-                self.invalid_candidates += 1
-                return None
+        if (not valid_tps or (len(tps) == 4 and len(valid_tps) != 4)
+                or not valid_geometry(signal_dir, entry_price, stop, valid_tps)):
+            self.invalid_candidates += 1
+            return None
 
         if market_fallback_used:
             self.market_fallback_fills += 1
@@ -1041,7 +1040,8 @@ class BacktestRunner:
 
         use_partial = len(tps) == 4 or bool(getattr(self, "partial_exits", True))
         trade_tp_weights = risk.get("target_rebased_weights") or (
-            risk.get("partial_exit_weights") if len(tps) == 4 else self.tp_weights
+            (risk.get("partial_exit_weights") or four_weights_by_price(signal_dir, tps))
+            if len(tps) == 4 else self.tp_weights
         )
         if limit_intrabar_fill:
             fill_candle = candles[fill_index]
@@ -1161,6 +1161,7 @@ class BacktestRunner:
             or signal.get("strategy_id")
             or "UNKNOWN"
         )
+        filled_levels = outcome.get("levels") or ([outcome["tp"]] if outcome.get("tp") else [])
         return {
             "strategy_id": str(selected_strategy_id),
             "signal_index": signal_index,
@@ -1233,7 +1234,7 @@ class BacktestRunner:
             "exit_reason": outcome.get("exit_reason", "UNKNOWN"),
             "tp_behavior": __import__("segmentation_report").classify_tp_behavior({
                 "result": outcome.get("result"),
-                "_levels": outcome.get("levels") or [],
+                "_levels": filled_levels,
                 "exit_reason": outcome.get("exit_reason", "UNKNOWN"),
             }),
             "exit_index": exit_index,
@@ -1244,7 +1245,7 @@ class BacktestRunner:
             # A normal stop is approximately -1 gross R; net R can be lower
             # when fees/spread/slippage are large relative to the stop distance.
             "gross_rr": round(gross_rr, 4),
-            "net_rr": round(max(net_rr, -99.0), 4),
+            "net_rr": net_rr,
             "fee_rr": round(fee_rr, 4),
             "entry_fee_rr": round(entry_fee_rr, 4),
             "exit_fee_rr": round(exit_fee_rr, 4),
@@ -1264,7 +1265,7 @@ class BacktestRunner:
             "cost_model": ("per_fill_maker_taker_market_friction" if self.legacy_fee_rate is None else "round_trip_fee_plus_spread_slippage_proxy") + ("_plus_adverse_historical_funding" if funding_records else ""),
             "_w": net_rr > 0.0,
             "_tp": outcome.get("tp", 0),
-            "_levels": outcome.get("levels") or [],
+            "_levels": filled_levels,
         }
 
     def _record(self, trade):
@@ -1280,6 +1281,8 @@ class BacktestRunner:
                 self.tp2 += 1
             elif level == 3:
                 self.tp3 += 1
+            elif level == 4:
+                self.tp4 += 1
         self.net_rr += trade.get("net_rr", 0.0)
         self.funding_cost_r += trade.get("funding_cost_r", 0.0)
         self.funding_events_charged += trade.get("funding_events_charged", 0)
@@ -1453,7 +1456,7 @@ class BacktestRunner:
                 "max_holding_bars": self.max_holding_bars,
                 "microstructure_data_quality": self._microstructure_quality(),
                 "entry_fee_rr": 0, "exit_fee_rr": 0, "spread_rr": 0, "slippage_rr": 0,
-                "tp1": 0, "tp2": 0, "tp3": 0,
+                "tp1": 0, "tp2": 0, "tp3": 0, "tp4": 0,
                 "sample_base": "realized_closed_trades",
                 "performance_gate": self.performance_gate(),
                 "direction_breakdown": self.direction_breakdown(),
@@ -1573,6 +1576,7 @@ class BacktestRunner:
             "tp1": self.tp1,
             "tp2": self.tp2,
             "tp3": self.tp3,
+            "tp4": self.tp4,
             "sample_base": "realized_closed_trades",
             "performance_gate": self.performance_gate(),
             "direction_breakdown": self.direction_breakdown(),

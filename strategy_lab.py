@@ -28,7 +28,7 @@ from strategies.orderflow.analytics import build_footprint, liquidity_walls, bui
 from shared.analysis_context import analysis_scope, cached_analysis
 from shared.specialist_evidence import STRATEGY_SPECIALIST_MOTORS
 from shared.analysis_services import (
-    _value, _valid_ohlc, _series, _ema, _atr, _adx, _candle_quality,
+    _value, _valid_ohlc, _series, _ema, _atr, _atr_window, _adx, _candle_quality,
     _relative_volume, _directional_movement, _efficiency_ratio, _rsi,
     _vwap, _bollinger,
 )
@@ -345,7 +345,8 @@ def _structure_target_tails(data):
 def _regime(data):
     candles = data.get("4h") or []
     closes = _series(candles)
-    atr = _atr(candles)
+    atr_window = _atr_window(candles, count=81)
+    atr = atr_window[-1] if atr_window else None
     fast, slow = _ema(closes, 20), _ema(closes, 50)
     adx_value = _adx(candles)
     efficiency = _efficiency_ratio(closes, 20)
@@ -363,13 +364,10 @@ def _regime(data):
     # Volatility is an independent axis: it must not erase an established trend.
     directional_regime = label
     # A high-volatility flag requires relative ATR expansion, not a fixed coin price threshold.
-    atr_percentages = []
-    for end in range(max(15, len(candles) - 80), len(candles) + 1):
-        sample = candles[:end]
-        sample_atr = _atr(sample)
-        close = _value(sample[-1], "close") if sample else None
-        if sample_atr and close and close > 0:
-            atr_percentages.append(sample_atr / close)
+    atr_percentages = [
+        value / close for value, close in zip(atr_window, closes[-len(atr_window):])
+        if value and close > 0
+    ]
     if len(atr_percentages) >= 10 and atr_percentages[-1] > median(atr_percentages[:-1]) * 1.5:
         label = "HIGH_VOLATILITY"
     return {

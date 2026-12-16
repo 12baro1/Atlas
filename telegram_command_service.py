@@ -53,6 +53,7 @@ TELEGRAM_API = "https://api.telegram.org"
 MAX_MESSAGE_LENGTH = 3900
 MAX_COMMAND_AGE_SECONDS = 900
 MAX_QUEUED_COMMANDS = 8
+_MISSING_CLOSE_OWNER = object()
 GATE_ACCOUNT_COMMAND = '/gercekislemler'
 
 LOGGER = logging.getLogger("atlas.telegram.commands")
@@ -881,7 +882,17 @@ class TelegramCommandService:
         is_manual_close = raw_command.startswith("/") and command.split()[0].lower() == "kapat"
         if is_manual_close:
             owner = chat_id if chat.get("type") == "private" else self._tracking_owner_id
-            if not update.get("message") or not owner or str(sender_id) != owner:
+            if not update.get("message") or not sender_id:
+                return
+            if not owner:
+                # Keep network I/O out of the polling thread. Never enqueue
+                # an executable command without a configured owner.
+                try:
+                    self._command_queue.put_nowait(_MISSING_CLOSE_OWNER)
+                except queue.Full:
+                    self._queue_overflow.set()
+                return
+            if str(sender_id) != owner:
                 return
         self.logger.info("Telegram command queued: %s (chat_id=%s)", command[:80], chat_id)
         try:
@@ -1001,6 +1012,12 @@ class TelegramCommandService:
             except queue.Empty:
                 continue
             try:
+                if queued is _MISSING_CLOSE_OWNER:
+                    self._send_command_reply(
+                        "Takip kapatılmadı. Grup için ATLAS_TELEGRAM_OWNER_ID ayarına "
+                        "sayısal Telegram kullanıcı kimliğini girip Atlas’ı yeniden başlatın."
+                    )
+                    continue
                 if len(queued) == 3:
                     _, _, private_recipient = queued
                     if private_recipient and private_recipient == self._gate_private_chat_id:
