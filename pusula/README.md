@@ -34,3 +34,24 @@ Geliştirme 1 Ocak 2024 – 30 Haziran 2026. Son test 1 Temmuz – 15 Aralık 20
 - Düşüş kapanmış işlemlerin net R toplamından hesaplandı. Açık işlem sırasındaki kayıp daha yüksek olabilir. Fiyat boşlukları, likidite, emir sırası ve tasfiye koşulları gerçek uygulamada farklı sonuçlar doğurabilir. Girişte açılış fiyatından işlem varsayılır. Müdahale gecikmesi ayrıca modellenmedi.
 - Başlangıç ve bitişler önceden tanımlıdır. Her yarıyılın sonunda kalan pozisyon son kapanıştan değerlenir. Çıkış zamanı mumun sonunu, gerçek dolum zamanı bilinmediğinde en geç olası zamanı gösterir. İki bacaklı modelde kapanış kararı sonraki açılıştan işlenir.
 - Tek bir borsa ve bugünden seçilmiş sabit bir evren kullanıldı. Az sayıda işlem ve aynı piyasa rejimine bağlı sonuçlar gelecekteki performansı ölçmek için yetersizdir.
+
+## Atlas içinde yeni deneyler
+
+Depo kökünde aşağıdaki komutları çalıştırın. İlk çalıştırmada geçmiş fiyatlar ve oranlar internetten alınır. Varsayılan önbellek `~/.cache/pusula` dizinidir. Ayrı indirme için `--cache` ile boş bir dizin verin.
+
+| Komut | Sınanan soru |
+|---|---|
+| `python3 -m pusula.ayna --play` | Coin ve tarih gizliyken hangi yöne karar verirdim? |
+| `python3 -m pusula.ayna --export kararlar.json` | Aynı koşulda ters yön veya diğer dokuz kontrat daha mı iyiydi? |
+| `python3 -m pusula.ritim --export ritim.json` | Haftalık portföy modeli maliyetlerden sonra ayakta kalıyor mu? |
+| `python3 -m pusula.ikiz` | Gate ve Binance arasında geçmiş fonlama farkı dört emrin giderini karşılıyor mu? |
+
+[Ayna ve İkiz yöntemleri](AYNA.md) · [Ritim kuralları](RITIM.md)
+
+Ayna'da 166 sabit zaman penceresi var. Son dönemdeki 26 karardan 21'i giriş koşulunu karşıladı. Öncü −1,82R, ters yön −3,15R, diğer dokuz kontrat aynı yönde +2,40R. Sepet için yeni bir doğrulama gerekir. Ayna'nın ayrı zamanlama kuralı nedeniyle Pusula tablosundaki sonuçlarla doğrudan karşılaştırılamaz.
+
+İkiz'de 23 haftada eşik hiç aşılmadı. Zorunlu haftalık değişimde tek bacak başına baz puanların toplamı fonlama +26,01, fiyat farkı +13,52, maliyet −973,33 ve net −933,80 oldu. Her haftanın başlangıç fiyatı farklıdır. Bu toplam, bileşik portföy getirisi değildir.
+
+Ritim'de Örgü'nün 2025 neti +%4,08, çift giderde +%2,68. 2026'da 15 Aralık dahil net −%6,71, çift giderde −%8,07. Yıllar ayrı başlar. Sonuç bileşenleri başlangıç sermayesine göre gösterilir. Yedi farklı başlangıç gününü karşılaştırma, ana test sonrasında eklenen bir duyarlılık ölçümüdür. Yeni başlangıç günü seçilmez.
+
+Binance verisi herkese açık USDT vadeli `/fapi/v1/klines` ve `/fapi/v1/fundingRate` uçlarından gelir. Fonlama kayıtlarının ilk dakikadaki zaman farkları ilgili döneme yuvarlanır. İşlem giderleri varsayımdır. Özel hesap veya emir bağlantısı bulunmaz.
