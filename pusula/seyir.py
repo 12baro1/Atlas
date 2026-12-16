@@ -193,11 +193,23 @@ def confirm(p, bars):
     return None
 
 
-def confirmed(s, p, bars, rates):
+def confirmed(s, p, bars, rates, *, max_minutes=None, delay=False):
     i = confirm(p, bars)
     if i is None:
         return None
+    if delay:
+        # The original entry has to exist. Recheck the band after one more minute.
+        wait = bars[i]
+        i += 1
+        if (i >= 240 or not bars[i].traded or wait.l <= p.stop or wait.h >= p.target
+                or not p.limit <= bars[i].o <= p.limit+.1*(p.limit-p.stop)):
+            return None
     entry = bars[i].o
+    deadline = p.window+DAY
+    if max_minutes is not None:
+        if type(max_minutes) is not int or max_minutes < 1:
+            raise ValueError('Geçersiz çıkış süresi')
+        deadline = min(deadline, bars[i].t+60*max_minutes)
     fund = 0.
     for b in bars[i:]:
         end = b.t+60
@@ -210,7 +222,7 @@ def confirmed(s, p, bars, rates):
             price, reason = min(b.o, p.stop), 'STOP'
         elif b.h >= p.target:
             price, reason = p.target, 'TARGET'
-        elif end == p.window+DAY:
+        elif end >= deadline:
             price, reason = b.c, 'TIME'
         else:
             continue
