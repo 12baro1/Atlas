@@ -9,10 +9,11 @@ from pathlib import Path
 
 from .data import stamp, utc
 from .futures import BEGIN, DAY, END, fetch, final_rate, parse
-from .model import BAR, SYMBOLS, atr
+from .model import BAR, SYMBOLS, Bar, atr
 from .replay import FEE, FRICTION
 
 EXTRA = tuple('BNB TRX DOT ATOM ETC XLM UNI AAVE'.split())
+FRESH = tuple('NEAR FIL SAND AXS GALA CRV ALGO HBAR RUNE ICP'.split())
 LIFE = 6
 SPLIT = utc('2025-01-01')
 
@@ -26,7 +27,7 @@ def market(cache, s):
                 for row in fetch(cache, s, endpoint, a, min(a+chunk, END), interval)]
 
     data = parse(s, collect('klines', 240, BAR), collect('fundingRate', 290, DAY),
-                 start, END, BAR)
+                 start, END, BAR, funding_step=3600)
     data.rates[END] = final_rate(cache, s)
     return data
 
@@ -59,7 +60,7 @@ def outcome(s, p, data):
     for j in range(LIFE):
         t = p.window+j*BAR
         b = data.bars[t]
-        for h in (t+7200, t+BAR):
+        for h in range(t+3600, t+BAR+1, 3600):
             rate = data.rates[h] if h % 28800 == 0 else data.rates.get(h, 0.)
             fund += max(0., rate)*b.c
         if b.l <= p.stop:
@@ -130,19 +131,156 @@ def passed(m):
             and sum(x > 0 for x in m['years'].values()) >= 2)
 
 
-def experiment(cache):
+@dataclass(frozen=True)
+class Minute(Bar):
+    traded: bool = True
+
+
+def minute_bars(raw, first):
+    if len(raw) != 1440:
+        raise ValueError('Bir tam günlük dakika verisi gerekli')
+    bars = []
+    for j, row in enumerate(raw):
+        t = first.t+60*j
+        o, h, l, c, volume = map(float, row[1:6])
+        if (row[0] != t*1000 or row[6] != (t+60)*1000-1 or
+                not all(isfinite(x) and x > 0 for x in (o, h, l, c))
+                or not isfinite(volume) or volume < 0
+                or l > min(o, c) or h < max(o, c)):
+            raise ValueError('Eksik veya geçersiz dakika mumu')
+        if not volume and (not bars or not o == h == l == c == bars[-1].c):
+            raise ValueError('İşlemsiz dakikada fiyat değişti')
+        bars.append(Minute(t, o, h, l, c, volume > 0))
+    opening = bars[:240]
+    aggregate = Bar(first.t, opening[0].o, max(b.h for b in opening),
+                    min(b.l for b in opening), opening[-1].c)
+    if aggregate != first:
+        raise ValueError('Dakika ve dört saat verileri uyuşmuyor')
+    return bars
+
+
+def confirm(p, bars):
+    touched = False
+    for j, b in enumerate(bars[:238]):
+        if not b.traded:
+            continue
+        if b.l <= p.stop:
+            return None
+        touched |= b.l < p.limit
+        if touched and b.c > p.limit:
+            wait, entry = bars[j+1], bars[j+2]
+            if (not entry.traded or b.c >= p.target or wait.l <= p.stop or wait.h >= p.target
+                    or not p.limit <= entry.o <= p.limit+.1*(p.limit-p.stop)):
+                return None
+            return j+2
+    return None
+
+
+def confirmed(s, p, bars, rates):
+    i = confirm(p, bars)
+    if i is None:
+        return None
+    entry = bars[i].o
+    risk = entry-p.stop
+    fund = 0.
+    for b in bars[i:]:
+        end = b.t+60
+        if end % 3600 == 0:
+            rate = rates[end] if end % 28800 == 0 else rates.get(end, 0.)
+            fund += max(rate, 0.)*b.c
+        if not b.traded:
+            continue
+        if b.l <= p.stop:
+            price, reason = min(b.o, p.stop), 'STOP'
+        elif b.h >= p.target:
+            price, reason = p.target, 'TARGET'
+        elif end == p.window+DAY:
+            price, reason = b.c, 'TIME'
+        else:
+            continue
+        cost = (entry+price)*(FEE+FRICTION)/risk
+        gross = (price-entry)/risk
+        net = gross-cost-fund/risk
+        low = b.l if reason == 'STOP' else price
+        extreme = (low-entry-fund-(entry+low)*(FEE+FRICTION))/risk
+        return dict(symbol=s, **asdict(p), entry_bar=stamp(bars[i].t), entry=entry,
+                    exit_end=end, exit_bar_end=stamp(end), exit=price, reason=reason,
+                    gross=gross, cost=cost, funding=fund/risk, net=net,
+                    stress=net-cost, extreme=extreme)
+    raise ValueError('Dakika serisi yarım kaldı')
+
+
+def filtered(cache, s, data, base):
+    rows = []
+    free = 0
+    for r in base:
+        t = r['window']
+        if t < free:
+            continue
+        # No knowledge of a shadow position's future outcome is used here.
+        p = Plan(t, r['limit'], r['stop'], r['target'])
+        raw = fetch(cache, s, 'klines', t, t+DAY, 60)
+        row = confirmed(s, p, minute_bars(raw, data.bars[t]), data.rates)
+        if row is not None:
+            free = row['exit_end']
+            rows.append(row)
+    return rows
+
+
+def experiment(cache, minute=True):
     def evaluate(s):
         data = market(cache, s)
         if s in SYMBOLS:
-            return dict(dev=replay(s, data, utc('2021-01-01'), SPLIT),
-                        time=replay(s, data, SPLIT, END))
-        return dict(extra=replay(s, data, utc('2023-01-01'), END))
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        runs = list(pool.map(evaluate, SYMBOLS+EXTRA))
+            groups = [('dev', utc('2021-01-01'), SPLIT), ('time', SPLIT, END)]
+        else:
+            groups = [('extra' if s in EXTRA else 'fresh', utc('2023-01-01'), END)]
+        out = {}
+        for name, start, end in groups:
+            base = replay(s, data, start, end)
+            out[name] = base
+            if minute:
+                out[name+'_confirmed'] = filtered(cache, s, data, base)
+        return out
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        runs = list(pool.map(evaluate, SYMBOLS+EXTRA+FRESH))
     result = {}
-    for group in ('dev', 'time', 'extra'):
-        rows = sorted([r for run in runs for r in run.get(group, [])],
-                      key=lambda r: (r['window'], r['symbol']))
-        summary = metrics(rows)
-        result[group] = dict(summary=summary, passed=passed(summary), ledger=rows)
+    for group in ('dev', 'time', 'extra', 'fresh'):
+        for name in ([group, group+'_confirmed'] if minute else [group]):
+            rows = sorted([r for run in runs for r in run.get(name, [])],
+                          key=lambda r: (r['window'], r['symbol']))
+            summary = metrics(rows)
+            result[name] = dict(summary=summary, passed=passed(summary), ledger=rows)
     return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Seyir · tarihsel long toparlanma deneyi')
+    parser.add_argument('--cache', default=Path.home()/'.cache'/'pusula')
+    parser.add_argument('--export', type=Path)
+    parser.add_argument('--base-only', action='store_true', help='Dakikalık testi atla')
+    args = parser.parse_args()
+    try:
+        result = experiment(args.cache, not args.base_only)
+        if args.export:
+            args.export.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding='utf8')
+    except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError, EOFError) as exc:
+        print(f'BEKLE · Veri veya hesap doğrulanamadı ({type(exc).__name__}).')
+        return 1
+    print('SEYİR · USDT sürekli vadeli · 15 Aralık 2026 dahil · UTC')
+    print('Küme              Adet Gün  İsabet   Net R   2× R    KF    Düşüş R')
+    labels = dict(dev='Geliştirme', time='Zaman', extra='Ek 8', fresh='Yeni 10')
+    for name, row in result.items():
+        m = row['summary']
+        group = labels[name.split('_')[0]]+(' / 1dk' if '_' in name else '')
+        pf = f"{m['pf']:.2f}" if m['pf'] is not None else '—'
+        win = f"{m['win']:.1%}" if m['win'] is not None else '—'
+        print(f"{group:17} {m['n']:4} {m['days']:3} {win:>7} {m['net']:7.2f}"
+              f" {m['stress']:7.2f} {pf:>5} {m['dd']:8.2f}")
+    print('1dk = 1 dakika teyidi · KF = kâr faktörü · Gün = farklı giriş günü')
+    print('İşlemler aynı piyasa hareketini paylaşabilir. Net R hesap getirisi değildir.')
+    print('Geçmiş simülasyonu · Emir gönderilmez.')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
