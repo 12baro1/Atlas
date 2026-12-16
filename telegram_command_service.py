@@ -41,6 +41,7 @@ from telegram_prices import (
 import requests
 
 from opportunity_pool import get_opportunity_pool
+from pusula.pool_context import pool_line
 from telegram_commands import (
     TELEGRAM_COMMANDS,
     TelegramCommand,
@@ -1202,6 +1203,9 @@ class TelegramCommandService:
 
     def handle_seyir(self, symbol=None) -> str:
         from pusula.gate_seyir import observe
+        if str(symbol).lower() == "havuz":
+            from pusula.pool_context import observe_pool
+            return observe_pool(get_opportunity_pool(), tuple(self.runtime.symbols), self._pool_performance())
         return observe(tuple(self.runtime.symbols), symbol)
 
     def handle_analyze_symbol(self, symbol: str) -> str:
@@ -1391,12 +1395,15 @@ class TelegramCommandService:
             return f"{normalized} — MARKET girişi doğrulanamadı. Karar: ATLA."
         if not pool.is_current_opportunity(item):
             return f"{normalized} — Setup güncellendi veya süresi doldu. Karar: ATLA."
-        return _format_telegram_card(dict(symbol=item.symbol, direction=item.direction,
+        card = _format_telegram_card(dict(symbol=item.symbol, direction=item.direction,
             strategy=item.strategy_name, decision_action="EXECUTE", entry_type=item.entry_type,
             entry=item.entry_price, stop_loss=item.stop_loss, tp_levels=[item.tp1,item.tp2,item.tp3] + ([item.tp4] if getattr(item, "tp4", None) is not None else []),
             killzone=getattr(item, "killzone", None), confidence=item.confidence,
             net_rr=item.net_rr_after_costs,
             partial_exit_weights=(getattr(item, "execution_costs", None) or {}).get("partial_exit_weights")))
+
+        context = pool_line(item, int(time.time() * 1000))
+        return f"{card}\n{context}" if context else card
 
     def handle_history(self) -> str:
         """Show recent completed and invalidated signal records."""
@@ -1645,11 +1652,7 @@ class TelegramCommandService:
             self.logger.warning("MARKET pre-display check unavailable | type=%s", type(exc).__name__)
             return False
 
-    def _format_best_setups(self, count: int) -> str:
-        """Show pool plans and report the tracking result for explicit selections."""
-        pool = get_opportunity_pool()
-        tracking_status = {}
-        market_checks = 0
+    def _pool_performance(self):
         # Performance snapshots are revision-scoped, cost-adjusted IS/OOS
         # samples. Unknown/sparse history is neutral rather than a win-rate.
         performance = None
@@ -1659,6 +1662,14 @@ class TelegramCommandService:
                 performance = snapshot
         except Exception as exc:
             self.logger.warning("Opportunity performance snapshot unavailable | type=%s", type(exc).__name__)
+        return performance
+
+    def _format_best_setups(self, count: int) -> str:
+        """Show pool plans and report the tracking result for explicit selections."""
+        pool = get_opportunity_pool()
+        tracking_status = {}
+        market_checks = 0
+        performance = self._pool_performance()
         if count == 20:
             best = pool.get_best_setups(limit=pool.max_validated, performance=performance)
         else:
@@ -1698,6 +1709,8 @@ class TelegramCommandService:
             lines.append(f"{index}. {item.symbol.replace(':USDT','')} | {item.direction} | "
                          f"{_format_strategy_name(item.strategy_name)} | {_format_rr(item.net_rr_after_costs)}")
             lines.append(format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3, tp4=getattr(item, "tp4", None), direction=item.direction))
+            if context := pool_line(item, int(time.time() * 1000)):
+                lines.append(context)
             if count == 20 and item.entry_type == "MARKET":
                 lines.append("MARKET · Güncel giriş kontrolü için /setup " + item.symbol.split("/")[0])
             if getattr(item, "killzone", None):

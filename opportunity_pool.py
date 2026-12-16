@@ -139,9 +139,12 @@ class SetupCandidate:
     smc_motor_graduated_verified: bool = False
     tp4: Optional[float] = None
     rr_tp4: Optional[float] = None
+    seyir: dict = field(default_factory=dict)  # Display only, never part of the score or ID.
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
+        if not self.seyir:
+            d.pop("seyir")
         # Convert enums to strings
         d["status"] = self.status
         return d
@@ -176,7 +179,7 @@ class SetupCandidate:
                     filtered[name] = bool(value)
                 elif fdef.type in ("List[str]", "List[Any]") and not isinstance(value, list):
                     filtered[name] = []
-                elif name == "killzone" and not isinstance(value, dict):
+                elif name in {"killzone", "seyir"} and not isinstance(value, dict):
                     filtered[name] = {}
             except (TypeError, ValueError, OverflowError):
                 logger.warning(f"Dropped candidate record with invalid field {name}")
@@ -596,6 +599,7 @@ class OpportunityPool:
         existing.market_phase = new.market_phase
         existing.model_id = new.model_id
         existing.killzone = new.killzone
+        existing.seyir = new.seyir
         existing.smc_motor_support_verified = new.smc_motor_support_verified
         existing.smc_motor_graduated_verified = new.smc_motor_graduated_verified
         existing.entry_price = new.entry_price
@@ -884,7 +888,8 @@ class OpportunityPool:
             candidates.sort(key=lambda c: (c.net_rr_after_costs, c.confidence), reverse=True)
             return deepcopy(candidates[:limit])
     
-    def get_best_setups(self, limit: int = 5, rank: str = "composite", *, performance=None) -> List[SetupCandidate]:
+    def get_best_setups(self, limit: int = 5, rank: str = "composite", *,
+                        performance=None, snapshot_only: bool = False) -> List[SetupCandidate]:
         """Read-only ranking of the validated pool.
 
         rank="composite" (default) uses a transparent heuristic score built
@@ -903,7 +908,9 @@ class OpportunityPool:
         timestamps are not invalidation criteria. Only recent evidence is displayed. RR must be finite and
         strictly positive before a setup is ranked.
         """
-        self.cleanup_expired()
+        # External observations need detached data and must not trigger maintenance.
+        if not snapshot_only:
+            self.cleanup_expired()
         with self._lock:
             now_ms = int(time.time() * 1000)
             candidates = []
@@ -975,7 +982,7 @@ class OpportunityPool:
             else:
                 # Sort by net RR after costs desc, then confidence desc, then RR desc
                 candidates.sort(key=lambda c: (c.net_rr_after_costs or 0, c.confidence or 0, c.net_rr or 0), reverse=True)
-            return candidates[:limit]
+            return deepcopy(candidates[:limit]) if snapshot_only else candidates[:limit]
     
     # ---------------------------------------------------------------------
     # Active Pool (User-accepted setups)

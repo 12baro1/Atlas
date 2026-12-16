@@ -29,7 +29,7 @@ TELEGRAM_COMMANDS = [
     TelegramCommand("avax", "AVAX analizi yap", "handle_analyze_symbol", "market"),
     TelegramCommand("sol", "SOL analizi yap", "handle_analyze_symbol", "market"),
     TelegramCommand("analiz", "Belirtilen coin analizi (örn: /analiz BTC)", "handle_analyze_symbol", "market", True, "symbol"),
-    TelegramCommand("seyir", "Gate vadeli gözlemi (/seyir BTC)", "handle_seyir", "market", True, "symbol", True),
+    TelegramCommand("seyir", "Gate vadeli gözlemi · /seyir BTC veya /seyir havuz", "handle_seyir", "market", True, "sembol|havuz", True),
 
     # Piyasa tarama (gerçek scan queue üzerinden; kalıcı, devam edebilir)
     TelegramCommand("tara", "Belirtilen sayıda piyasa tara (örn: /tara 20)", "handle_scan", "scan", True, "limit"),

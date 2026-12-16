@@ -82,7 +82,7 @@ def clock(t):
     return datetime.fromtimestamp(t, ISTANBUL).strftime('%H:%M')
 
 
-def observe(symbols, symbol=None):
+def observe(symbols, symbol=None, *, annotate=None):
     names = list(dict.fromkeys(n for s in symbols if (n := ticker(s))))
     if not names:
         return 'BEKLE · Gate vadeli envanteri hazır değil.'
@@ -105,9 +105,11 @@ def observe(symbols, symbol=None):
 
     with ThreadPoolExecutor(max_workers=LIMIT) as pool:
         lines = list(pool.map(read, names))
+    if annotate is not None:
+        lines = [annotate(name, line) for name, line in zip(names, lines)]
     current = int(time.time())
     if not end <= current < min(window+BAR, end+120):
-        return 'BEKLE · Gözlem süresi geçti. /seyir ile yenileyin.'
+        return 'BEKLE · Gözlem süresi geçti. Sorguyu yenileyin.'
     return '\n'.join([f'ATLAS | SEYİR · Gate USDT vadeli · {clock(end)} TSİ',
                       f'Dönem sonu {clock(window+BAR)} TSİ · {len(names)} kontrat',
                       *lines, 'BEKLE · Araştırma gözlemi. İşlem sinyali üretmez.'])

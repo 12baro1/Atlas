@@ -959,8 +959,10 @@ class AtlasRuntime:
                     if (selected and getattr(pool, "live_smc_only", False) is True
                             and selected.get("strategy_id") not in LIVE_SETUP_STRATEGY_IDS):
                         return {"ok": False, "error": "invalid_selected_plan"}
-                    candidate = self._setup_to_candidate(selected, symbol, trace_id=result.get("trace_id"),
-                                                         regime=strategy_lab.get("regime")) if selected else None
+                    candidate = self._setup_to_candidate(
+                        selected, symbol, trace_id=result.get("trace_id"),
+                        regime=strategy_lab.get("regime"), market_data=data,
+                    ) if selected else None
                     if selected and not candidate:
                         return {"ok": False, "error": "invalid_selected_plan"}
                     structure_rows = diagnostics.get("native_strategies") or diagnostics["strategies"]
@@ -1162,6 +1164,7 @@ class AtlasRuntime:
         trace_id: Optional[str] = None,
         regime: Optional[str] = None,
         market_phase: Optional[str] = None,
+        *, market_data=None,
     ) -> Optional[SetupCandidate]:
         """Convert a selected strategy setup into a SetupCandidate.
 
@@ -1309,6 +1312,10 @@ class AtlasRuntime:
             smc_motor_graduated_verified=selected.get("smc_motor_graduated_verified") is True,
             trace_id=trace_id,
         )
+        if market_data is not None:
+            # Optional display context must never veto or modify the selected plan.
+            from pusula.pool_context import scan_context
+            candidate.seyir = scan_context(candidate, market_data)
         return candidate
 
     def _accumulate_strategy_telemetry(self, result):
