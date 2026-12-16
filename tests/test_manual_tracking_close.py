@@ -78,3 +78,39 @@ def test_group_close_only_queues_original_owner_command(monkeypatch):
     assert service._command_queue.empty()
     service._handle_update({"message": dict(message, **{"from": {"id": 123}})})
     assert service._command_queue.get_nowait() == ("/kapat ERA", "kapat ERA", None, now + 30)
+
+
+@pytest.mark.parametrize("volume,age,accepted", [(1, 60_000, True), (1, 60_001, False), (0, 1, False), (None, 1, False)])
+def test_close_after_history_replay_requires_a_recent_traded_bar(volume, age, accepted):
+    from telegram_tracking import close_remaining_at_verified_mark, evaluate
+    from tests.test_tracking_history import START, BAR, BTC, bar, plan
+
+    end = START + BAR
+    candle = bar(START, 103, 103, 103, 103, volume)
+    state, active = evaluate(BTC, "ACTIVE", json.dumps(plan()), end, [candle])
+    assert state == "ACTIVE"
+    assert "verified_until" not in active  # Next bar remains eligible for replay.
+    closed = close_remaining_at_verified_mark(active, end + age)
+    assert bool(closed) == accepted
+    if accepted:
+        assert closed["manual_exit_price"] == 103
+        assert closed["gross_realized_r"] == .3
+        active["next_bar_time"] += BAR
+        assert close_remaining_at_verified_mark(active, end + age) is None
+
+
+def test_missing_group_owner_explains_configuration_without_executing(monkeypatch):
+    import config
+    monkeypatch.setattr(config, "_env_or_rc", lambda key, default: default)
+    service = telegram.TelegramCommandService(None, "offline", "-100456")
+    message = dict(text="/kapat ERA", date=int(time.time()), chat={"id": -100456, "type": "supergroup"})
+    service._handle_update({"message": {**message, "from": {"id": 123}}})
+    replies = []
+    def reply(text):
+        replies.append(text)
+        service.stop_flag.set()
+    monkeypatch.setattr(service, "_send_command_reply", reply)
+    monkeypatch.setattr(service, "execute_command", lambda *_: pytest.fail("unauthorized close"))
+    assert not service._command_queue.empty()
+    service._command_worker_loop()
+    assert len(replies) == 1 and "ATLAS_TELEGRAM_OWNER_ID" in replies[0]

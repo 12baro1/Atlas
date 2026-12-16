@@ -140,8 +140,8 @@ def realized_trade_cost(entry_price, exit_price, entry_type, exit_reason,
     if not partial_exits:
         remaining = 1.0
         exit_fee = 0.0
+    market_exit = remaining > 1e-9 and not reason.startswith("TP")
     if remaining > 1e-9:
-        market_exit = reason in {"STOP", "TRAILING_STOP"} or not reason.startswith("TP")
         exit_order = "STOP" if market_exit else "LIMIT"
         exit_leg = _leg(exit_price, exit_order, maker_fee_rate, taker_fee_rate,
                         spread_rate, slippage_rate)
@@ -159,7 +159,7 @@ def realized_trade_cost(entry_price, exit_price, entry_type, exit_reason,
         "spread": entry["spread"] + exit_spread,
         "slippage": entry["slippage"] + exit_slippage,
         "entry_execution_type": entry["execution_type"],
-        "exit_execution_type": "TAKER" if exit_spread or exit_slippage or reason in {"STOP", "TRAILING_STOP"} else "MAKER",
+        "exit_execution_type": "TAKER" if market_exit else "MAKER",
     }
 
 
@@ -168,8 +168,8 @@ def adverse_funding_cost_r(direction, entry_price, risk_distance, entry_time_ms,
     """Return conservative adverse funding cash flow in initial-risk R units.
 
     Positive funding is paid by longs; negative funding is paid by shorts.
-    Funding credits are ignored. Settlement mark uses the close of the candle
-    containing the settlement timestamp, matching the strategy replay model.
+    Funding credits are ignored. Settlement uses the latest close known at
+    the event, or entry if no candle has closed since the fill.
     Reductions apply only once their candle closed strictly before settlement.
     """
     side = str(direction or "").upper()
@@ -195,16 +195,16 @@ def adverse_funding_cost_r(direction, entry_price, risk_distance, entry_time_ms,
             continue
         if timestamp <= start_ms or timestamp > end_ms or not math.isfinite(rate):
             continue
-        mark = entry
+        mark, latest = entry, start_ms
         for candle in candles or ():
             try:
                 candle_start = int(candle.time)
                 candle_close = float(candle.close)
             except (AttributeError, TypeError, ValueError, OverflowError):
                 continue
-            if candle_start <= timestamp <= candle_start + duration and math.isfinite(candle_close) and candle_close > 0:
-                mark = candle_close
-                break
+            closed_at = candle_start + duration
+            if latest < closed_at <= timestamp and math.isfinite(candle_close) and candle_close > 0:
+                mark, latest = candle_close, closed_at
         remaining = max(0.0, 1.0 - sum(weight for closed_at, weight in position_reductions
                                        if closed_at < timestamp))
         cashflow_r = (-1.0 if side == "LONG" else 1.0) * rate * mark / risk * remaining

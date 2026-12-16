@@ -588,11 +588,12 @@ def _combine_stats(all_stats):
         "tp1": 0,
         "tp2": 0,
         "tp3": 0,
+        "tp4": 0,
         "trade_history": [],
     }
     for _, stats in all_stats:
         for key in (
-            "total", "wins", "tp1", "tp2", "tp3",
+            "total", "wins", "tp1", "tp2", "tp3", "tp4",
             "candidate_signals", "analysis_calls", "empty_results",
             "raw_long_signals", "raw_short_signals", "non_directional_results",
             "unfilled_limits", "expired_limits", "stale_limits_cancelled",
@@ -810,7 +811,7 @@ def _report(stats, name):
     print(f"  Kazanç (WIN)   : {stats['wins']}")
     print(f"  Kayıp (LOSS)   : {stats['losses']}")
     print(f"  Winrate        : %{stats['winrate']}")
-    print(f"  TP1/2/3        : {stats['tp1']}/{stats['tp2']}/{stats['tp3']}")
+    print(f"  TP1/2/3/4      : {stats['tp1']}/{stats['tp2']}/{stats['tp3']}/{stats.get('tp4', 0)}")
     print(f"  BRÜT sonuç     : {stats.get('gross_rr', 0)}R | beklenti {stats.get('gross_expectancy', 0)}R/işlem | PF {stats.get('gross_profit_factor', 0)}")
     print(f"  MALİYET        : -{stats.get('total_execution_cost_rr', 0)}R")
     print(

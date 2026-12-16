@@ -415,11 +415,12 @@ def recover_missing_bar(history, symbol, start, now, span):
     raise EvidenceMissing(f"{span // MINUTE}m geçmişi eksik, alt mumlar aralığı tamamlamıyor")
 
 
-def mark_position(plan, price, stamp):
+def mark_position(plan, price, stamp, *, source="trade"):
     weights = CandleSimulation()._norm_partial_weights(plan)
     remaining = 1 - sum(weights[i-1] for i in plan.get("tps_hit", []))
     sign = 1 if plan["direction"] == "LONG" else -1
     plan["open_r"] = sign * (price - plan["entry"]) * remaining / abs(plan["entry"] - plan["stop_loss"])
+    plan["mark_source"] = source
     plan["mark_time"] = stamp
     plan["mark_price"] = price
 
@@ -536,7 +537,17 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
                             resolved_at=stamp + width, invalidating_close=candle.close)
                 return "INVALIDATED", plan
             if plan["entry_reached"]:
-                mark_position(plan, candle.close, stamp + width)
+                volume = getattr(candle, "volume", None)
+                if volume is None:
+                    # Legacy OHLC-only feeds can value a position for display,
+                    # but cannot establish a traded price for manual closure.
+                    mark_position(plan, candle.close, stamp + width, source="indicative")
+                elif math.isfinite(volume) and volume > 0:
+                    mark_position(plan, candle.close, stamp + width, source="bar_close")
+                else:
+                    # A carried-forward close is not a new executable price.
+                    for key in ("mark_source", "mark_time", "mark_price", "open_r"):
+                        plan.pop(key, None)
             if recovered or refined or (not history and stamp == last_available):
                 break
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
@@ -625,8 +636,15 @@ def close_remaining_at_verified_mark(plan, now):
     if plan.get("status") != "PENDING" or not entry_confirmed(plan):
         return None
     stamp, verified = plan.get("mark_time"), plan.get("verified_until")
-    if (type(stamp) is not int or type(verified) is not int
-            or verified not in (stamp, stamp + 1) or not 0 <= now - stamp <= MAX_MANUAL_CLOSE_MARK_AGE_MS):
+    if type(stamp) is not int or not 0 <= now - stamp <= MAX_MANUAL_CLOSE_MARK_AGE_MS:
+        return None
+    if plan.get("mark_source") == "bar_close":
+        # Full bars advance next_bar_time and deliberately clear verified_until.
+        # A partially replayed next bar supersedes the old close.
+        if verified is not None or plan.get("next_bar_time") != stamp or "parent_prices" in plan:
+            return None
+    elif (plan.get("mark_source", "trade") != "trade" or type(verified) is not int
+          or verified not in (stamp, stamp + 1)):
         return None
     sim = CandleSimulation()
     price = sim._num(plan.get("mark_price"))

@@ -26,3 +26,11 @@ SMC_ADVISORY_MODELS['relative_strength'] = SPECIALIST_LABELS['relative_strength'
 SPECIALIST_IDS = frozenset(SPECIALIST_LABELS)
 
 assert TRADE_STRATEGY_IDS.isdisjoint(SPECIALIST_IDS)
+
+# These candidates already passed the shared price/risk checks. A subsequent
+# motor veto or entry preflight can still prevent selection.
+MOTOR_WAIT_STATUSES = frozenset({"WAIT_NO_MOTOR_SUPPORT", "WAIT_MOTOR_CONFLICT"})
+COMMON_FILTER_PASSED = MOTOR_WAIT_STATUSES | {
+    "FILTERED_SETUP", "SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_ENTRY_PREFLIGHT",
+}
+SETUP_PRODUCED = COMMON_FILTER_PASSED | {"RAW_SETUP", "BLOCKED_COMMON_FILTER"}

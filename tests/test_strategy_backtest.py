@@ -559,7 +559,8 @@ def test_funding_uses_the_remaining_size_after_a_confirmed_partial_exit():
                                 maker_fee=0, taker_fee=0, spread_rate=0, slippage_rate=0,
                                 funding_events=[{"timestamp": stamp + 450_000, "value": 0.001}])
     assert result["exit_reason"] == "TRAILING_STOP"
-    assert result["funding_cost_r"] == 0.025
+    # At +450s the 103 close is known. The next close at 100 is still in the future.
+    assert result["funding_cost_r"] == 0.02575
 
 
 def test_validation_purges_boundary_crossing_and_missing_chronology():

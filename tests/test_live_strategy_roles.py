@@ -104,3 +104,15 @@ def test_specialist_outcomes_are_not_accepted_as_realized_trade_performance(tmp_
         result = journal.record_outcome(strategy_id=specialist_id, **payload)
         assert result["accepted"] is False
     assert journal.performance_snapshot() == {}
+
+
+def test_motors_shows_effective_live_settings_without_changing_them(monkeypatch):
+    from config import Config
+
+    runtime = SimpleNamespace(scan_status=lambda: {"strategy_telemetry": {"smc_advisory": {}}})
+    bot = TelegramCommandService(runtime, "offline", "123")
+    for enabled, text in [(True, "4 TP | Yön desteği: zorunlu | Çatışma filtresi: açık"),
+                          (False, "3 TP | Yön desteği: isteğe bağlı | Çatışma filtresi: kapalı")]:
+        for name in ("SMC_FOUR_TARGETS", "SMC_MOTOR_REQUIRE_SUPPORT", "SMC_MOTOR_CONFLICT_WAIT"):
+            monkeypatch.setattr(Config, name, enabled)
+        assert text in bot.handle_motors()

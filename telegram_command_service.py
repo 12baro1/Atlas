@@ -53,6 +53,7 @@ TELEGRAM_API = "https://api.telegram.org"
 MAX_MESSAGE_LENGTH = 3900
 MAX_COMMAND_AGE_SECONDS = 900
 MAX_QUEUED_COMMANDS = 8
+_MISSING_CLOSE_OWNER = object()
 GATE_ACCOUNT_COMMAND = '/gercekislemler'
 
 LOGGER = logging.getLogger("atlas.telegram.commands")
@@ -85,6 +86,14 @@ def split_message(value: str, limit: int = MAX_MESSAGE_LENGTH) -> list[str]:
     if text:
         chunks.append(text)
     return chunks
+
+
+def _motor_wait_lines(item):
+    unsupported = item.get("no_motor_support", 0)
+    conflict = item.get("motor_conflict", 0)
+    if not (unsupported or conflict):
+        return []
+    return [f"Filtre sonrası bekleyenler · Destek yok: {unsupported} | Motor çatışması: {conflict}"]
 
 
 def _confirmed_targets(plan):
@@ -881,7 +890,17 @@ class TelegramCommandService:
         is_manual_close = raw_command.startswith("/") and command.split()[0].lower() == "kapat"
         if is_manual_close:
             owner = chat_id if chat.get("type") == "private" else self._tracking_owner_id
-            if not update.get("message") or not owner or str(sender_id) != owner:
+            if not update.get("message") or not sender_id:
+                return
+            if not owner:
+                # Keep network I/O out of the polling thread. Never enqueue
+                # an executable command without a configured owner.
+                try:
+                    self._command_queue.put_nowait(_MISSING_CLOSE_OWNER)
+                except queue.Full:
+                    self._queue_overflow.set()
+                return
+            if str(sender_id) != owner:
                 return
         self.logger.info("Telegram command queued: %s (chat_id=%s)", command[:80], chat_id)
         try:
@@ -1001,6 +1020,12 @@ class TelegramCommandService:
             except queue.Empty:
                 continue
             try:
+                if queued is _MISSING_CLOSE_OWNER:
+                    self._send_command_reply(
+                        "Takip kapatılmadı. Grup için ATLAS_TELEGRAM_OWNER_ID ayarına "
+                        "sayısal Telegram kullanıcı kimliğini girip Atlas’ı yeniden başlatın."
+                    )
+                    continue
                 if len(queued) == 3:
                     _, _, private_recipient = queued
                     if private_recipient and private_recipient == self._gate_private_chat_id:
@@ -1420,6 +1445,12 @@ class TelegramCommandService:
             "",
             "İŞLEM STRATEJİLERİ — setup üretir",
         ]
+        if live:
+            from config import Config
+            support = "zorunlu" if Config.SMC_MOTOR_REQUIRE_SUPPORT else "isteğe bağlı"
+            conflict = "açık" if Config.SMC_MOTOR_CONFLICT_WAIT else "kapalı"
+            lines.insert(2, f"Yeni planlar · {4 if Config.SMC_FOUR_TARGETS else 3} TP | "
+                            f"Yön desteği: {support} | Çatışma filtresi: {conflict}")
         for key, label in ({"smc": "SMC"} if live else TRADE_STRATEGY_LABELS).items():
             item = rows.get(key) or {}
             no_setup = sum(int(item.get(field, 0) or 0) for field in (
@@ -1429,10 +1460,11 @@ class TelegramCommandService:
                 "",
                 label.upper(),
                 f"Analiz: {item.get('analyses', 0)} | LONG: {item.get('long', 0)} | SHORT: {item.get('short', 0)}",
-                f"Karara ulaşan: {item.get('passed', 0)} | Havuz doğrulaması: {validations.get(key, 0)}",
+                f"Karara ulaşan: {item.get('selected', 0)} | Havuz doğrulaması: {validations.get(key, 0)}",
                 f"Setup: {item.get('setups', 0)} | Filtreyi geçti: {item.get('passed', 0)} | Elendi: {item.get('rejected', 0)}",
                 f"Setup yok: {no_setup} | Veri eksik: {item.get('missing_data', 0)} | Hata: {item.get('errors', 0)}",
             ])
+            lines.extend(_motor_wait_lines(item))
         lines.extend(["", "ANALİZ UZMANLARI — yalnızca kanıt üretir"])
         for key, label in (SMC_ADVISORY_MODELS if live else SPECIALIST_LABELS).items():
             item = specialists.get(key) or {}
@@ -2185,6 +2217,7 @@ class TelegramCommandService:
                 f"{item.get('passed', 0)} geçti | {item.get('rejected', 0)} elendi | "
                 f"{no_setup} setup yok"
             )
+            lines.extend(_motor_wait_lines(item))
             for reason in (item.get("top_reasons") or [])[:1]:
                 lines.append(f"  {reason['count']} kez · {reason['reason']}")
         lines.extend(["", "ANALİZ UZMANLARI (setup üretmez)"])

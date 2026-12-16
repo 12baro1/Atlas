@@ -102,9 +102,9 @@ journalctl --user -u atlas.service -n 100 --no-pager
 systemctl --user restart atlas.service
 ```
 
-VPS taraması Gate hacmine göre en likit en fazla 300 piyasayı tarar. SMC tek setup üreticisidir. Seans içinde ortak filtreleri ve giriş doğrulamasını geçen Killzone modeli SMC ailesi içinde öncelik alır; uygun model yoksa SMC’nin normal planı değerlendirilebilir. Seans dışında normal SMC çalışır.
+VPS taraması Gate hacmine göre en likit en fazla 300 piyasayı tarar. SMC tek setup üreticisidir. Killzone etkinse seans verisi SMC’ye destek sağlar. Seans dışında normal SMC çalışır.
 
-Trend Pullback, Volatility Breakout, Mean Reversion, Relative Strength ve Order Flow Momentum ayrı setup yayınlamaz. Filtreyi geçmiş SMC planına sınırlı puan katkısı verirler; giriş, stop, hedef ve net RR değişmez. Aynı fiyat bilgisini kullanan motorlar ayrı ayrı tam puan toplamaz. `/motorlar` veri durumunu ve seçilen planın puanına katkı sayısını gösterir.
+Trend Pullback, Volatility Breakout, Mean Reversion, Relative Strength ve Order Flow Momentum ayrı setup yayınlamaz. Varsayılan ayarlarda SMC planına sınırlı puan katkısı verirler. Aynı fiyat bilgisini kullanan motorlar ayrı ayrı tam puan toplamaz. `/motorlar` veri durumunu ve seçilen planın puanına katkı sayısını gösterir.
 
 Havuz yayını takip başlatmaz. `/ekle`, `/eniyi5` veya `/eniyi10` gibi açık komutlar sanal takip oluşturabilir. `/islemler` takibi, `/gecmis` kapanan kayıtları gösterir. Otomatik emir gönderimi kapalıdır.
 
@@ -200,11 +200,22 @@ Tarama süresi piyasa sayısına ve internet bağlantısına göre değişir. Ge
 - WebSocket verisi yoksa Gate.io REST verisi kullanılabilir. Gate.io erişilemezse başka borsaya geçilmez; ilgili feed `UNAVAILABLE` kalır.
 - Absorption ve liquidity wall sonuçları kesin emir niyeti değildir: absorption bir çıkarım, wall ise iptal edilebilir görüntülenen derinliktir.
 
-## 5 işlem stratejisi + 2 kanıt uzmanı
+## Canlı SMC ve alt motor ayarları
 
-Tek coin analizinde ve Gate.io perpetual sözleşmelerinin 24 saatlik USDT işlem hacmine göre sıralandığı taramada yalnızca beş işlem stratejisi kendi ham planını üretir. Relative Strength ve Liquidation Cascade analiz kanıtı sağlar. Ortak filtre giriş yönünü, yapısal stop ve hedefleri, işlem maliyetlerini ve maliyet sonrası net RR eşiğini (varsayılan 2,0) kontrol eder. Hedefler fiyat adımına yuvarlandıktan sonra farklı seviyelerde kalmalıdır. Merkezi karar motoru uygun adayları önce rejim uyumuyla ağırlıklandırılan setup gücüne, eşitlikte net RR'a göre sıralar. SMC diğer dört işlem stratejisiyle aynı seçim aşamasına girer. `/motorlar` üretim sayaçlarını, `/istatistik` sık görülen eleme nedenlerini gösterir.
+Canlı taramada yalnız SMC setup üretir. Ortak filtre yön, stop, hedef, tahmini maliyet ve net RR eşiğini (varsayılan 2,0) kontrol eder. Alt motorların desteği bundan sonra değerlendirilir. Eski raporlarda beş stratejinin ayrı sayaçları bulunabilir.
 
-**Önemli doğrulama sınırı:** SMC dışındaki dört işlem stratejisi deneysel aday üreticilerdir. Strateji replay'i kronolojik IS/OOS ayrımı ve 5 anchored walk-forward penceresi kullanır; maliyetler ve tarihsel funding verisi mevcut olduğunda aynı yürütme simülatöründen geçirilir. Bunlar gerçek borsa dolumu değildir. Eksik veya kısmi OI/funding verisi açıkça raporlanır; funding geçmişi tam kapsama sahip değilse --persist performans günlüğüne sonuç yazmaz. Order Flow Momentum yalnızca karar zamanından önce arşivlenmiş, taze order-book/trade örnekleri varsa tarihsel olarak ölçülebilir. Liquidation Cascade gerçek likidasyon akışı değil, OI/funding/işlem akışı proxy'sidir. Performans günlüğü aynı kod revizyonu, sembol ve rejim için IS/OOS sonuçlarını ayrı izler. Atlas emir göndermez.
+`/motorlar` yeni planlar için etkin hedef sayısını, yön desteği şartını ve çatışma filtresini gösterir. `/istatistik` ve `/motorlar` ortak filtreden geçen fakat motor kontrolünde bekletilen adayları ayrıca sayar. Bu adaylar seçilen işlem sayısına eklenmez.
+
+| Ortam değişkeni | Etkisi |
+| --- | --- |
+| `ATLAS_SMC_FOUR_TARGETS=1` | Üç yapısal hedefe erken bir kısmi çıkış ekler. Varsayılan üç hedeftir. |
+| `ATLAS_SMC_MOTOR_REQUIRE_SUPPORT=1` | SMC yönünde en az bir geçerli motor oyu ister. |
+| `ATLAS_SMC_MOTOR_CONFLICT_WAIT=1` | En güçlü karşı oy tabanı geçer veya tabana eşit olur ve en güçlü destekten en az 4 puan yüksekse adayı bekletir. Açıkça kapatılmadıkça yön desteğini de zorunlu kılar. |
+| `ATLAS_SMC_MOTOR_GRADUATED_SCORE=1` | Kademeli puanlamayı ve 4 puanlık karşı oy tabanını kullanır. İki motor filtresinden biri açılınca varsayılan olarak etkinleşir. Eski ölçekte taban 8 puandır. |
+
+Her iki motor filtresi de varsayılan olarak kapalıdır. Puan karşılaştırması her yönün en yüksek oyuna dayanır. Ayar değişikliğinden sonra servisi yeniden başlatıp `/motorlar` ile kontrol edin.
+
+Strateji replay'i kronolojik IS/OOS ayrımı ve 5 anchored walk-forward penceresi kullanır; maliyetler ve tarihsel funding verisi mevcut olduğunda aynı yürütme simülatöründen geçirilir. Bunlar gerçek borsa dolumu değildir. Eksik veya kısmi OI/funding verisi açıkça raporlanır; funding geçmişi tam kapsama sahip değilse --persist performans günlüğüne sonuç yazmaz. Order Flow Momentum yalnızca karar zamanından önce arşivlenmiş, taze order-book/trade örnekleri varsa tarihsel olarak ölçülebilir. Liquidation Cascade gerçek likidasyon akışı değil, OI/funding/işlem akışı proxy'sidir. Performans günlüğü aynı kod revizyonu, sembol ve rejim için IS/OOS sonuçlarını ayrı izler. Atlas emir göndermez.
 
 ## Backtest
 

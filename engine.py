@@ -563,6 +563,9 @@ class AtlasEngine:
             smc_advisory=smc_advisory,
         )
         selected = strategy_report.get("selected")
+        passed_count = (strategy_report.get("diagnostics") or {}).get(
+            "common_filter_passed_count", strategy_report.get("validated_candidate_count", 0)
+        )
         decision_state = self._materialize_strategy_decision(execution_state, strategy_report, selected)
         record_stage(
             data,
@@ -575,7 +578,7 @@ class AtlasEngine:
             strategy=(selected.get("strategy_id") if isinstance(selected, dict) else None),
             filter_result={
                 "raw_setup_count": strategy_report.get("candidate_count", 0),
-                "common_filter_passed_count": strategy_report.get("validated_candidate_count", 0),
+                "common_filter_passed_count": passed_count,
                 "selected_strategy_id": (selected.get("strategy_id") if isinstance(selected, dict) else None),
             },
         )
@@ -650,7 +653,7 @@ class AtlasEngine:
             strategy=(selected.get("strategy_id") if isinstance(selected, dict) else None),
             filter_result={
                 "raw_setup_count": strategy_report.get("candidate_count", 0),
-                "common_filter_passed_count": strategy_report.get("validated_candidate_count", 0),
+                "common_filter_passed_count": passed_count,
             },
             detail={"signal": execution_state["signal"].get("signal")},
         )

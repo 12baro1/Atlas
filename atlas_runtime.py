@@ -12,6 +12,7 @@ import traceback
 from weakref import WeakValueDictionary
 import time
 from collections import defaultdict, deque
+from strategy_catalog import MOTOR_WAIT_STATUSES, SETUP_PRODUCED
 from strategy_catalog import TRADE_STRATEGY_IDS, LIVE_SETUP_STRATEGY_IDS, SPECIALIST_IDS
 from typing import Any, Dict, Optional
 from config import Config
@@ -974,7 +975,7 @@ class AtlasRuntime:
                                         reason.split(" (net RR=", 1)[0]
                                         for item in diagnostics["strategies"]
                                         if item.get("status") in {"BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT",
-                                                                  "WAIT_NO_MOTOR_SUPPORT"}
+                                                                  "WAIT_NO_MOTOR_SUPPORT", "WAIT_MOTOR_CONFLICT"}
                                         for reason in item.get("rejection_reasons") or []
                                     ],
                                 },
@@ -1365,7 +1366,7 @@ class AtlasRuntime:
                     counts = telemetry["per_strategy"][strategy_id]
                     counts["analyses"] = counts.get("analyses", 0) + 1
                     status = str(row.get("status") or "")
-                    if status in ("SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT"):
+                    if status in SETUP_PRODUCED:
                         counts["setups"] += 1
                         side = str(row.get("direction") or "").lower()
                         if side in ("long", "short"):
@@ -1391,6 +1392,10 @@ class AtlasRuntime:
                         counts["passed"] += 0 if row.get("selected") else 1
                         for reason in row.get("rejection_reasons") or []:
                             _count_reason(telemetry["rejection_reasons"], f"SINGLE_DECISION:{reason}", 64)
+                    elif status in MOTOR_WAIT_STATUSES:
+                        counts["passed"] += 1
+                        key = "no_motor_support" if status == "WAIT_NO_MOTOR_SUPPORT" else "motor_conflict"
+                        counts[key] = counts.get(key, 0) + 1
                     elif status == "BLOCKED_ENTRY_PREFLIGHT":
                         counts["passed"] += 1
                     elif status == "BLOCKED_COMMON_FILTER":

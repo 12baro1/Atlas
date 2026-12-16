@@ -100,3 +100,48 @@ def test_required_support_only_accepts_directional_positive_evidence(monkeypatch
     conflict = analyze()
     assert conflict["selected"] is None
     assert conflict["diagnostics"]["status_counts"] == {"WAIT_MOTOR_CONFLICT": 1}
+
+
+def test_motor_wait_is_a_produced_setup_across_live_and_replay_reports(monkeypatch):
+    from collections import defaultdict
+    from types import SimpleNamespace
+
+    from backtest_runner import BacktestRunner
+    from strategy_backtest import _accumulate_pipeline_metrics, _empty_pipeline_metrics
+    from telegram_command_service import TelegramCommandService
+    from tests.test_runtime_pool_integration import make_runtime
+
+    runtime = make_runtime()
+    runtime._strategy_telemetry = dict(
+        analyses=0, raw_setups_generated=0, common_filter_passed=0, common_filter_rejected=0,
+        rejection_reasons=defaultdict(int), per_strategy=defaultdict(lambda: defaultdict(int)),
+    )
+    metrics = {"smc": _empty_pipeline_metrics()}
+    runner = BacktestRunner()
+    monkeypatch.setattr(Config, "KILLZONE_ENABLED", False)
+    monkeypatch.setattr(Config, "SMC_MOTOR_CONFLICT_WAIT", True)
+    monkeypatch.setattr(orderflow, "analyze_evidence", lambda data: publish(
+        data, "orderflow_momentum", "SHORT", imbalance=-.3, trade_delta=-.2, footprint_confirmed=True))
+    for require_support in (True, False):
+        monkeypatch.setattr(Config, "SMC_MOTOR_REQUIRE_SUPPORT", require_support)
+        data, smc = native_example()
+        report = SMCModelSuite().analyze(data, smc_result=smc)
+        assert report["selected"] is None and report["validated_candidate_count"] == 0
+        assert report["diagnostics"]["common_filter_passed_count"] == 1
+        assert report["data_usage"][0]["setup_produced"]
+        assert report["data_usage"][0]["filter_reasons"]
+        runtime._accumulate_strategy_telemetry({"strategy_lab": report})
+        _accumulate_pipeline_metrics(metrics, report)
+        runner._record_strategy_diagnostics({"strategy_lab": report})
+
+    for row in (metrics["smc"], runner.strategy_observations["smc"]):
+        assert row["raw_setups"] == row["common_filter_passed"] == 2
+        assert row["selected"] == row["common_filter_rejected"] == 0
+    telemetry = runtime.strategy_telemetry()
+    assert telemetry["common_filter_rejected"] == 0
+    assert telemetry["per_strategy"]["smc"]["setups"] == 2
+    service = TelegramCommandService(SimpleNamespace(scan_status=lambda: {"strategy_telemetry": telemetry}),
+                                     "offline", "123")
+    for text in (service.handle_motors(), service.handle_statistics()):
+        assert "Destek yok: 1 | Motor çatışması: 1" in text
+    assert "Karara ulaşan: 0" in service.handle_motors()

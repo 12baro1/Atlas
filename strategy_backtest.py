@@ -30,6 +30,7 @@ from engine import AtlasEngine
 from config import Config
 from killzone_break import break_lost
 from market_plan_safety import market_entry_risk_valid
+from strategy_catalog import COMMON_FILTER_PASSED, SETUP_PRODUCED
 from strategy_outcome_journal import StrategyOutcomeJournal
 from historical_derivatives import load_historical_derivatives
 from microstructure_archive import snapshot_at as archived_microstructure_at
@@ -111,7 +112,10 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         return None
 
     planned_type = str(candidate.get("entry_type") or "MARKET").upper()
-    tp_weights = candidate.get("partial_exit_weights") or _configured_partial_tp_weights()
+    from target_ladder import four_weights_by_price
+    tp_weights = candidate.get("partial_exit_weights") or (
+        four_weights_by_price(direction, targets) if four else _configured_partial_tp_weights()
+    )
     plan_state = {
         "entry": planned_entry, "stop_loss": stop,
         "tp1": candidate.get("tp1"), "tp2": candidate.get("tp2"), "tp3": candidate.get("tp3"),
@@ -200,6 +204,23 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                 simulation_candles = future_candles[candidate_index:candidate_index + max_bars]
                 simulation_horizon = max_bars
                 break
+            # A replacement at the open cannot depend on later intrabar touches.
+            if not verified_limit:
+                fallback_ok, _, _ = market_fallback_check(
+                    candidate_open, planned_entry, stop, targets[0], direction,
+                    {"atr": candidate.get("atr")}, maker_fee_rate=maker_fee,
+                    taker_fee_rate=taker_fee, spread_rate=spread_rate, slippage_rate=slippage_rate,
+                )
+                if fallback_ok:
+                    fill_index = candidate_index
+                    fill_candle = candidate_candle
+                    fill_open = candidate_open
+                    entry = fill_open
+                    entry_type = "MARKET_FALLBACK"
+                    simulation_start_offset = candidate_index
+                    simulation_candles = future_candles[candidate_index:candidate_index + max_bars]
+                    simulation_horizon = max_bars
+                    break
             if touched:
                 fill_index = candidate_index
                 fill_candle = candidate_candle
@@ -222,21 +243,6 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                 break
             if verified_limit:
                 continue
-            fallback_ok, _, _ = market_fallback_check(
-                candidate_open, planned_entry, stop, targets[0], direction,
-                {"atr": candidate.get("atr")}, maker_fee_rate=maker_fee,
-                taker_fee_rate=taker_fee, spread_rate=spread_rate, slippage_rate=slippage_rate,
-            )
-            if fallback_ok:
-                fill_index = candidate_index
-                fill_candle = candidate_candle
-                fill_open = candidate_open
-                entry = fill_open
-                entry_type = "MARKET_FALLBACK"
-                simulation_start_offset = candidate_index
-                simulation_candles = future_candles[candidate_index:candidate_index + max_bars]
-                simulation_horizon = max_bars
-                break
             target_already_hit = any(
                 (float(candidate_candle.high) >= target if direction == "LONG" else float(candidate_candle.low) <= target)
                 for target in targets
@@ -285,6 +291,9 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         if target is None:
             return None
         targets[0] = target
+        basis = candidate.get("partial_exit_weight_basis") or (candidate.get("risk_plan") or {}).get("partial_exit_weight_basis")
+        if basis == "price_rank" or not candidate.get("partial_exit_weights"):
+            tp_weights = four_weights_by_price(direction, targets)
     if not valid_geometry(direction, entry, stop, targets):
         return None
     risk = entry - stop if direction == "LONG" else stop - entry
@@ -530,9 +539,9 @@ def _accumulate_pipeline_metrics(metrics_by_strategy, report):
         # The live report changes raw candidates' status after filtering and
         # selection. These terminal statuses preserve the original pipeline
         # stage without relying on mutable candidate objects.
-        if status in {"BLOCKED_COMMON_FILTER", "SELECTED", "FILTERED_NOT_SELECTED"}:
+        if status in SETUP_PRODUCED:
             metrics["raw_setups"] += 1
-        if status in {"SELECTED", "FILTERED_NOT_SELECTED"}:
+        if status in COMMON_FILTER_PASSED:
             metrics["common_filter_passed"] += 1
         elif status == "BLOCKED_COMMON_FILTER":
             metrics["common_filter_rejected"] += 1

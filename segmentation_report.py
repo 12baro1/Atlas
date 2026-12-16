@@ -40,10 +40,11 @@ def classify_tp_behavior(trade):
         hits = set()
     reason = str(trade.get("exit_reason") or trade.get("close_reason") or "").upper()
     result = str(trade.get("result") or "").upper()
-    if 1 in hits:
+    hits.intersection_update({1, 2, 3, 4})
+    if hits:
         if result == "LOSS" or "STOP" in reason:
             return "TP1_THEN_STOP"
-        return "TP3_HIT" if 3 in hits else "TP2_HIT" if 2 in hits else "TP1_HIT"
+        return f"TP{max(hits)}_HIT"
     if "STOP" in reason or "STOP_LOSS" in reason or result == "LOSS":
         return "FULL_STOP"
     if result == "WIN" and ("TARGET" in reason or "TP" in reason):
