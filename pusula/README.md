@@ -2,6 +2,10 @@
 
 Pusula, 10 Gate USDT sürekli vadeli kontratını dört saatlik kapanışlarda karşılaştıran bağımsız araştırma aracıdır. Atlas'ın tarayıcısını, sinyal kurallarını, Telegram servisini ve hesaplarını kullanmaz. Yalnızca herkese açık fiyatları okur. Python 3.10 veya üstü yeterli.
 
+## Seyir · ortak risk karşılaştırması
+
+[Deney planı ve sonuçlar](SEYIR_RISK.md). Yeni 26 kontratta önceki Seyir, dört saatlik çıkış, ortak risk sınırı ve bir dakika gecikme senaryolarını karşılaştırmak için `python3 -m pusula.seyir_risk --export kontrol.json` çalıştırın. Kontrol grubunda isabet artarken toplam net kazanç azaldı. Bu deney standart taramayı etkilemez.
+
 ## Seyir · düşüş sonrası toparlanma
 
 [Deney kuralları, örneklem sınırları ve doğrulama sonuçları](SEYIR.md). Doğrudan giriş ile bir dakikalık teyidi karşılaştırmak için `python3 -m pusula.seyir --export seyir.json` çalıştırın. Yeni dönem için `python3 -m pusula.seyir --forward` kullanın. Bu deney Binance USDT sürekli vadeli verisi kullanır. Emir göndermez.
