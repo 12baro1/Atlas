@@ -2,6 +2,10 @@
 
 Pusula, 10 Gate USDT sürekli vadeli kontratını dört saatlik kapanışlarda karşılaştıran bağımsız araştırma aracıdır. Atlas'ın tarayıcısını, sinyal kurallarını, Telegram servisini ve hesaplarını kullanmaz. Yalnızca herkese açık fiyatları okur. Python 3.10 veya üstü yeterli.
 
+## Seyir · düşüş sonrası toparlanma
+
+[Deney kuralları, örneklem sınırları ve doğrulama sonuçları](SEYIR.md). Doğrudan giriş ile bir dakikalık teyidi karşılaştırmak için `python3 -m pusula.seyir --export seyir.json` çalıştırın. Yeni dönem için `python3 -m pusula.seyir --forward` kullanın. Bu deney Binance USDT sürekli vadeli verisi kullanır. Emir göndermez.
+
 ## Kullanım
 
 Depo kökünde çalıştırın.
