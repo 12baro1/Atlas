@@ -58,9 +58,19 @@ Geliştirmedeki 50 kontratta 134 işlemden 107'si kazandı. İsabet %79,9, net +
 
 ## Gate vadeli kontrolü
 
-Atlas'ın mevcut Telegram grubunda `/seyir` servis listesindeki ilk beş uygun kontratı gösterir. `/seyir BTC` yalnızca BTC'yi sorgular. Aynı bot, grup ve VPS servisi kullanılır. Ek anahtar gerekmez. Mevcut tarama, SMC kararı, havuz, takip ve emir kilidi değişmez. Komut çağrılmadıkça veri isteği veya bildirim oluşturmaz.
+Atlas'ın mevcut Telegram grubunda `/seyir` servis listesindeki ilk beş uygun kontratı gösterir. `/seyir BTC` yalnızca BTC'yi sorgular. Aynı bot, grup ve VPS servisi kullanılır. Ek anahtar gerekmez. Seyir ek piyasa verisini yalnızca komutla ister. Bildirim veya takip başlatmaz.
 
-Komut, Gate USDT sürekli vadeli piyasasından 22 kapanmış dört saatlik mum alır. İlk 21 mumdan eşik hesaplar, son mum bekleme dönemidir. Güncel dört saatlik dönemde yalnızca kapanmış dakikaları inceler. Eşik altından dönüş, bekleme dakikası ve fiyat bandı birlikte gözlenirse teyit zamanını TSİ ile gösterir. Yüzde, son dakika kapanışının eşiğe göre farkıdır. Eksik ya da eski veride BEKLE döner. Teyit geçmiş bir olaydır. Bu sorgu önceki açık pozisyonları, diğer sembollerin bir saatlik teyitlerini veya ortak risk bütçesini takip etmez. Bu nedenle giriş çağrısı yapmaz.
+### Atlas havuzuyla birlikte kullanım
+
+Atlas, SMC planını seçtikten sonra uygun LONG planlarına taramadaki kapanmış dört saatlik mumlardan hesapladığı Seyir eşiğini ekler. Bu bilgi havuzda saklanır. `/havuz`, `/setup BTC`, `/eniyi5` ve `/eniyi10` kartlarındaki SMC giriş farkı, planlanan girişin eşiğe göre yüzdesidir. Pozitif değer girişin eşikten yukarıda olduğunu gösterir. Bu satır dakika teyidi vermez. Mumlar eksikse, eşik hesaplanamazsa veya dört saatlik dönem biterse satır gösterilmez. Önceden kaydedilmiş planlar normal taramada yeniden doğrulandıklarında güncellenir.
+
+`/seyir havuz` sıralamada bulunan ve servis envanterinde kalan ilk beş uygun SMC LONG planının güncel Gate verisini ayrı olarak kontrol eder. Uygun plan yoksa envanterden başka coin seçmez. Sorgu sırasında değişen veya süresi dolan planın sonucu gösterilmez. MARKET giriş kontrolü yine `/setup BTC` gibi bir komutla yapılır.
+
+Havuz kabulü, puanlama, risk, üç veya dört hedef, SHORT planları ve emir kilidi aynen korunur. `/havuz` ve `/seyir havuz` takip başlatmaz. Mevcut `/ekle`, `/eniyi5` ve `/eniyi10` komutları uygun SMC planlarını takibe alır. Seyir tek başına havuza plan ekleyemez.
+
+### Dakika kontrolü
+
+Seyir sorgusu Gate USDT sürekli vadeli piyasasından 22 kapanmış dört saatlik mum alır. İlk 21 mumdan eşik hesaplar, son mum bekleme dönemidir. Güncel dört saatlik dönemde yalnızca kapanmış dakikaları inceler. Eşik altından dönüş, bekleme dakikası ve fiyat bandı birlikte gözlenirse teyit zamanını TSİ ile gösterir. Yüzde, son dakika kapanışının eşiğe göre farkıdır. Eksik ya da eski veride BEKLE döner. Teyit geçmiş bir olaydır. Bu sorgu önceki açık pozisyonları, diğer sembollerin bir saatlik teyitlerini veya ortak risk bütçesini takip etmez. Bu nedenle giriş çağrısı yapmaz.
 
 ### Arşiv deneyi
 
