@@ -24,3 +24,12 @@ Seçim gerekçesi 2021–2024 yıllarının her birinde pozitif net R, en iyi ü
 5. Tek bir R tutarını her sembol için eşit say. Aynı anda birden fazla coin risk taşıyabilir. En büyük düşüşü aynı dört saatlik dilimde kapananları birlikte toplayarak hesapla. Giriş günü yoğunlaşmasını ve en iyi üç giriş günü olmadan sonucu ayrıca göster. Fiyat boşluğu hassasiyeti için stopların ilgili mumun en düşük fiyatından çıktığı ayrı bir uç senaryo göster. Bu, gerçek dolum tahmini değildir.
 
 Geliştirme ve kontroller ayrı başlatılır. Sembol evrenleri, kontrol tarihleri, ana aday ve başarı eşiği sonuçlar görüldükten sonra değiştirilmeyecek.
+
+## İkinci hipotez · dakikalık geri alış teyidi
+
+İlk kurallar zaman kontrolünden geçmedi. 10 Ekim 2025'te tek bir giriş gününde ilk grupta −6,64R, ek sembollerde −5,39R oluştu. İlk iki kontrol artık ikinci hipotez için geliştirme verisidir. Aşağıdaki ek test yeni 10 sözleşmede sonuçlara bakmadan sabitlenir. Başarı eşiği değişmez. Tek bir yeni kontrolü geçmek de ileri doğrulamanın yerini tutmaz.
+
+- Yeni grup, Binance USDT sürekli vadeli NEAR, FIL, SAND, AXS, GALA, CRV, ALGO, HBAR, RUNE ve ICP. 1 Ocak 2023 – 15 Aralık 2026 UTC. İşlem sayısı kazanma oranına göre sembol eklenmez veya çıkarılmaz.
+- İlk sürümün pencerelerini aynı takvimde gölge kayıt olarak izlemeye devam et. Her pencere için **ilk** aşağı geçişi bir dakikalık dilimlerle bul. Aynı dört saat içinde bir dakikalık mum limitin üstünde kapanırsa bir tam dakika daha bekle. Sadece bir sonraki açılış limit ile limit artı ilk risk mesafesinin %10'u arasında kalırsa giriş varsay. Bu tek denemeden sonra daha iyi fiyat arama. Öncesinde ilk stop veya seviye geri alındıktan sonra hedef görülmüşse, zaman aşılırsa veya aynı sembolde önceki pozisyon sürüyorsa pas geç.
+- İlk stop ve hedefi koru. 1R yeni giriş ile ilk stop arasındaki farktır. Girişten itibaren ilk temasları dakika bazında işle. Dakikada iki temas varsa stop önce gelir. En geç ilk pencerenin başlangıcından 24 saat sonra çık. Fonlama için girişten sonraki sınırları ilgili dakika kapanışlarından hesapla. Lehte ödemeleri yine yok say. Yalnızca gözlem. Mumlar emir defteri sırasını veya gerçek kaymayı göstermez.
+- Dakika verisi ilk dört saatin OHLC verisi ile tutarlı olmalı. Boş, eksik, mükerrer ya da zaman dışı veride dur. Gelecekteki işlemleri sıraya koymak için önceki gölge işlemin kapandığı zamandan önce yeni fırsat aranmaz. Teyitli işlem daha uzun sürerse onun kapanışı da beklenir. Kontrol grubunda hem ilk sürümü hem teyitli sürümü yayımla.

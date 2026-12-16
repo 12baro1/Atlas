@@ -67,7 +67,7 @@ def parse(symbol, candles, events, start, stop, step):
     # SOL also has historical 2h and 4h settlements. Never collapse them onto the 8h grid.
     if not set(range(start, stop, 2*BAR)) <= rates.keys() <= set(range(start, stop, 7200)):
         raise ValueError('Fonlama takvimi eksik')
-    if symbol == 'SOL' and step == DAY:
+    if symbol == 'SOL':
         # During the November 2022 schedule change, eight-hour checks alone
         # would miss a lost two-hour settlement.
         required = set(range(utc('2022-11-09T16:00'), utc('2022-11-10T04:00'), 14400))
