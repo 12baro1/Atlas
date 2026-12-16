@@ -135,6 +135,7 @@ Token'ı depoya veya sohbetlere yazma. `ATLAS_TELEGRAM_CHAT_ID` yalnızca izin v
 Komutlar **sadece slash (`/`) formatında** çalışır:
 - `/btc` `/eth` `/sol` — Hızlı coin analizi
 - `/analiz BTC` — Belirtilen coin analizi
+- `/seyir` veya `/seyir BTC` — Gate USDT vadeli listesinin ilk beşini veya tek bir kontratı [Seyir](pusula/SEYIR_RISK.md#gate-vadeli-kontrolü) ile gözlemler. Sinyal veya takip oluşturmaz.
 - `/20tara` `/30tara` `/50tara` `/100tara` — N piyasa tara
 - `/tumtara` — Tüm desteklenen USDT perpetual piyasaları tara
 - `/kapat ERA` — Açık Atlas takibinde alınmış TP’leri korur, kalan miktarı son 60 saniyede Atlas’ın doğruladığı fiyattan kapatır. Fiyat doğrulanamazsa takip açık kalır. Gate’e emir göndermez; komisyon ve spread/kayma sinyal tahminidir. Grup kullanımı için `ATLAS_TELEGRAM_OWNER_ID` (veya zaten tanımlı `ATLAS_GATE_READ_CHAT_ID`) Telegram kullanıcı ID’si olmalı.

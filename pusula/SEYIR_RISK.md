@@ -55,3 +55,28 @@ JSON çıktısındaki `decisions` bölümünde giriş dakikası, coin, son bir s
 Ortak risk kuralında 41 kazanç ve 13 kayıp var. Ortalama kazanç 0,18R ve ortalama kayıp 0,41R. Kâr faktörü 1,39. 2023, 2024, 2025 ve 2026 için giriş yılına göre sırasıyla +0,13R, +3,15R, −1,84R ve +0,63R ölçüldü. 2026 dönemi 15 Aralık dahil. Kapanan işlemlere göre en büyük düşüş 3,43R. Eşzamanlı ilk stop riski önceki sürümde 12R iken bu sürümde 11R oldu.
 
 Geliştirmedeki 50 kontratta 134 işlemden 107'si kazandı. İsabet %79,9, net +11,50R ve en iyi üç gün hariç +2,62R oldu. Bu değerler seçimde kullanıldı. Kontrol grubunda daha yüksek isabetle birlikte daha düşük toplam net kazanç gözlendi. 60 işlem ve ilk üç gün hariç pozitif sonuç eşikleri geçilemedi. Canlı sinyal kuralları değişmedi.
+
+## Gate vadeli kontrolü
+
+Atlas'ın mevcut Telegram grubunda `/seyir` servis listesindeki ilk beş uygun kontratı gösterir. `/seyir BTC` yalnızca BTC'yi sorgular. Aynı bot, grup ve VPS servisi kullanılır. Ek anahtar gerekmez. Mevcut tarama, SMC kararı, havuz, takip ve emir kilidi değişmez. Komut çağrılmadıkça veri isteği veya bildirim oluşturmaz.
+
+Komut, Gate USDT sürekli vadeli piyasasından 22 kapanmış dört saatlik mum alır. İlk 21 mumdan eşik hesaplar, son mum bekleme dönemidir. Güncel dört saatlik dönemde yalnızca kapanmış dakikaları inceler. Eşik altından dönüş, bekleme dakikası ve fiyat bandı birlikte gözlenirse teyit zamanını TSİ ile gösterir. Yüzde, son dakika kapanışının eşiğe göre farkıdır. Eksik ya da eski veride BEKLE döner. Teyit geçmiş bir olaydır. Bu sorgu önceki açık pozisyonları, diğer sembollerin bir saatlik teyitlerini veya ortak risk bütçesini takip etmez. Bu nedenle giriş çağrısı yapmaz.
+
+### Arşiv deneyi
+
+```bash
+python3 -m pusula.gate_replay --export gate-seyir.json
+```
+
+Ayrı çalışan bu komut Gate'in halka açık vadeli mum API'sini ve aylık `futures_usdt/candlesticks_1m` ile `futures_usdt/funding_applies` arşivlerini kullanır. İlk çalışma çok sayıda indirme yapar. Varsayılan önbellek `~/.cache/pusula/gate` dizinidir. Dört saatlik mumlar ve dakikalık fiyat aralıkları karşılaştırılır. Tam bloklarda dört fiyat da eşleşmelidir. Arşiv ve API hacim toplamları bazı bloklarda farklıdır. Hacim büyüklüğü dolum veya likidite garantisi olarak kullanılmaz. Fiyatsız dakikalar doldurulmaz. Eksik dakika öncesinde tamamlanan çıkışlar korunur. Teyit veya çıkış belirlenemezse aday eksik sayılır ve o kontrat için pencere başlangıcından itibaren 24 saat yeni giriş engellenir. Kapsamda boşluk varsa sonuç onaylanamaz.
+
+1 Ocak 2024 – 30 Kasım 2026 UTC. Pusula'nın sabit BTC, ETH, SOL, XRP, ADA, DOGE, LINK, AVAX, LTC ve BCH listesi kullanıldı. Önceki Binance deneylerinin tarih ve sembolleriyle örtüşür. Bu, bağımsız bir ileri test değildir. 106 adaydan 28'inde gereken dakika geçmişi eksikti. İki aday önceki pencereyle çakıştı. Eksikler diğer sembollerin eşleşmesini ve bütçeyi de etkileyebilir. Aşağıdaki sonuçlar gözlenebilen örnekle sınırlıdır. Önceki komisyon ve kayma varsayımları ile yalnızca aleyhte fonlama kullanıldı. Gerçek hesap ücretleri ve emir defteri ölçülmedi.
+
+| Gate | İşlem | Giriş günü | İsabet | Net R | Çift gider R | En iyi üç gün hariç R |
+|---|---:|---:|---:|---:|---:|---:|
+| Seyir | 22 | 9 | %63,6 | +1,45 | +1,07 | −1,33 |
+| 4 saat | 22 | 9 | %68,2 | +0,14 | −0,23 | −0,92 |
+| Ortak risk | 13 | 4 | %76,9 | +0,71 | +0,49 | −0,19 |
+| Bir dakika gecikme | 6 | 3 | %66,7 | +0,49 | +0,41 | 0,00 |
+
+Ortak riskte 10 kazanç, 3 kayıp, işlem başına +0,055R, kâr faktörü 1,60 ve açık işlemler dahil en yüksek düşüş 1,84R ölçüldü. Bu 13 işlemin tamamı 2025'te gerçekleşti. Örneklem ve farklı yıllarda dayanıklılık koşulları sağlanmadı. Karar BEKLE.

@@ -966,6 +966,8 @@ class TelegramCommandService:
             return parts[0].upper() if _is_symbol_input(parts[0]) else None
         if command and command.handler in {"handle_best_five", "handle_best_ten"}:
             return "FIRSAT KONTROLÜ"
+        if command and command.handler == "handle_seyir":
+            return "SEYİR"
         if command and command.handler == "handle_killzone" and len(parts) == 1:
             return None
         if not command or command.handler not in {"handle_analyze_symbol", "handle_liquidity", "handle_setup_symbol", "handle_killzone"}:
@@ -1197,6 +1199,10 @@ class TelegramCommandService:
 
     def handle_help(self) -> str:
         return format_help_text()
+
+    def handle_seyir(self, symbol=None) -> str:
+        from pusula.gate_seyir import observe
+        return observe(tuple(self.runtime.symbols), symbol)
 
     def handle_analyze_symbol(self, symbol: str) -> str:
         """Handle /btc, /eth, /sol, /analiz BTC"""
