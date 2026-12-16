@@ -4,6 +4,10 @@ Atlas, Gate.io USDT perpetual piyasalarını analiz eder. VPS canlı taramasınd
 
 **Bu sürüm analiz aracıdır; otomatik al-sat yapmaz.** Borsaya emir veya pozisyon göndermez. Analiz için herkese açık piyasa verilerini kullanır. Gate.io public futures API anahtarı gerekmez.
 
+## Vadeli işlem araştırmaları
+
+[**Pusula**](pusula/README.md) bağımsız geçmiş deneylerini içerir. [Ayna](pusula/AYNA.md) ile geçmiş grafiğin devamını görmeden karar verebilir, [Ritim](pusula/RITIM.md) ile portföyleri ve İkiz ile iki borsanın fonlama farklarını sınayabilirsiniz. Mevcut canlı taramayı değiştirmez.
+
 ## Gereksinimler
 
 - Ubuntu (UserLAnd) veya Linux

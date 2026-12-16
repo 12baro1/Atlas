@@ -125,6 +125,11 @@ def experiment(cache):
     for s in SYMBOLS:
         markets[s].rates[END] = final_rate(cache, s)
     control = evaluate(markets, (2025, 2026), (winner,))[winner]
+    # Diagnostic only. Never reselect the launch day from these outcomes.
+    for y, row in control.items():
+        a, b = utc(f'{y}-01-01'), min(END, utc(f'{y+1}-01-01'))
+        row['offsets'] = [row['net']] + [
+            simulate(markets, a+i*DAY, b, winner)['net'] for i in range(1, 7)]
     return dict(dev=dev, winner=winner, control=control, passed=passed(control, False))
 
 
@@ -147,6 +152,8 @@ def main():
     print(f"Kontrol · {r['winner']}   Net     2× gider   Düşüş    Aktif hafta")
     for y, v in r['control'].items():
         print(f"{y:16} {v['net']:8.2%} {v['stress']:9.2%} {v['dd']:8.2%} {v['n']:8}")
+        print(f"  Fiyat {v['net']+v['costs']+v['funding']:+.2%} · Fonlama {-v['funding']:+.2%}"
+              f" · İşlem gideri {-v['costs']:+.2%} · Artıda başlangıç {sum(x > 0 for x in v['offsets'])}/7")
     print('İleri gözlem adayı' if r['passed'] else 'BEKLE · Kontrol geçilmedi')
     print('Geçmiş simülasyonu. Emir gönderilmez.')
     return 0
