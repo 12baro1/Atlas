@@ -15,6 +15,7 @@ Amacı: "Bu sinyal filtresi gerçekten edge (beklenti) üretiyor mu?" sorusunu y
 import logging
 import math
 
+from strategy_catalog import COMMON_FILTER_PASSED
 from timing import replay_candle_window
 from config import Config
 from execution_costs import estimate_plan_cost, realized_trade_cost, adverse_funding_cost_r
@@ -576,7 +577,7 @@ class BacktestRunner:
             stage = str(row.get("rejection_stage") or "").upper()
             if row.get("direction") in {"LONG", "SHORT"}:
                 item["raw_setups"] += 1
-            if status in {"FILTERED_SETUP", "FILTERED_NOT_SELECTED", "SELECTED"}:
+            if status in COMMON_FILTER_PASSED:
                 item["common_filter_passed"] += 1
             if status == "SELECTED" or row.get("selected") is True:
                 item["selected"] += 1

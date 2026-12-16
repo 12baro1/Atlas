@@ -30,6 +30,7 @@ from engine import AtlasEngine
 from config import Config
 from killzone_break import break_lost
 from market_plan_safety import market_entry_risk_valid
+from strategy_catalog import COMMON_FILTER_PASSED, SETUP_PRODUCED
 from strategy_outcome_journal import StrategyOutcomeJournal
 from historical_derivatives import load_historical_derivatives
 from microstructure_archive import snapshot_at as archived_microstructure_at
@@ -538,9 +539,9 @@ def _accumulate_pipeline_metrics(metrics_by_strategy, report):
         # The live report changes raw candidates' status after filtering and
         # selection. These terminal statuses preserve the original pipeline
         # stage without relying on mutable candidate objects.
-        if status in {"BLOCKED_COMMON_FILTER", "SELECTED", "FILTERED_NOT_SELECTED"}:
+        if status in SETUP_PRODUCED:
             metrics["raw_setups"] += 1
-        if status in {"SELECTED", "FILTERED_NOT_SELECTED"}:
+        if status in COMMON_FILTER_PASSED:
             metrics["common_filter_passed"] += 1
         elif status == "BLOCKED_COMMON_FILTER":
             metrics["common_filter_rejected"] += 1

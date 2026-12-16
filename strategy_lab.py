@@ -13,6 +13,7 @@ from statistics import median
 from strategies.orderflow.strategy import _ORDERBOOK_ENGINE
 from strategies.candidate import STRATEGY_NAMES, _configured_partial_tp_weights, _raw_candidate
 from market_plan_safety import market_entry_distance_ok
+from strategy_catalog import COMMON_FILTER_PASSED, MOTOR_WAIT_STATUSES, SETUP_PRODUCED
 from strategy_catalog import TRADE_STRATEGY_IDS, LIVE_SETUP_STRATEGY_IDS, SPECIALIST_IDS
 from shared.analysis_services import _current_price, _entry_reference
 from shared.microstructure_services import _trade_flow
@@ -432,18 +433,12 @@ def _regime_fit(strategy_id, regime):
 
 # Strateji başına veri kullanım raporu upstream `_STRATEGY_INPUT_FIELDS`
 # eşlemesiyle üretilir; yalnızca stratejinin gerçekten okuduğu alanlar raporlanır.
-_SETUP_PRODUCED_STATUSES = {
-    "RAW_SETUP", "FILTERED_SETUP", "SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_COMMON_FILTER",
-    "BLOCKED_ENTRY_PREFLIGHT",
-}
-
-
 def _setup_produced(status):
-    return status in _SETUP_PRODUCED_STATUSES
+    return status in SETUP_PRODUCED
 
 
 def _common_filter_result(status):
-    if status in {"SELECTED", "FILTERED_NOT_SELECTED", "BLOCKED_ENTRY_PREFLIGHT"}:
+    if status in COMMON_FILTER_PASSED:
         return "PASSED"
     if status == "BLOCKED_COMMON_FILTER":
         return "REJECTED"
@@ -1367,7 +1362,7 @@ class SevenStrategyLab:
 
         status_rank = {
             "SELECTED": 4, "FILTERED_NOT_SELECTED": 3, "BLOCKED_ENTRY_PREFLIGHT": 2,
-            "BLOCKED_COMMON_FILTER": 1,
+            "BLOCKED_COMMON_FILTER": 1, **dict.fromkeys(MOTOR_WAIT_STATUSES, 2),
         }
         if alternatives:
             smc_index = next(i for i, item in enumerate(results) if item["strategy_id"] == "smc")
@@ -1444,7 +1439,7 @@ class SevenStrategyLab:
                 "analysis_features": list(usage.get("analysis_features") or []),
                 "shared_source_status": dict(usage.get("shared_source_status") or {}),
             }
-            if status in {"BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT"}:
+            if status in MOTOR_WAIT_STATUSES or status in {"BLOCKED_COMMON_FILTER", "BLOCKED_ENTRY_PREFLIGHT"}:
                 row["filter_reasons"] = list(item.get("rejection_reasons") or [])
             elif status == "FILTERED_NOT_SELECTED":
                 row["filter_reasons"] = [
@@ -1468,7 +1463,7 @@ class SevenStrategyLab:
             "diagnostics": {
                 "strategy_count": len(diagnostic_rows),
                 "raw_setup_count": len(generated),
-                "common_filter_passed_count": len(eligible),
+                "common_filter_passed_count": sum(item.get("status") in COMMON_FILTER_PASSED for item in generated),
                 "specialist_count": len(specialist_evidence),
                 "candidate_count": len(generated),
                 "validated_candidate_count": len(eligible),

@@ -88,6 +88,14 @@ def split_message(value: str, limit: int = MAX_MESSAGE_LENGTH) -> list[str]:
     return chunks
 
 
+def _motor_wait_lines(item):
+    unsupported = item.get("no_motor_support", 0)
+    conflict = item.get("motor_conflict", 0)
+    if not (unsupported or conflict):
+        return []
+    return [f"Filtre sonrası bekleyenler · Destek yok: {unsupported} | Motor çatışması: {conflict}"]
+
+
 def _confirmed_targets(plan):
     return [f"TP{level}" for level in sorted(displayed_target_number(plan, i)
                                              for i in confirmed_target_levels(plan))]
@@ -1446,10 +1454,11 @@ class TelegramCommandService:
                 "",
                 label.upper(),
                 f"Analiz: {item.get('analyses', 0)} | LONG: {item.get('long', 0)} | SHORT: {item.get('short', 0)}",
-                f"Karara ulaşan: {item.get('passed', 0)} | Havuz doğrulaması: {validations.get(key, 0)}",
+                f"Karara ulaşan: {item.get('selected', 0)} | Havuz doğrulaması: {validations.get(key, 0)}",
                 f"Setup: {item.get('setups', 0)} | Filtreyi geçti: {item.get('passed', 0)} | Elendi: {item.get('rejected', 0)}",
                 f"Setup yok: {no_setup} | Veri eksik: {item.get('missing_data', 0)} | Hata: {item.get('errors', 0)}",
             ])
+            lines.extend(_motor_wait_lines(item))
         lines.extend(["", "ANALİZ UZMANLARI — yalnızca kanıt üretir"])
         for key, label in (SMC_ADVISORY_MODELS if live else SPECIALIST_LABELS).items():
             item = specialists.get(key) or {}
@@ -2202,6 +2211,7 @@ class TelegramCommandService:
                 f"{item.get('passed', 0)} geçti | {item.get('rejected', 0)} elendi | "
                 f"{no_setup} setup yok"
             )
+            lines.extend(_motor_wait_lines(item))
             for reason in (item.get("top_reasons") or [])[:1]:
                 lines.append(f"  {reason['count']} kez · {reason['reason']}")
         lines.extend(["", "ANALİZ UZMANLARI (setup üretmez)"])
