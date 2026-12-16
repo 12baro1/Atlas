@@ -15,3 +15,11 @@ Binance USDT sürekli vadeli işlemleri. BTC, ETH, SOL, XRP, ADA, DOGE, LINK, AV
 - Kalabalık. Son 21 tam günün toplam fonlaması en yüksek üç kontratta short, en düşük üçte long. Her biri 1/6.
 
 Eşitliklerde sabit sembol sırası kullanılır. Pozitif sonuç gelecekte kârı garanti etmez. Küçük örneklemde riskin olduğundan düşük ölçülmesi mümkündür.
+
+## Geliştirme sonrası sabitlenen ikinci tur
+
+İlk üç modelin her biri en az bir yılda düşüş sınırını aştı. Yarış ve Kalabalık'ın yarı boyutlu sürümlerini ve ikisini eşit birleştiren Örgü'yü denedik. Örgü, portföyün dörtte birini Yarış'a ve dörtte birini Kalabalık'a ayırır. Aynı sembolde ters ağırlıklar emir masrafından önce birbirini götürür. Dengelemede toplam mutlak hedef %50'yi aşmaz. Long ve short taraflarının hedef nominal değerleri eşittir. Bu, piyasa riskini sıfırlamaz.
+
+Yarım yarış ve Örgü ilk aşamayı geçti. Geliştirmede iki kat giderde yıllık medyanı daha yüksek olan **Örgü** tek kontrol adayı olarak sabitlendi. 2024 net sonucu negatif. Kontrolde farklı bir kurala geçilmeyecek. Düşüş sınırı hem normal hem çift maliyete uygulanır.
+
+Veri incelemesinde SOL için geçmişte iki ve dört saatte bir ek fonlama kayıtları bulundu. Sekiz saatlik ana takvime ek olarak bunların hepsi hesaba girer. 00 UTC tutarları önceki kapanışla, gün içindeki oranlar günün açılışıyla yaklaşık hesaplanır. Her yılda son kısa hafta da sayılır. Günlük düşüş gün içi kaybı göstermez.
