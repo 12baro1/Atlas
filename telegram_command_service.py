@@ -42,6 +42,8 @@ import requests
 
 from opportunity_pool import get_opportunity_pool
 from pusula.pool_context import pool_line
+from pusula.seyir_v2 import summary as shadow_summary, exposure, tracking_line
+from config import Config
 from telegram_commands import (
     TELEGRAM_COMMANDS,
     TelegramCommand,
@@ -1403,7 +1405,39 @@ class TelegramCommandService:
             partial_exit_weights=(getattr(item, "execution_costs", None) or {}).get("partial_exit_weights")))
 
         context = pool_line(item, int(time.time() * 1000))
-        return f"{card}\n{context}" if context else card
+        shadow = self._shadow_lines(pool, [item]).get(item.symbol)
+        return "\n".join(filter(None, (card, context, shadow)))
+
+    def _shadow_lines(self, pool, items):
+        if not Config.SEYIR_V2_SHADOW:
+            return {}
+        now = int(time.time()*1000)
+        lines = {}
+        for item in items:
+            note = getattr(item, "seyir_v2", None)
+            if line := shadow_summary(note, item.symbol, item.direction, now):
+                lines[item.symbol] = line
+        if not lines:
+            return {}
+        try:
+            positions = pool.tracking.shadow_positions(self.chat_id)
+            symbols = set(lines).union(symbol for symbol, _ in positions)
+            correlations = self.runtime.market_correlations(shadow_symbols=symbols) if len(symbols) > 1 else {}
+            correlations = correlations if isinstance(correlations, dict) else {}
+            labels = {"LIMIT": "3 sinyal sınırı", "CORRELATED": "ortak risk",
+                      "DUPLICATE": "zaten açık", "UNKNOWN": "korelasyon eksik"}
+            for item in items:
+                if item.symbol not in lines or item.seyir_v2.get("verdict") != "PASS":
+                    continue
+                risk = exposure(item.symbol, item.direction, positions, correlations)
+                if risk == "OK":
+                    positions.append((item.symbol, item.direction))
+                else:
+                    lines[item.symbol] = f"V2 gölge · BEKLE · {labels[risk]}"
+        except Exception as exc:
+            self.logger.warning("Shadow portfolio unavailable | %s", type(exc).__name__)
+            return {key: "V2 gölge · BEKLE · risk verisi yok" for key in lines}
+        return lines
 
     def handle_history(self) -> str:
         """Show recent completed and invalidated signal records."""
@@ -1705,12 +1739,15 @@ class TelegramCommandService:
                 return f"{title}\nBu sorguda güncel MARKET girişi doğrulanamadı. Karar: ATLA."
             return f"{title}\nDoğrulanmış setup havuzu boş."
         lines = [title]
+        shadow = self._shadow_lines(pool, best)
         for index, item in enumerate(best, 1):
             lines.append(f"{index}. {item.symbol.replace(':USDT','')} | {item.direction} | "
                          f"{_format_strategy_name(item.strategy_name)} | {_format_rr(item.net_rr_after_costs)}")
             lines.append(format_plan_levels(item.entry_price, item.stop_loss, item.tp1, item.tp2, item.tp3, tp4=getattr(item, "tp4", None), direction=item.direction))
             if context := pool_line(item, int(time.time() * 1000)):
                 lines.append(context)
+            if item.symbol in shadow:
+                lines.append(shadow[item.symbol])
             if count == 20 and item.entry_type == "MARKET":
                 lines.append("MARKET · Güncel giriş kontrolü için /setup " + item.symbol.split("/")[0])
             if getattr(item, "killzone", None):
@@ -1887,6 +1924,9 @@ class TelegramCommandService:
                     card.append(f"{label} · {progress}" if progress else label)
                 if state in {"ACTIVE", "WAITING", "MARKET", "AMBIGUOUS"}:
                     card.extend(_format_islemler_levels(plan, state))
+                    if state == "ACTIVE" and Config.SEYIR_V2_SHADOW:
+                        if line := tracking_line(plan, int(time.time()*1000)):
+                            card.append(line)
                     if state == "MARKET":
                         card.append("Emir gönderilmedi; sanal MARKET referansı henüz doğrulanmadı.")
                 else:
@@ -2274,6 +2314,13 @@ class TelegramCommandService:
         symbol = (learning.get("last_analysis_symbol") or "").removesuffix(":USDT")
         score_detail = f"{symbol} · {delta:+g} puan" if symbol and delta is not None else "veri yok"
         validation_detail = f"{oos_records} kayıt · Grup başına en az {oos_minimum}" if oos_records is not None else "henüz hesaplanmadı"
+        shadow = []
+        if Config.SEYIR_V2_SHADOW:
+            from pusula.seyir_audit import panel
+            try:
+                shadow = panel(get_opportunity_pool().tracking.iter_tracked(self.chat_id))
+            except Exception as exc:
+                self.logger.warning("Shadow audit unavailable | %s", type(exc).__name__)
         return "\n".join([
             "ATLAS | ÖĞRENME MOTORU",
             "",
@@ -2288,6 +2335,7 @@ class TelegramCommandService:
             f"Doğrulama örneklemi · {validation_detail}",
             f"Doğrulamayı geçen grup (tüm eşleşme düzeyleri) · {passed if passed is not None else '—'}",
             "",
+            *shadow,
             "Öğrenme çıktısı tek başına işlem sinyali veya kârlılık garantisi değildir.",
         ])
 

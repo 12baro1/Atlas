@@ -158,6 +158,7 @@ class Config:
         "1" if SMC_MOTOR_CONFLICT_WAIT or SMC_MOTOR_REQUIRE_SUPPORT else "0",
     ).strip().lower() in {"1", "true", "yes"}
     SMC_FOUR_TARGETS = _env_or_rc("ATLAS_SMC_FOUR_TARGETS", "0").strip().lower() in {"1", "true", "yes"}
+    SEYIR_V2_SHADOW = _env_or_rc("ATLAS_SEYIR_V2_SHADOW", "1").strip().lower() in {"1", "true", "yes"}
     SMC_ADVISORY_ENTRY_EVIDENCE = _env_or_rc("ATLAS_SMC_ADVISORY_ENTRY_EVIDENCE", "0").strip().lower() in {"1", "true", "yes"}
     AUTO_EXPAND_TIGHT_STOPS = False
     REJECT_TIGHT_STOPS = True
@@ -489,6 +490,7 @@ class Config:
             "1" if cls.SMC_MOTOR_CONFLICT_WAIT or cls.SMC_MOTOR_REQUIRE_SUPPORT else "0",
         ).strip().lower() in {"1", "true", "yes"}
         cls.SMC_FOUR_TARGETS = _env_or_rc("ATLAS_SMC_FOUR_TARGETS", "0").strip().lower() in {"1", "true", "yes"}
+        cls.SEYIR_V2_SHADOW = _env_or_rc("ATLAS_SEYIR_V2_SHADOW", "1").strip().lower() in {"1", "true", "yes"}
         cls.SMC_ADVISORY_ENTRY_EVIDENCE = _env_or_rc("ATLAS_SMC_ADVISORY_ENTRY_EVIDENCE", str(cls.SMC_ADVISORY_ENTRY_EVIDENCE)).strip().lower() in {"1", "true", "yes"}
         cls.REJECT_TIGHT_STOPS = _env_or_rc("ATLAS_REJECT_TIGHT_STOPS", "1").strip().lower() in {"1", "true", "yes"}
         # Analysis-only mode: never re-enable exchange order execution from environment.

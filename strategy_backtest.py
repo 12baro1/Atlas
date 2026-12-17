@@ -90,7 +90,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                        spread_rate=0.0002, slippage_rate=0.0003, max_bars=32,
                        limit_expiry_bars=8, funding_events=(), signal_candle=None,
                        execution_timeframe="15m", verified_limit=False, execution_diagnostics=None,
-                       pending_limit_revalidate=None):
+                       pending_limit_revalidate=None, shadow_exit=False, mark_at_end=False):
     """Replay published LIMIT levels; max_bars=None disables only the open-position time exit."""
     direction = str(candidate.get("direction") or "").upper()
     if direction not in {"LONG", "SHORT"} or not future_candles:
@@ -228,7 +228,10 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                 entry = planned_entry
                 entry_type = "LIMIT"
                 fill_stop_hit = (float(fill_candle.low) <= stop) if direction == "LONG" else (float(fill_candle.high) >= stop)
-                if verified_limit and at_open:
+                # Intrabar verified LIMITs reaching here cannot touch any TP or
+                # stop on the fill bar (rejected above). Its close is observable
+                # after the fill and must seed the 5m review before the next open.
+                if verified_limit and (at_open or (shadow_exit and execution_timeframe == "5m")):
                     simulation_start_offset = candidate_index
                     simulation_candles = future_candles[candidate_index:candidate_index + max_bars]
                     simulation_horizon = max_bars
@@ -308,7 +311,16 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                                                      "closed_fraction": 0.0, "targets_hit": []})
         return None
 
+    review = None
+    if shadow_exit and execution_timeframe == "5m":
+        from pusula.seyir_replay import exit_review
+        review = exit_review(candidate, entry, stop, int(fill_candle.time))
+    if mark_at_end:
+        # Counterfactual liquidation of the residual at the final data close.
+        # Never include this valuation in realized counts or learning.
+        unlimited, simulation_horizon = False, len(simulation_candles)
     outcome = simulate_trade_partial(
+        **({"review_on_close": review} if review else {}),
         entry=entry, stop_loss=stop, targets=targets,
         future_candles=simulation_candles, direction=direction,
         tp_weights=tp_weights, max_holding_bars=None if unlimited else simulation_horizon,
@@ -379,6 +391,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
             f"shared_fill_partial{weight_label}_maker{maker_fee:.6f}_taker{taker_fee:.6f}_"
             f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v5_open_size_be_tp{3 if four else 2}"
             + ("_published_limit" if verified_limit else "")
+            + ("_shadow_review" if review else "")
         ),
     }
 
@@ -565,7 +578,9 @@ def _accumulate_pipeline_metrics(metrics_by_strategy, report):
 def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
                                 limit_expiry_bars=8, maker_fee=0.0002, taker_fee=0.0005,
                                 spread_rate=0.0002, slippage_rate=0.0003,
-                                persist_outcomes=False):
+                                persist_outcomes=False, compare_seyir=False):
+    if compare_seyir and persist_outcomes:
+        raise ValueError("Shadow comparison cannot write outcomes")
     _disable_backtest_live_features()
     now_ms = int(time.time() * 1000)
     try:
@@ -614,6 +629,30 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
     all_outcomes = defaultdict(list)
     pipeline_metrics = {strategy_id: _empty_pipeline_metrics() for strategy_id in STRATEGY_IDS}
     active_until = -1
+    comparison = None
+    if compare_seyir:
+        from pusula.seyir_replay import Comparison
+        from backtest import exchange, load_killzone_history
+        from price_precision import normalize_tick_size
+        if not Config.SEYIR_V2_SHADOW or not symbol.endswith("/USDT:USDT"):
+            raise ValueError("Enable Seyir V2 shadow and choose a USDT perpetual")
+        if not history.get("5m"):
+            history["5m"] = load_killzone_history(symbol, candles[0].time, now_ms)
+        tick = normalize_tick_size(exchange.market(symbol)["precision"]["price"])
+        if tick is None:
+            raise ValueError("Gate contract tick size unavailable")
+        if not funding_available or not history.get("5m"):
+            raise ValueError("Historical funding and 5m candles required")
+        micro = history["5m"]
+        if (micro[0].time > evaluation_start or micro[-1].time + 300_000 < evaluation_end
+                or any(b.time - a.time != 300_000 for a, b in zip(micro, micro[1:]))):
+            raise ValueError("Incomplete 5m history")
+        # Do not use a developing hourly OI observation at its opening timestamp.
+        history["open_interest_records"] = [
+            dict(row, timestamp=row["timestamp"]+3_600_000) for row in history.get("open_interest_records", [])]
+        comparison = Comparison(is_cutoff, maker_fee=maker_fee, taker_fee=taker_fee,
+                                spread_rate=spread_rate, slippage_rate=slippage_rate,
+                                limit_expiry_bars=limit_expiry_bars)
     unresolved_execution = defaultdict(int)
     calls = 0
     for index in range(300, len(candles) - 1, max(1, int(step))):
@@ -621,9 +660,13 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         if decision_ms < evaluation_start:
             continue
         snapshot = _snapshot_at(history, index)
+        if comparison:
+            snapshot.update(tick_size=tick, maker_fee_rate=maker_fee, taker_fee_rate=taker_fee)
         try:
-            analysis_result = engine.analyze(snapshot)
+            analysis_result = engine.analyze(snapshot, track_signal=False) if comparison else engine.analyze(snapshot)
         except Exception:
+            if comparison:
+                raise
             # A failed market snapshot produces no strategy candidate.
             analysis_result = None
         report = (
@@ -632,6 +675,8 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
             else None
         )
         if not isinstance(report, dict):
+            if comparison:
+                raise ValueError("SMC analysis missing from comparison")
             calls += 1
             continue
         calls += 1
@@ -640,6 +685,10 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         # single-decision selector used by live analysis. Never open seven
         # simultaneous strategy trades from one market snapshot.
         candidate = report.get("selected")
+        if comparison:
+            if isinstance(candidate, dict):
+                comparison.observe(symbol, candidate, history, index)
+            continue
         if not isinstance(candidate, dict) or decision_ms <= active_until:
             continue
         strategy_id = candidate["strategy_id"]
@@ -689,6 +738,13 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
                 exit_reason=outcome["exit_reason"],
             )
 
+    if comparison:
+        return {"symbol": symbol, "analysis_calls": calls, "seyir_v2": {
+            **comparison.report(), "symbol": symbol, "calls": calls, "start_ms": evaluation_start,
+            "end_ms": evaluation_end, "derivatives": history["derivatives_data_quality"],
+            "settings": {"four_targets": Config.SMC_FOUR_TARGETS, "require_support": Config.SMC_MOTOR_REQUIRE_SUPPORT,
+                         "conflict": Config.SMC_MOTOR_CONFLICT_WAIT, "killzone": Config.KILLZONE_ENABLED,
+                         "tick_size": tick, **comparison.costs}}}
     results = {}
     for strategy_id in STRATEGY_IDS:
         rows = all_outcomes.get(strategy_id, [])
@@ -893,12 +949,16 @@ def main():
     parser.add_argument("--step", type=int, default=1, help="Her kaç 15m mumda bir analiz")
     parser.add_argument("--max-holding-bars", type=int, default=32)
     parser.add_argument("--limit-expiry-bars", type=int, default=8)
+    parser.add_argument("--compare-seyir-v2", action="store_true",
+                        help="SMC ve V2 giriş/çıkış kurallarını süre sınırı olmadan karşılaştır")
     parser.add_argument("--compare-killzone-cached", type=int, metavar="SAMPLES")
     parser.add_argument("--cache-dir", help="Gate.io mum önbelleği (Killzone karşılaştırması)")
     parser.add_argument("--persist", action="store_true", help="Doğrulanmış maliyet modeliyle IS/OOS sonuçlarını performans günlüğüne yaz")
     args = parser.parse_args()
     if args.days <= 0 or args.step <= 0 or args.max_holding_bars <= 0 or args.limit_expiry_bars <= 0:
         parser.error("--days, --step, --max-holding-bars ve --limit-expiry-bars pozitif olmalı")
+    if args.compare_seyir_v2 and (args.persist or args.compare_killzone_cached is not None):
+        parser.error("Seyir V2 karşılaştırması ayrı çalışır ve sonuçları günlüğe yazmaz")
     if args.compare_killzone_cached is not None:
         if args.compare_killzone_cached < 2 or args.persist:
             parser.error("Killzone karşılaştırması için en az 2 örnek gerekir ve sonuçlar günlüğe yazılmaz")
@@ -915,7 +975,11 @@ def main():
         max_holding_bars=args.max_holding_bars,
         limit_expiry_bars=args.limit_expiry_bars,
         persist_outcomes=args.persist,
+        **({"compare_seyir": True, "taker_fee": .00055} if args.compare_seyir_v2 else {}),
     )
+    if args.compare_seyir_v2:
+        print(json.dumps(report["seyir_v2"], ensure_ascii=False, indent=2))
+        return
     print(
         f"5 STRATEJİ BACKTEST | {report['symbol']} | istenen={report['days']} gün | "
         f"gerçekleşen={report['effective_days']} gün | analiz={report['analysis_calls']}"

@@ -176,6 +176,10 @@ def transition(conn, chat, symbol, revision, setup, *, announce, user_requested=
                    strategy=setup["strategy_name"], strategy_id=setup["strategy_id"], opened_at=now, status="PENDING",
                    partial_weights=costs.get("partial_exit_weights") or CandleSimulation()._signal_partial_weights(), realized_r=0.0,
                    entry_reached=False, payload={"execution_costs":costs})
+    from pusula.seyir_v2 import fresh
+    from config import Config
+    if Config.SEYIR_V2_SHADOW and fresh(setup.get("seyir_v2"), symbol, setup["direction"], now):
+        outcome["seyir_v2"] = setup["seyir_v2"]
     if setup.get("tp4") is not None:
         outcome.update(tp4=setup["tp4"], break_even_target=3)
     if setup.get("model_id"):
@@ -544,6 +548,11 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
                     mark_position(plan, candle.close, stamp + width, source="indicative")
                 elif math.isfinite(volume) and volume > 0:
                     mark_position(plan, candle.close, stamp + width, source="bar_close")
+                    if width == BAR and plan.get("seyir_v2"):
+                        from pusula.seyir_v2 import monitor
+                        from config import Config
+                        if Config.SEYIR_V2_SHADOW:
+                            monitor(plan, candle.close, stamp + width)
                 else:
                     # A carried-forward close is not a new executable price.
                     for key in ("mark_source", "mark_time", "mark_price", "open_r"):

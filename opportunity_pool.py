@@ -139,10 +139,13 @@ class SetupCandidate:
     smc_motor_graduated_verified: bool = False
     tp4: Optional[float] = None
     rr_tp4: Optional[float] = None
+    seyir_v2: dict = field(default_factory=dict)
     seyir: dict = field(default_factory=dict)  # Display only, never part of the score or ID.
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
+        if not self.seyir_v2:
+            d.pop("seyir_v2")
         if not self.seyir:
             d.pop("seyir")
         # Convert enums to strings
@@ -179,7 +182,7 @@ class SetupCandidate:
                     filtered[name] = bool(value)
                 elif fdef.type in ("List[str]", "List[Any]") and not isinstance(value, list):
                     filtered[name] = []
-                elif name in {"killzone", "seyir"} and not isinstance(value, dict):
+                elif name in {"killzone", "seyir", "seyir_v2"} and not isinstance(value, dict):
                     filtered[name] = {}
             except (TypeError, ValueError, OverflowError):
                 logger.warning(f"Dropped candidate record with invalid field {name}")
@@ -600,6 +603,7 @@ class OpportunityPool:
         existing.model_id = new.model_id
         existing.killzone = new.killzone
         existing.seyir = new.seyir
+        existing.seyir_v2 = new.seyir_v2
         existing.smc_motor_support_verified = new.smc_motor_support_verified
         existing.smc_motor_graduated_verified = new.smc_motor_graduated_verified
         existing.entry_price = new.entry_price

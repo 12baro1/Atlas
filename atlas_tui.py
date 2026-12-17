@@ -770,6 +770,10 @@ class AtlasTUIApp(App):
         if not isinstance(selected, dict):
             lines.append("Geçerli aday yok. Zorla işlem planı üretilmedi.")
         else:
+            from pusula.seyir_v2 import summary
+            if line := summary(selected.get("seyir_v2"), result.get("symbol") or outcome.get("symbol"),
+                               selected.get("direction"), int(time.time()*1000)):
+                lines.append(line)
             if selected.get("experimental"):
                 lines.append("DENEYSEL STRATEJİ — önce demo/backtest doğrulaması gerekir.")
             lines.extend([

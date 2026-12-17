@@ -663,11 +663,18 @@ class AtlasRuntime:
             return
         with lock:
             self._h4_close_cache[symbol] = (now_ms, values)
+            # Preserve the original 80-symbol ranking input. Shadow reviews
+            # need the entire rolling scan but only compare the displayed names.
+            if Config.SEYIR_V2_SHADOW:
+                cache = self.__dict__.setdefault("_shadow_h4", {})
+                cache[symbol] = self._h4_close_cache[symbol]
+                if len(cache) > 512:
+                    del cache[min(cache, key=lambda key: cache[key][0])]
             if len(self._h4_close_cache) > 80:
                 oldest = min(self._h4_close_cache, key=lambda key: self._h4_close_cache[key][0])
                 self._h4_close_cache.pop(oldest, None)
 
-    def market_correlations(self):
+    def market_correlations(self, *, shadow_symbols=None):
         """Observed 4h-return correlations, aligned in time, with minimum sample count.
 
         Missing, stale, or constant-price series are excluded (unknown risk).
@@ -678,9 +685,14 @@ class AtlasRuntime:
         if lock is None:
             return {}
         with lock:
-            source = {symbol: dict(values) for symbol, (observed, values)
-                      in self._h4_close_cache.items()
-                      if 0 <= now_ms - observed <= 8 * 3_600_000}
+            cache = self._h4_close_cache
+            if shadow_symbols is not None:
+                if len(shadow_symbols) > 23:
+                    return {}
+                cache = getattr(self, "_shadow_h4", {})
+            source = {symbol: dict(values) for symbol, (observed, values) in cache.items()
+                      if (shadow_symbols is None or symbol in shadow_symbols)
+                      and 0 <= now_ms - observed <= 8 * 3_600_000}
         period = 4 * 3_600_000
         returns = {}
         for symbol, prices in source.items():
@@ -1308,6 +1320,7 @@ class AtlasRuntime:
             regime_fit=fit,
             model_id=selected.get("model_id"),
             killzone=dict(selected.get("killzone") or {}),
+            seyir_v2=copy.deepcopy(selected.get("seyir_v2") or {}),
             smc_motor_support_verified=selected.get("smc_motor_support_verified") is True,
             smc_motor_graduated_verified=selected.get("smc_motor_graduated_verified") is True,
             trace_id=trace_id,
