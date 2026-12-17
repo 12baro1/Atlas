@@ -228,7 +228,10 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                 entry = planned_entry
                 entry_type = "LIMIT"
                 fill_stop_hit = (float(fill_candle.low) <= stop) if direction == "LONG" else (float(fill_candle.high) >= stop)
-                if verified_limit and at_open:
+                # Intrabar verified LIMITs reaching here cannot touch any TP or
+                # stop on the fill bar (rejected above). Its close is observable
+                # after the fill and must seed the 5m review before the next open.
+                if verified_limit and (at_open or (shadow_exit and execution_timeframe == "5m")):
                     simulation_start_offset = candidate_index
                     simulation_candles = future_candles[candidate_index:candidate_index + max_bars]
                     simulation_horizon = max_bars

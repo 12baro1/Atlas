@@ -290,3 +290,23 @@ def test_300_markets_keep_shadow_coverage_and_bound_pair_work(monkeypatch):
     assert not runtime.market_correlations(shadow_symbols=names)
     result = runtime.market_correlations(shadow_symbols={names[0], names[-1]})
     assert len(result) == 1 and next(iter(result.values())) > .99
+
+
+@pytest.mark.parametrize("side", v.SIDES)
+def test_verified_intrabar_review_precedes_next_bar_stop(side):
+    from strategy_backtest import simulate_candidate
+    from tests.test_strategy_backtest import candidate
+    sign = 1 if side == "LONG" else -1
+    c = dict(candidate(side, "LIMIT"), seyir_v2=dict(v.review(market(side), plan(side)), pivot=100-.5*sign))
+    fill = Candle(NOW,100+sign,101.5,98.5,100-sign,1)
+    following = Candle(NOW+FIVE,100-sign,102.2,97.8,100,1)
+    def replay(shadow):
+        return simulate_candidate(c, [fill,following], execution_timeframe="5m", verified_limit=True,
+                                  max_bars=None, shadow_exit=shadow)
+    assert replay(False)["exit_reason"] == "STOP"
+    outcome = replay(True)
+    assert outcome["exit_reason"] == "SHADOW_EXIT" and outcome["closed_at_ms"] == NOW+FIVE
+    assert outcome["gross_r"] == -.5 and outcome["net_r"] < -.5
+    # Reject ambiguous entry/exit order even when a close would trigger review.
+    fill.low, fill.high = 97, 103
+    assert replay(True) is None
