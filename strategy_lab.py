@@ -1359,6 +1359,10 @@ class SevenStrategyLab:
         eligible = self._filter_candidates(generated, data, regime, model_evidence)
 
         selected = self._select_candidate(eligible, market_preflight)
+        if self.live_smc_only and selected and Config.SEYIR_V2_SHADOW:
+            from pusula.seyir_v2 import review
+            if note := review(data, selected):
+                selected["seyir_v2"] = note
 
         status_rank = {
             "SELECTED": 4, "FILTERED_NOT_SELECTED": 3, "BLOCKED_ENTRY_PREFLIGHT": 2,

@@ -445,6 +445,14 @@ class PoolStore:
             return "CLOSED", plan
 
 
+    def shadow_positions(self, chat):
+        """Read only this chat's open exposure, including unresolved confirmed fills."""
+        rows = self._thread_conn().execute(
+            "SELECT symbol,json_extract(payload,'$.direction') FROM chat_plans "
+            "WHERE chat=? AND (state='ACTIVE' OR "
+            "(state='AMBIGUOUS' AND json_extract(payload,'$.entry_reached')=1)) LIMIT 3", (chat,))
+        return list(rows)
+
     def tracked(self, chat):
         return list(self.iter_tracked(chat))
 
