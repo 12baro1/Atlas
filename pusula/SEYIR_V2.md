@@ -30,7 +30,7 @@ ATLAS_SMC_MOTOR_CONFLICT_WAIT=1 ATLAS_SMC_MOTOR_GRADUATED_SCORE=1 ATLAS_KILLZONE
 python -m strategy_backtest --symbol BTC/USDT:USDT --days 30 --compare-seyir-v2
 ```
 
-Komut çalıştırıldığı tarihten geriye bakar. Geçmiş fonlama ve kesintisiz 5 dakika verisi ister. Güncel kontrat fiyat adımını kullanır. Sinyal üretiminde saatlik açık pozisyon verisi bir saat geciktirilir. Dört senaryo ayrı pozisyon takibi kullanır. LIMIT bekleme süresi varsayılan iki saattir. Aynı geometri ikinci kez kullanılmaz. Çıkış incelemesi, simülasyonda mevcut mumun stop ve hedeflerinden sonra kalan miktarı sonraki 5 dakikalık açılıştan kapatır. Açılış boşluğu ve işlem maliyetleri hesaba katılır.
+Komut çalıştırıldığı tarihten geriye bakar. Geçmiş fonlama ve kesintisiz 5 dakika verisi ister. Güncel kontrat fiyat adımını kullanır. Sinyal üretiminde saatlik açık pozisyon verisi bir saat geciktirilir. Yedi senaryo ayrı pozisyon takibi kullanır. LIMIT bekleme süresi varsayılan iki saattir. Aynı geometri ikinci kez kullanılmaz. Çıkış incelemesi, simülasyonda mevcut mumun stop ve hedeflerinden sonra kalan miktarı sonraki 5 dakikalık açılıştan kapatır. Açılış boşluğu ve işlem maliyetleri hesaba katılır.
 
 `all` kapanan işlemleri, `net_if_closed` ise açık kalanları son kapanıştan kapatma varsayımını içerir. `is` ve `oos` zamanın %70 ve %30'luk bölümleridir. Sınırı geçenler `purged` grubundadır. `--persist` ile birlikte kullanılamaz. Her senaryo farklı zamanda pozisyon boşaltabildiği için işlem sayısı değişebilir.
 
@@ -46,3 +46,15 @@ Arşivlenmiş Gate verisiyle sabit dönemler incelendi. BTC, ETH, SOL için 1 Ey
 | V2 giriş ve çıkış | 2 | 0 | −0,1761R | −0,1761R |
 
 SMC'de bir SOL SHORT açık kaldı. Eylül–Kasım geliştirmede kullanıldığı için bağımsız başarı kanıtı sunmaz. 12–31 Ağustos 2026 kontrolünde SMC tek kapanışta −1,1327R, çıkış deneyi −0,5127R verdi. 12 Kasım – 31 Aralık 2025 BTC ve ETH kontrolünde SMC dört kapanışta −2,9120R, çıkış deneyi beş kapanışta −1,1670R verdi. Bu son aralıkta tarihsel açık pozisyon verisi bulunmuyordu. Her iki ek kontrolde V2 giriş filtresi işlem bırakmadı. **Örneklem yetersiz. Canlı kuralları değiştirmeyi destekleyen sonuç yok.**
+
+## İlk hedef maliyeti ve kâr koruması
+
+Bu deneyler aynı SMC adaylarını kullanır. Önceki dört senaryo (`smc`, `entry`, `exit`, `entry_exit`) korunur. Aşağıdaki üçü bağımsız çalışır. V2 onayını şart koşmazlar.
+
+- `quality` fiyat sırasındaki ilk hedef dolup kalan pozisyon girişte kapanırsa net sonuç pozitif mi diye bakar. Aynı fiyattaki hedeflerin payları toplanır. Giriş komisyonu, hedef komisyonu ve kalan payın piyasa maliyeti gerçek ağırlıklarla hesaplanır. Fonlama ve fiyat boşluğu bu ön hesapta bilinmez. Kontrol plan fiyatında ve simüle edilen dolumda yapılır. Bekleyen LIMIT girişten önce bir hedefe ulaşırsa deney o planı eler. Giriş ve çıkış sırası ispatlanamayan mumda dolum varsayılmaz.
+- `protection` ilk kısmi dolumdan sonra en yakın hedefte veya ötesinde hacimli bir 5 dakikalık kapanış arar. Girişten itibaren lehteki hareket en fazla yarısına kadar korunur. Sinyal öncesinde ölçülen ATR’nin iki katı kadar geri çekilme payı bırakılır. Bu pay hareketi aşarsa giriş düzeyi kullanılır. Seviye fiyat adımına göre girişe doğru yuvarlanır. Stop gevşetilmez. Yeni seviye izleyen mumda yürürlüğe girer. Fiyat stopu aşarak açılırsa açılıştan hesaplanır. Bu kurallar masraflar sonrası kâr garantisi vermez.
+- `quality_protection` iki deneyi birlikte uygular.
+
+`--compare-seyir-v2` aynı raporu `double_friction` altında iki kat spread ve kaymayla da üretir. Ücret tarifesi ve fonlama serisi sabit kalır. Artan maliyet giriş filtresinin işlem kümesini değiştirebilir. `matched_exits` yalnız iki senaryoda da kapanan, aynı sembol, yön, sinyal zamanı, dolum zamanı, emir tipi, giriş ve ilk stopa sahip işlemleri eşleştirir. Fark deney eksi SMC olarak hesaplanır. `winners_cut` getirisi azalan kazançları, `losses_reversed` zarardan kâra geçenleri sayar. Eşleşmeyen kapanışlar ayrıca sayılır. Açık pozisyonlar eşleştirmeye girmez.
+
+TUI ve mevcut Telegram özetlerinde ilk hedef tahmini görünür. Girişe taşınmış bir stop varsayımıdır. Atlas'ın o anda stop taşıyacağı anlamına gelmez. `/islemler` ekranında **Deneme stopu** geçici bir gölge seviyedir. Seviye geçildiğinde, veri akışı kesildiğinde veya kapanış eskidiğinde gösterilmez. İşlem takibi, havuz sıralaması ve canlı stop değişmez.

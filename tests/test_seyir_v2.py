@@ -267,6 +267,10 @@ def test_offline_comparison_with_killzone_off(monkeypatch):
     engine.analyze.side_effect = analyze
     result = sb.run_seven_strategy_backtest(BTC, days=1, compare_seyir=True)
     assert result["seyir_v2"]["arms"]["smc"]["all"]["n"] == 1
+    stress = result["seyir_v2"]["double_friction"]
+    assert stress["costs"]["spread_rate"] == .0004 and stress["costs"]["slippage_rate"] == .0006
+    assert stress["arms"]["smc"]["all"]["net"] < result["seyir_v2"]["arms"]["smc"]["all"]["net"]
+    assert list(stress["arms"]) == list(result["seyir_v2"]["arms"])
     journal.record_outcome.assert_not_called()
     with pytest.raises(ValueError):
         sb.run_seven_strategy_backtest(BTC, compare_seyir=True, persist_outcomes=True)

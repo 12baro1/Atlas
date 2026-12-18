@@ -122,6 +122,7 @@ def simulate_trade_partial(
     break_even_target=2,
     return_open_state=False,
     review_on_close=None,
+    protect_on_close=None,
 ):
     """Kısmi TP ve gecikmeli trailing-stop simülasyonu (journal ile aynı mum mantığı).
 
@@ -190,6 +191,7 @@ def simulate_trade_partial(
     reached_order = []
     position_reductions = []
 
+    protected = False
     for candle_offset, candle in enumerate(simulation_candles):
         low = _price(candle.low)
         high = _price(candle.high)
@@ -219,6 +221,8 @@ def simulate_trade_partial(
                 realized_rr += remaining * rr_stop
                 closed_frac = 1.0
             exit_reason = "STOP" if reached_tp == 0 else "TRAILING_STOP"
+            if protected:
+                exit_reason = "PROTECTED_STOP"
             exit_offset = candle_offset
             exit_price = stop_fill
             exit_notional += remaining * stop_fill
@@ -295,6 +299,14 @@ def simulate_trade_partial(
 
         if closed_frac >= 1.0 - 1e-9:
             break
+
+        # First consume all events under the stop known at this bar's open.
+        # A tighter stop based on its close starts on the following bar only.
+        if protect_on_close and reached_tp:
+            level = protect_on_close(candle, trailing_stop)
+            if (level > trailing_stop if is_long else level < trailing_stop):
+                trailing_stop = level
+                protected = True
 
         # Optional offline counterfactual only. The review sees a closed bar.
         # Charge the residual at the next open, after all current SL/TP events.

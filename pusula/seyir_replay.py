@@ -1,6 +1,7 @@
 """Paired SMC replays. State is isolated across arms and symbols."""
 from collections import Counter
 
+from .profit_guard import preview
 from .seyir_audit import summarize
 from .seyir_v2 import fresh, monitor, number
 
@@ -18,13 +19,29 @@ def exit_review(candidate, entry, stop, fill_ms):
     return on_close
 
 
+def matched_exits(baseline, trial):
+    """Compare only identical fills closed in both arms, excluding open marks."""
+    def key(row):
+        return tuple(row[k] for k in ("symbol", "direction", "signal_time_ms", "fill_time_ms",
+                                      "entry_type", "entry", "stop_loss"))
+
+    original = {key(row): row["net_r"] for row in baseline}
+    pairs = [(original[key(r)], r["net_r"]) for r in trial if key(r) in original]
+    return dict(n=len(pairs), baseline_only=len(baseline)-len(pairs), trial_only=len(trial)-len(pairs),
+                net_delta=round(sum(b-a for a, b in pairs), 4) if pairs else None,
+                improved=sum(b > a for a, b in pairs), worse=sum(b < a for a, b in pairs),
+                winners_cut=sum(a > 0 and b < a for a, b in pairs),
+                losses_reversed=sum(a < 0 < b for a, b in pairs))
+
+
 class Comparison:
     """Process every winner, even if an earlier winner still occupies another arm."""
 
     def __init__(self, cutoff, **costs):
         self.cutoff = cutoff
         self.costs = costs
-        self.trades = {arm: [] for arm in ("smc", "entry", "exit", "entry_exit")}
+        self.trades = {arm: [] for arm in ("smc", "entry", "exit", "entry_exit",
+                                            "quality", "protection", "quality_protection")}
         self.marks = {arm: [] for arm in self.trades}
         self.busy = {}
         self.seen = set()
@@ -42,6 +59,14 @@ class Comparison:
         if not fresh(note, symbol, candidate["direction"], signal):
             raise ValueError("Missing or stale Seyir V2 review")
         self.reasons[note["reason"]] += 1
+        # Reprice from this replay's rates, including stress runs. Never
+        # reuse the display estimate, which belongs to a different fee model.
+        partial = preview(candidate, {
+            "maker_fee": self.costs.get("maker_fee", .0002),
+            "taker_fee": self.costs.get("taker_fee", .0005),
+            "spread_rate": self.costs.get("spread_rate", .0002),
+            "slippage_rate": self.costs.get("slippage_rate", .0003),
+        })
         geometry = tuple(candidate.get(k) for k in
                          ("direction", "entry_type", "entry", "stop_loss", "tp1", "tp2", "tp3", "tp4"))
         for arm, rows in self.trades.items():
@@ -50,22 +75,30 @@ class Comparison:
             slot = arm, symbol
             if signal <= self.busy.get(slot, -1) or (slot, geometry) in self.seen:
                 continue
+            check = arm in ("quality", "quality_protection")
+            protect = arm in ("protection", "quality_protection")
+            if check and (not partial or not partial["covered"]):
+                self.diagnostics[arm]["PARTIAL_COST" if partial else "PARTIAL_UNKNOWN"] += 1
+                continue
+            if protect and not (number(note.get("atr")) and note["atr"] > 0
+                                and number(candidate.get("tick_size")) and candidate["tick_size"] > 0):
+                self.diagnostics[arm]["PROTECTION_UNAVAILABLE"] += 1
+                continue
             detail = {}
-            outcome = _replay_selected(
-                candidate, history, index, max_bars=None, verified_limit=True,
-                funding_events=history.get("funding_records") or [], execution_diagnostics=detail,
-                shadow_exit=arm in ("exit", "entry_exit"), **self.costs)
+            options = dict(max_bars=None, verified_limit=True,
+                           funding_events=history.get("funding_records") or [],
+                           shadow_exit=arm in ("exit", "entry_exit"),
+                           check_partial=check, protect_profit=protect, **self.costs)
+            outcome = _replay_selected(candidate, history, index, execution_diagnostics=detail, **options)
             if not outcome:
                 reason = detail.get("reason", "NO_FILL")
                 self.diagnostics[arm][reason] += 1
                 if reason == "POSITION_OPEN_AT_DATA_CUTOFF":
                     self.busy[slot] = float("inf")
-                    mark = _replay_selected(
-                        candidate, history, index, max_bars=None, verified_limit=True, mark_at_end=True,
-                        funding_events=history.get("funding_records") or [],
-                        shadow_exit=arm in ("exit", "entry_exit"), **self.costs)
+                    mark = _replay_selected(candidate, history, index, mark_at_end=True, **options)
                     if mark and mark["exit_reason"] == "TIME_EXIT":
-                        self.marks[arm].append(dict(mark, symbol=symbol))
+                        self.marks[arm].append(dict(mark, symbol=symbol, direction=candidate["direction"],
+                                                    signal_time_ms=signal))
                 elif candidate["entry_type"] == "LIMIT":
                     self.busy[slot] = signal+self.costs["limit_expiry_bars"]*900_000-1
                 continue
@@ -78,10 +111,13 @@ class Comparison:
 
     def report(self):
         return dict(cutoff=self.cutoff, reasons=dict(self.reasons), diagnostics=self.diagnostics,
+                    matched_exits={name: matched_exits(self.trades["smc"], self.trades[name])
+                                   for name in ("exit", "protection")},
                     arms={name: dict(all=summarize(rows),
                                      **{split: summarize([r for r in rows if r["split"] == split])
                                         for split in ("is", "oos", "purged")},
                                      reviews=sum(r["exit_reason"] == "SHADOW_EXIT" for r in rows),
+                                     protected_stops=sum(r["exit_reason"] == "PROTECTED_STOP" for r in rows),
                                      open_marks=self.marks[name],
                                      net_if_closed=(summarize(rows+self.marks[name])["net"]
                                                     if len(self.marks[name]) == self.diagnostics[name]["POSITION_OPEN_AT_DATA_CUTOFF"]
