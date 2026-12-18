@@ -154,6 +154,13 @@ def review(data, candidate):
             reason = "PRESSURE"
         elif reason == "OK" and support - opposition < 4:
             reason = "CONFLICT"
+        from .profit_guard import preview
+        partial = preview(candidate)
+        tick = candidate.get("tick_size")
+        if number(tick) and tick > 0:
+            base["tick"] = tick
+        if partial:
+            base["first_partial"] = partial
         return {**base, "regime": regime, "tactical": tactical, "route": route, "reason": reason,
                 "verdict": "PASS" if reason == "OK" else "WAIT",
                 "seyir_side": v["direction"], "score": v["score"],
@@ -184,7 +191,11 @@ def summary(note, symbol, side, now):
     score = note.get("score")
     vote = (f" · {note['seyir_side']} {score:g}/10" if note.get("seyir_side") in SIDES
             and number(score) and 0 < score <= 10 else "")
-    return f"Seyir V2 (gölge) · {regime}{vote} · {verdict}"
+    line = f"Seyir V2 (gölge) · {regime}{vote} · {verdict}"
+    partial = note.get("first_partial")
+    if isinstance(partial, dict) and number(partial.get("net_r")):
+        line += f" · İlk hedef sonrası kalan girişte kapanırsa {partial['net_r']:+.3f}R (masraf dahil, fonlama hariç)"
+    return line
 
 
 def monitor(plan, price, stamp):
@@ -228,7 +239,14 @@ def tracking_line(plan, now):
             or not 0 <= now-path["at"] < TF_PERIOD_MS["5m"]):
         return ""
     action = {"REVIEW": "çıkışı incele", "TRAIL": "trend takibi", "WATCH": "izle"}.get(str(path.get("action")))
-    return f"V2 gölge · {action} (5 dk kapanışı)" if action else ""
+    if not action:
+        return ""
+    line = f"V2 gölge · {action} (5 dk kapanışı)"
+    guard = plan.get("profit_guard")
+    if (isinstance(guard, dict) and guard.get("at") == path["at"]
+            and not guard.get("done") and number(guard.get("level"))):
+        line += f" · Deneme stopu {guard['level']:.10g}"
+    return line
 
 
 def exposure(symbol, direction, positions, correlations, limit=3):

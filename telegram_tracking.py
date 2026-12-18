@@ -552,7 +552,9 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
                         from pusula.seyir_v2 import monitor
                         from config import Config
                         if Config.SEYIR_V2_SHADOW:
+                            from pusula.profit_guard import track_protection
                             monitor(plan, candle.close, stamp + width)
+                            track_protection(plan, candle, stamp + width)
                 else:
                     # A carried-forward close is not a new executable price.
                     for key in ("mark_source", "mark_time", "mark_price", "open_r"):

@@ -90,7 +90,8 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                        spread_rate=0.0002, slippage_rate=0.0003, max_bars=32,
                        limit_expiry_bars=8, funding_events=(), signal_candle=None,
                        execution_timeframe="15m", verified_limit=False, execution_diagnostics=None,
-                       pending_limit_revalidate=None, shadow_exit=False, mark_at_end=False):
+                       pending_limit_revalidate=None, shadow_exit=False, mark_at_end=False,
+                       check_partial=False, protect_profit=False):
     """Replay published LIMIT levels; max_bars=None disables only the open-position time exit."""
     direction = str(candidate.get("direction") or "").upper()
     if direction not in {"LONG", "SHORT"} or not future_candles:
@@ -181,6 +182,10 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                         execution_diagnostics["reason"] = "LIMIT_LEVEL_SKIPPED"
                     return None
                 if not low <= planned_entry <= high:
+                    if check_partial and (high >= min(targets) if direction == "LONG" else low <= max(targets)):
+                        if execution_diagnostics is not None:
+                            execution_diagnostics["reason"] = "TARGET_BEFORE_ENTRY"
+                        return None
                     if execution_timeframe == "5m" and break_lost(
                         direction, candidate_candle.close, (candidate.get("killzone") or {}).get("break_price")
                     ):
@@ -302,6 +307,15 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     risk = entry - stop if direction == "LONG" else stop - entry
     if risk <= 0:
         return None
+    if check_partial:
+        from pusula.profit_guard import first_partial
+        partial = first_partial(direction, entry, stop, targets, tp_weights, entry_type,
+                                maker_fee=maker_fee, taker_fee=taker_fee,
+                                spread_rate=spread_rate, slippage_rate=slippage_rate)
+        if not partial or not partial["covered"]:
+            if execution_diagnostics is not None:
+                execution_diagnostics["reason"] = "PARTIAL_COST" if partial else "PARTIAL_UNKNOWN"
+            return None
     if not simulation_candles:
         if unlimited and execution_diagnostics is not None:
             execution_diagnostics.update(reason="POSITION_OPEN_AT_DATA_CUTOFF",
@@ -311,6 +325,18 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                                                      "closed_fraction": 0.0, "targets_hit": []})
         return None
 
+    protect = None
+    if protect_profit and execution_timeframe == "5m":
+        from pusula.profit_guard import protective_stop
+        from pusula.seyir_v2 import number
+        note = candidate.get("seyir_v2") or {}
+
+        def protect(bar, previous):
+            volume = getattr(bar, "volume", None)
+            if not number(volume) or volume <= 0:
+                return previous
+            return protective_stop(direction, entry, targets, note.get("atr"), candidate.get("tick_size"),
+                                   bar.close, previous)
     review = None
     if shadow_exit and execution_timeframe == "5m":
         from pusula.seyir_replay import exit_review
@@ -321,6 +347,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
         unlimited, simulation_horizon = False, len(simulation_candles)
     outcome = simulate_trade_partial(
         **({"review_on_close": review} if review else {}),
+        **({"protect_on_close": protect} if protect else {}),
         entry=entry, stop_loss=stop, targets=targets,
         future_candles=simulation_candles, direction=direction,
         tp_weights=tp_weights, max_holding_bars=None if unlimited else simulation_horizon,
@@ -392,6 +419,8 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
             f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v5_open_size_be_tp{3 if four else 2}"
             + ("_published_limit" if verified_limit else "")
             + ("_shadow_review" if review else "")
+            + ("_partial_check" if check_partial else "")
+            + ("_profit_guard" if protect else "")
         ),
     }
 
@@ -653,6 +682,10 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         comparison = Comparison(is_cutoff, maker_fee=maker_fee, taker_fee=taker_fee,
                                 spread_rate=spread_rate, slippage_rate=slippage_rate,
                                 limit_expiry_bars=limit_expiry_bars)
+        # Reuse exactly the same SMC signals. Stress only execution costs,
+        # allowing the two cost models to occupy different position slots.
+        stress = Comparison(is_cutoff, **dict(comparison.costs, spread_rate=2*spread_rate,
+                                               slippage_rate=2*slippage_rate))
     unresolved_execution = defaultdict(int)
     calls = 0
     for index in range(300, len(candles) - 1, max(1, int(step))):
@@ -688,6 +721,7 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
         if comparison:
             if isinstance(candidate, dict):
                 comparison.observe(symbol, candidate, history, index)
+                stress.observe(symbol, candidate, history, index)
             continue
         if not isinstance(candidate, dict) or decision_ms <= active_until:
             continue
@@ -740,7 +774,8 @@ def run_seven_strategy_backtest(symbol, days=30, step=1, max_holding_bars=32,
 
     if comparison:
         return {"symbol": symbol, "analysis_calls": calls, "seyir_v2": {
-            **comparison.report(), "symbol": symbol, "calls": calls, "start_ms": evaluation_start,
+            **comparison.report(), "double_friction": {**stress.report(), "costs": stress.costs},
+            "symbol": symbol, "calls": calls, "start_ms": evaluation_start,
             "end_ms": evaluation_end, "derivatives": history["derivatives_data_quality"],
             "settings": {"four_targets": Config.SMC_FOUR_TARGETS, "require_support": Config.SMC_MOTOR_REQUIRE_SUPPORT,
                          "conflict": Config.SMC_MOTOR_CONFLICT_WAIT, "killzone": Config.KILLZONE_ENABLED,
@@ -950,7 +985,7 @@ def main():
     parser.add_argument("--max-holding-bars", type=int, default=32)
     parser.add_argument("--limit-expiry-bars", type=int, default=8)
     parser.add_argument("--compare-seyir-v2", action="store_true",
-                        help="SMC ve V2 giriş/çıkış kurallarını süre sınırı olmadan karşılaştır")
+                        help="SMC, V2, ilk hedef maliyeti ve kâr korumasını normal ve iki kat spread/kaymayla karşılaştır")
     parser.add_argument("--compare-killzone-cached", type=int, metavar="SAMPLES")
     parser.add_argument("--cache-dir", help="Gate.io mum önbelleği (Killzone karşılaştırması)")
     parser.add_argument("--persist", action="store_true", help="Doğrulanmış maliyet modeliyle IS/OOS sonuçlarını performans günlüğüne yaz")
