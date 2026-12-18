@@ -41,7 +41,8 @@ class Comparison:
         self.cutoff = cutoff
         self.costs = costs
         self.trades = {arm: [] for arm in ("smc", "entry", "exit", "entry_exit",
-                                            "quality", "protection", "quality_protection")}
+                                            "quality", "protection", "quality_protection",
+                                            "exit_smc_slots", "protection_smc_slots")}
         self.marks = {arm: [] for arm in self.trades}
         self.busy = {}
         self.seen = set()
@@ -69,14 +70,21 @@ class Comparison:
         })
         geometry = tuple(candidate.get(k) for k in
                          ("direction", "entry_type", "entry", "stop_loss", "tp1", "tp2", "tp3", "tp4"))
+        # Snapshot eligibility BEFORE replaying the new signal. The paired
+        # exits cannot reuse a symbol while its original SMC plan is active.
+        baseline = "smc", symbol
+        smc_available = signal > self.busy.get(baseline, -1) and (baseline, geometry) not in self.seen
         for arm, rows in self.trades.items():
+            if arm in ("exit_smc_slots", "protection_smc_slots") and not smc_available:
+                self.diagnostics[arm]["SMC_SLOT_BLOCKED"] += 1
+                continue
             if arm in ("entry", "entry_exit") and note["verdict"] != "PASS":
                 continue
             slot = arm, symbol
             if signal <= self.busy.get(slot, -1) or (slot, geometry) in self.seen:
                 continue
             check = arm in ("quality", "quality_protection")
-            protect = arm in ("protection", "quality_protection")
+            protect = arm in ("protection", "quality_protection", "protection_smc_slots")
             if check and (not partial or not partial["covered"]):
                 self.diagnostics[arm]["PARTIAL_COST" if partial else "PARTIAL_UNKNOWN"] += 1
                 continue
@@ -87,7 +95,7 @@ class Comparison:
             detail = {}
             options = dict(max_bars=None, verified_limit=True,
                            funding_events=history.get("funding_records") or [],
-                           shadow_exit=arm in ("exit", "entry_exit"),
+                           shadow_exit=arm in ("exit", "entry_exit", "exit_smc_slots"),
                            check_partial=check, protect_profit=protect, **self.costs)
             outcome = _replay_selected(candidate, history, index, execution_diagnostics=detail, **options)
             if not outcome:
@@ -112,7 +120,7 @@ class Comparison:
     def report(self):
         return dict(cutoff=self.cutoff, reasons=dict(self.reasons), diagnostics=self.diagnostics,
                     matched_exits={name: matched_exits(self.trades["smc"], self.trades[name])
-                                   for name in ("exit", "protection")},
+                                   for name in ("exit", "protection", "exit_smc_slots", "protection_smc_slots")},
                     arms={name: dict(all=summarize(rows),
                                      **{split: summarize([r for r in rows if r["split"] == split])
                                         for split in ("is", "oos", "purged")},

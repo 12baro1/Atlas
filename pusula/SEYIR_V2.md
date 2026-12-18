@@ -30,7 +30,7 @@ ATLAS_SMC_MOTOR_CONFLICT_WAIT=1 ATLAS_SMC_MOTOR_GRADUATED_SCORE=1 ATLAS_KILLZONE
 python -m strategy_backtest --symbol BTC/USDT:USDT --days 30 --compare-seyir-v2
 ```
 
-Komut çalıştırıldığı tarihten geriye bakar. Geçmiş fonlama ve kesintisiz 5 dakika verisi ister. Güncel kontrat fiyat adımını kullanır. Sinyal üretiminde saatlik açık pozisyon verisi bir saat geciktirilir. Yedi senaryo ayrı pozisyon takibi kullanır. LIMIT bekleme süresi varsayılan iki saattir. Aynı geometri ikinci kez kullanılmaz. Çıkış incelemesi, simülasyonda mevcut mumun stop ve hedeflerinden sonra kalan miktarı sonraki 5 dakikalık açılıştan kapatır. Açılış boşluğu ve işlem maliyetleri hesaba katılır.
+Komut çalıştırıldığı tarihten geriye bakar. Geçmiş fonlama ve kesintisiz 5 dakika verisi ister. Güncel kontrat fiyat adımını kullanır. Sinyal üretiminde saatlik açık pozisyon verisi bir saat geciktirilir. Dokuz senaryo ayrı pozisyon takibi kullanır. LIMIT bekleme süresi varsayılan iki saattir. Aynı geometri ikinci kez kullanılmaz. Çıkış incelemesi, simülasyonda mevcut mumun stop ve hedeflerinden sonra kalan miktarı sonraki 5 dakikalık açılıştan kapatır. Açılış boşluğu ve işlem maliyetleri hesaba katılır.
 
 `all` kapanan işlemleri, `net_if_closed` ise açık kalanları son kapanıştan kapatma varsayımını içerir. `is` ve `oos` zamanın %70 ve %30'luk bölümleridir. Sınırı geçenler `purged` grubundadır. `--persist` ile birlikte kullanılamaz. Her senaryo farklı zamanda pozisyon boşaltabildiği için işlem sayısı değişebilir.
 
@@ -58,3 +58,33 @@ Bu deneyler aynı SMC adaylarını kullanır. Önceki dört senaryo (`smc`, `ent
 `--compare-seyir-v2` aynı raporu `double_friction` altında iki kat spread ve kaymayla da üretir. Ücret tarifesi ve fonlama serisi sabit kalır. Artan maliyet giriş filtresinin işlem kümesini değiştirebilir. `matched_exits` yalnız iki senaryoda da kapanan, aynı sembol, yön, sinyal zamanı, dolum zamanı, emir tipi, giriş ve ilk stopa sahip işlemleri eşleştirir. Fark deney eksi SMC olarak hesaplanır. `winners_cut` getirisi azalan kazançları, `losses_reversed` zarardan kâra geçenleri sayar. Eşleşmeyen kapanışlar ayrıca sayılır. Açık pozisyonlar eşleştirmeye girmez.
 
 TUI ve mevcut Telegram özetlerinde ilk hedef tahmini görünür. Girişe taşınmış bir stop varsayımıdır. Atlas'ın o anda stop taşıyacağı anlamına gelmez. `/islemler` ekranında **Deneme stopu** geçici bir gölge seviyedir. Seviye geçildiğinde, veri akışı kesildiğinde veya kapanış eskidiğinde gösterilmez. İşlem takibi, havuz sıralaması ve canlı stop değişmez.
+
+### Aynı sembolde yeniden giriş
+
+`exit_smc_slots` ve `protection_smc_slots` erken çıktıktan sonra ana SMC planının gölge takibini sürdürür. Ana plan açık veya beklemedeyken sembol yeniden kullanılamaz. Yeni sinyal geldiğinde o ana ait doluluk ve daha önce kullanılmış planlar kontrol edilir. Önceki işlemin ileride kâr veya zararla biteceği karara girmez. Diğer semboller bağımsız kalır. Bu iki deney, ilk yedi sonucun incelenmesinden sonra eklendi.
+
+## 18 Aralık 2026 tarihli Gate kontrolü
+
+1 Haziran – 30 Kasım 2026 UTC arasında BTC, ETH ve SOL USDT sürekli vadelileri birlikte incelendi. 52.704 adet 15 dakikalık karar anı, 3.294 adet dört saatlik sembol penceresi içeriyor. Zorunlu CHoCH koşulunu geçen 469 pencerede 7.504 tam motor analizi yapıldı. Tekrarlanan seçimler yeni işlem sayılmadı. Her sembolün pozisyonu ayrı tutuldu. Bu hesap bir VPS veya hesap bakiyesi simülasyonu değildir.
+
+- Gate `futures_usdt` arşivinin 5 dakikalık mumlarından 15 dakika serisi oluşturuldu. 27 Mayıs'taki boşluk sonrasında 432 kapalı 15 dakika mumuyla başlandı. Eksik mum doldurulmadı. Her karar yalnız o ana kadar kapanan mumları kullandı.
+- Gate API üzerinden 1 saat, 4 saat, gün ve hafta serileri alındı. Tarihsel açık pozisyon miktarı, emir defteri ve gerçekleşen piyasa işlemleri bulunmuyordu. Bugünkü kontrat adımı kullanıldı. SMC dört hedef, zorunlu destek ve karşıt motor kontrolüyle çalıştı. Killzone kapalıydı.
+- Maker %0,020 ve taker %0,055 alındı. Piyasa bacaklarında %0,020 spread ve %0,030 kayma uygulandı. Kontrat başına 549 fonlama kaydı incelendi. Yalnızca aleyhteki ödemeler düşüldü. 1R ilk giriş ile stop arasındaki fiyat riskidir. Düşüş kapanış sırasındaki birikimli net R üzerinden ölçüldü. Son fiyat sütunu açık işlemlerin kapatıldığı varsayımını ayrıca gösterir.
+
+| Senaryo | Kapanan | İsabet % | Net R | R/işlem | Kâr faktörü | Azami düşüş R | Açık | Son fiyattan kapatılsa R | 2× spread ve kayma, kapanan | 2× net R |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| SMC | 12 | 41,67 | −2,1184 | −0,1765 | 0,695 | 4,8570 | 1 | 0,1761 | 12 | −2,5128 |
+| V2 giriş | 3 | 0,00 | −2,9753 | −0,9918 | 0,000 | 2,9753 | 0 | −2,9753 | 3 | −3,1083 |
+| V2 çıkış | 19 | 42,11 | −2,4407 | −0,1285 | 0,733 | 2,9187 | 0 | −2,4407 | 19 | −3,1585 |
+| V2 giriş ve çıkış | 4 | 0,00 | −2,1014 | −0,5254 | 0,000 | 2,1014 | 0 | −2,1014 | 4 | −2,2421 |
+| İlk hedef filtresi | 9 | 33,33 | −1,3349 | −0,1483 | 0,781 | 4,0413 | 1 | 0,9596 | 8 | −0,2368 |
+| Koruma | 17 | 52,94 | −2,3169 | −0,1363 | 0,736 | 3,8621 | 0 | −2,3169 | 17 | −2,9549 |
+| Filtre ve koruma | 14 | 42,86 | −3,5101 | −0,2507 | 0,600 | 4,0078 | 0 | −3,5101 | 12 | −1,3152 |
+| V2 çıkış, SMC bekleme | 13 | 53,85 | 1,1435 | 0,0880 | 1,213 | 1,6704 | 0 | 1,1435 | 13 | 0,7171 |
+| Koruma, SMC bekleme | 13 | 61,54 | 0,7815 | 0,0601 | 1,144 | 1,8969 | 0 | 0,7815 | 13 | 0,3157 |
+
+98 ham seçim incelendi. 5 dakika arşivinden hesaplanan fiyatlar API ile karşılaştırıldığında 3.294 dört saatlik mumun tamamı eşleşti. Bir saatlik mumda ve 24 günlük mumda fark vardı. Seçim yapılan 98 an, bu iki zaman dilimindeki fiyatlar arşivden yeniden hesaplanarak tekrar analiz edildi. Yön, giriş, stop, hedefler, ağırlıklar ve çıkışa esas V2 verileri değişmedi. Bu ikinci kontrol elenen tüm anları kapsamadı.
+
+Koruma 12 ortak kapanışta 2 zararı kazanca çevirdi, 1 kazancı azalttı ve toplamı 2,3929R iyileştirdi. 8 Ağustos SOL LONG sonucu +3,6142R'den +1,7985R'ye indi. Erken çıkışın ardından yeniden açılan dört ek SOL işlemi toplam −3,0984R verdi. SMC'de açık kalan 11 Ekim SOL SHORT, korumayla +0,5070R'de kapandı. Bu farklar yüzünden sadece eşleşen işlemleri değerlendirmek yanıltıcıdır.
+
+**Sonuçlar geliştirme verisidir.** 13 işlemde en yüksek isabet %61,54 ile yeniden girişi bekleten korumada görüldü. En yüksek kapanan neti aynı beklemeyle V2 çıkış üretti. İki yöntem de Haziran–Temmuz'daki iki işlemde eksi yazdı. Eylül–Kasım, 17 Aralık araştırmasıyla örtüşür. Açık işlemin varsayımsal getirisi gerçekleşmiş kâr değildir. Bu sonuçlar canlıya geçiş için yetersizdir.

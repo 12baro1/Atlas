@@ -157,3 +157,34 @@ def test_gap_after_arming_invalidates_the_trial_stop():
     track_protection(plan, bar(2,101.6,101.8,101,101.7), NOW+3*FIVE)
     assert plan["profit_guard"]["reason"] == "GAP"
     assert plan["profit_guard"]["done"]
+
+
+@pytest.mark.parametrize("keep_open", [True, False])
+def test_paired_stop_waits_for_original_smc_slot_and_releases_after_close(keep_open):
+    first = setup()
+    history = {"15m":market()["15m"], "5m":[
+        bar(0,100,101.7,99.1,101.6), bar(1,101.6,101.7,100.4,100.6),
+        bar(2,100.6,100.8,100,100.2), bar(3,100,100.4,99.5,100.2),
+        bar(4,100.2,100.5,97,98), bar(5,98,100.5,98,100),
+        bar(6,100,101,97,98)]}
+    if keep_open:
+        history["5m"] = history["5m"][:4]
+    comp = Comparison(NOW, limit_expiry_bars=8, **COSTS)
+    comp.observe(BTC, first, history, 21)
+    for i in range(1, 2 if keep_open else 3):
+        stamp = NOW + 3*i*FIVE
+        history["15m"].append(Candle(stamp-3*FIVE, 100,102,97,100,5))
+        later = dict(first, tp4=108+i, seyir_v2=dict(first["seyir_v2"], at=stamp))
+        comp.observe(BTC, later, history, 21+i)
+    report = comp.report()
+    paired = report["arms"]["protection_smc_slots"]
+    assert report["diagnostics"]["protection_smc_slots"]["SMC_SLOT_BLOCKED"] == 1
+    assert paired["trades"][0]["exit_reason"] == "PROTECTED_STOP"
+    assert paired["all"]["n"] == (1 if keep_open else 2)
+    assert not paired["open_marks"]
+    if keep_open:
+        assert report["arms"]["smc"]["open_marks"]
+        assert report["arms"]["protection"]["open_marks"]
+    else:
+        assert report["arms"]["protection"]["all"]["n"] == 3
+        assert paired["trades"][1]["signal_time_ms"] == NOW+6*FIVE
