@@ -215,3 +215,18 @@ Haziranda 58 seçimin 17'si BTC ve ETH'ye tersti. Filtre SMC'nin altı kapanış
 Temmuz kontrolünde V2 çıkışıyla net sonuç −3,904R'den −1,392R'ye iyileşmişti. Bu etki diğer dönemlerde tekrarlanmadı. Gözlem sayısı sembol, rejim veya yön bazında işlem engellemek için yetersiz. Karar ve takip kuralları değişmedi.
 
 Her iki ek dönemde de saatlik ve dört saatlik fiyatlar beş dakikalık arşivle eşleşti. Nisanda BTC, haziranda ETH için birer günlük mum farklıydı. Dönem içindeki günlük fiyatlar arşivden yeniden üretildiğinde 65 seçimde kontrol edilen giriş, yön, emir türü, stop, hedef, pay, fiyat adımı, rejim ve V2 değerlendirme alanları aynı kaldı. Bu ikinci sınama elenen tüm anları kapsamadı.
+
+## 15 dakikalık dönüş kontrolü
+
+`/giris` havuzda net RR sırasıyla en fazla 10 SMC planı gösterir. `/giris ADA` tek sembolü açar. `/setup ADA` güncel planı kontrol eder. Komut fiyat gözlemidir. Havuzun sırası, emir tipi, stop, hedefler, işlem takibi ve bildirim ayarları değişmez. TUI strateji raporunda aynı kontrol görünür. Seyir V2 kapalıysa yeni gözlem yapılmaz.
+
+Atlas en son 24 kapanmış 15 dakikalık mumun son dördüne bakar. LONG için her mumun önceki 20 mumun en düşük fiyatının altına inip önceki aralığın içine dönmesi aranır. SHORT için bunun tersi geçerlidir. En yeni ilgili taşma dikkate alınır. Aynı mum iki tarafı da süpürmüşse hareket sırası belirsizdir.
+
+- **BEKLE** durumunda ayrıntı görünümü, süpürme henüz yoksa izlenecek seviyeyi, süpürme varsa gereken kapanışı gösterir.
+- **Dönüş teyitli** olması için süpürmeden sonraki üç mumdan birinin LONG için süpürme mumunun tepesinin üzerinde, SHORT için dibinin altında kapanması gerekir. Son kapanış hâlâ bu eşiğin ötesinde olmalıdır. Süpürme mumu kendi kendini teyit edemez.
+- Fitil ucuna yeniden temas veya süpürülen seviyenin kaybedilmesi dönüşü bozar. Yeni bir süpürme varsa değerlendirme yeniden başlar. Belirtilen fiyatlar emir veya stop talimatı değildir.
+- Yalnızca güncel 15 dakikalık zaman dilimi için sonuç gösterilir. Yeni analiz gelmezse eski teyit gizlenir. Eksik mum, geçersiz fiyat, hacimsiz veri veya eski kayıtta gözlem yoksa sonuç bilinmiyor kabul edilir.
+
+`/ogrenme` maliyeti kaydedilmiş, manuel kapatılmamış sonuçları teyitli ve teyitsiz gruplara ayırır. Verisi olmayan kayıtlar gruplara alınmaz. Tarihsel simülasyonda her yöntemin `by_sweep` tablosu kapanan işlemleri durumlarına göre ayırır. Bir planın fiyat teyidi alması, Seyir V2'nin diğer onaylarını aldığı veya girişin hâlâ uygulanabilir olduğu anlamına gelmez.
+
+20 Aralık 2026 kontrolünde nisan ve haziran arşivindeki 65 ham seçimin 55'inde süpürme yoktu. 7'si kapanış bekliyordu. Birinin süresi doldu, birinin dönüşü bozuldu, bir AVAX adayında teyit görüldü. Aynı plan birden fazla kez seçilebilir. Teyitli aday, SMC simülasyonunda kapanan sekiz giriş arasında yer almadı. Bu örneklem teyitli işlemlerin başarı oranını ölçmeye yetmiyor. Standart ve iki kat spread/kayma testlerinde mevcut işlemler ve sonuçlar değişmedi.

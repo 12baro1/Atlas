@@ -209,7 +209,9 @@ def review(data, candidate):
             base["tick"] = tick
         if partial:
             base["first_partial"] = partial
-        return {**base, "market_24h": market_context(data, side, end),
+        from .entry_check import assess
+        return {**base, "sweep_15m": assess(data, side, end),
+                "market_24h": market_context(data, side, end),
                 "regime": regime, "tactical": tactical, "route": route, "reason": reason,
                 "verdict": "PASS" if reason == "OK" else "WAIT",
                 "seyir_side": v["direction"], "score": v["score"],

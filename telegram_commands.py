@@ -49,6 +49,7 @@ TELEGRAM_COMMANDS = [
     TelegramCommand("eniyi10", "Havuzdaki en iyi 10 güncel setup’ı göster ve takibe al", "handle_best_ten", "scan"),
     TelegramCommand("havuz", "Havuzdaki doğrulanmış setup listesini göster", "handle_pool", "setup"),
     TelegramCommand("havuzdurum", "Kalıcı setup havuzu durumu", "handle_pool_status", "setup"),
+    TelegramCommand("giris", "15 dk süpürme ve dönüş kontrolü · /giris ADA", "handle_entry_check", "setup", True, "sembol", True),
     TelegramCommand("setup", "Belirtilen sembolün havuz setup detayları (örn: /setup BTC)", "handle_setup_symbol", "setup", True, "symbol"),
     TelegramCommand("kapat", "Yalnız Atlas takibindeki kalan miktarı kapat (örn: /kapat ERA)", "handle_close_tracked", "setup", True, "symbol"),
     TelegramCommand("kaldir", "Sembolü bu sohbetin işlem takibinden çıkar (örn: /kaldir BNB)", "handle_remove_symbol", "setup", True, "symbol"),
@@ -91,7 +92,7 @@ def get_botfather_commands() -> list[dict]:
 def get_command_by_name(name: str) -> Optional[TelegramCommand]:
     """Look up public commands and preserve retired setup commands as aliases."""
     name_lower = name.lower()
-    name_lower = {"kaldır": "kaldir", "çıkart": "cikart", "işlemler": "islemler"}.get(name_lower, name_lower)
+    name_lower = {"giriş": "giris", "kaldır": "kaldir", "çıkart": "cikart", "işlemler": "islemler"}.get(name_lower, name_lower)
     for cmd in TELEGRAM_COMMANDS:
         if cmd.name.lower() == name_lower:
             return cmd

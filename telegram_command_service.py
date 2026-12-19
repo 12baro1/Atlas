@@ -1382,6 +1382,49 @@ class TelegramCommandService:
         """Show the current validated opportunity pool without starting a scan."""
         return self._format_best_setups(20)
 
+    def handle_entry_check(self, symbol=None) -> str:
+        """Inspect the stored sweep only. Never subscribe, scan or publish a live entry."""
+        from atlas_tui import _is_symbol_input
+        from pusula.entry_check import describe
+        if not Config.SEYIR_V2_SHADOW:
+            return "Giriş kontrolü kapalı. Seyir V2 gözlemi gerekiyor."
+        if symbol and not _is_symbol_input(symbol):
+            return "Kullanım · /giris veya /giris ADA"
+        target = self.runtime.normalize_symbol(symbol) if symbol else None
+        if symbol and (not target or not target.endswith("/USDT:USDT")):
+            return "Gate USDT vadeli sembolü kullan. Örnek /giris ADA"
+        pool = get_opportunity_pool()
+        items = pool.get_validated_setups(symbol=target, strategy="smc", limit=20)
+        rows = []
+        for item in items:
+            if (item.model_id or not item.symbol.endswith("/USDT:USDT")
+                    or not pool.is_current_opportunity(item)):
+                continue
+            ticker = item.symbol.split("/")[0]
+            title = f"{ticker} · {item.direction}"
+            if target:
+                review = self._shadow_lines(pool, [item]).get(item.symbol)
+                if not pool.is_current_opportunity(item):
+                    return f"{ticker} · BEKLE · plan güncellendi."
+                check = describe(item.seyir_v2, item.symbol, item.direction,
+                                 int(time.time()*1000), detail=True)
+                rows.extend([title, check])
+                if review:
+                    rows.append(review)
+                rows.append(f"Güncel plan ve giriş kontrolü · /setup {ticker}")
+                break
+            check = describe(item.seyir_v2, item.symbol, item.direction, int(time.time()*1000))
+            rows.append(f"{title} · {check}")
+            if len(rows) == 10:
+                break
+        if not rows:
+            scope = target.split("/")[0] if target else "Havuz"
+            return f"{scope} · BEKLE · güncel SMC planı yok."
+        if not target:
+            rows.append("Ayrıntı için /giris ve sembol yaz. Örnek /giris ADA")
+        return "\n".join(["ATLAS | 15 DK DÖNÜŞ", *rows,
+                          "Fiyat gözlemi · emir gönderilmez, takip başlamaz."])
+
     def handle_setup_symbol(self, symbol: str) -> str:
         """Show every live pool setup for one symbol, grouped by lifecycle."""
         from atlas_tui import _is_symbol_input
