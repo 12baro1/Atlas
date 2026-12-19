@@ -53,6 +53,12 @@ def test_report_does_not_combine_independent_slots_or_count_open_marks(monkeypat
         winners.append((NOW//1000, symbol, c))
     result = gate.report(markets, 2, winners)
     assert result["decision_count"] == result["raw_selections"] == 2
+    for portfolio in result["normal"]["portfolio"].values():
+        assert portfolio["unlimited"]["peak_reserved"] == 2
+        assert portfolio["limited"]["blocked"] == {"UNKNOWN": 1}
+    baseline = result["normal"]["portfolio"]["smc"]["unlimited"]
+    assert baseline["open_count"] == 2 and baseline["closed"]["n"] == 0
+    assert baseline["net_if_closed"] > 0 and baseline["peak_filled"] == 2
     arms = result["normal"]["arms"]
     assert not arms["smc"]["all"]["n"] and len(arms["smc"]["open_marks"]) == 2
     trial = arms["pivot_protection_smc_slots"]
@@ -81,3 +87,14 @@ def test_worker_overrides_inherited_fees_and_friction(monkeypatch):
     monkeypatch.setattr(sb, "AtlasEngine", lambda: tuple(float(os.environ["ATLAS_"+key]) for key in (
         "MAKER_FEE_RATE", "TAKER_FEE_RATE", "STOP_SPREAD_BUFFER_RATE", "STOP_SLIPPAGE_BUFFER_RATE")))
     assert gate.engine_for_worker() == (.0002, .00055, .0002, .0003)
+
+
+def test_july_window_is_separate_and_keeps_warmup():
+    period = gate.JULY
+    assert period.end <= gate.original().warmup
+    assert period.end-period.start == 42*86400
+    assert period.funding_start <= period.warmup < period.start
+    assert len([name for name, _ in gate.sources("ADA", period) if "candlesticks_5m" in name]) == 3
+    data = gate.report({}, 0, [], period)
+    assert data["end_exclusive_ms"] == period.end*1000
+    assert data["start_ms"] == period.start*1000

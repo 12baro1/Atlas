@@ -1420,12 +1420,12 @@ class TelegramCommandService:
         if not lines:
             return {}
         try:
-            positions = pool.tracking.shadow_positions(self.chat_id)
+            positions = pool.tracking.shadow_positions(self.chat_id, include_pending=True)
             symbols = set(lines).union(symbol for symbol, _ in positions)
             correlations = self.runtime.market_correlations(shadow_symbols=symbols) if len(symbols) > 1 else {}
             correlations = correlations if isinstance(correlations, dict) else {}
-            labels = {"LIMIT": "3 sinyal sınırı", "CORRELATED": "ortak risk",
-                      "DUPLICATE": "zaten açık", "UNKNOWN": "korelasyon eksik"}
+            labels = {"LIMIT": "3 sinyal sınırı (bekleyenler dahil)", "CORRELATED": "ortak risk",
+                      "DUPLICATE": "zaten takipte", "UNKNOWN": "korelasyon eksik"}
             for item in items:
                 if item.symbol not in lines or item.seyir_v2.get("verdict") != "PASS":
                     continue

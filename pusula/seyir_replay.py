@@ -63,7 +63,8 @@ def sensitivity(rows):
 class Comparison:
     """Process every winner, even if an earlier winner still occupies another arm."""
 
-    def __init__(self, cutoff, **costs):
+    def __init__(self, cutoff, *, collect_portfolio=False, **costs):
+        self.attempts = {arm: [] for arm in ("smc", "exit_smc_slots")} if collect_portfolio else {}
         self.cutoff = cutoff
         self.costs = costs
         self.trades = {arm: [] for arm in ("smc", "entry", "exit", "entry_exit",
@@ -119,20 +120,30 @@ class Comparison:
                                 and number(candidate.get("tick_size")) and candidate["tick_size"] > 0):
                 self.diagnostics[arm]["PROTECTION_UNAVAILABLE"] += 1
                 continue
-            detail = {}
+            capture = arm in self.attempts
+            detail = {"capture_fills": True} if capture else {}
             options = dict(max_bars=None, verified_limit=True,
                            funding_events=history.get("funding_records") or [],
                            shadow_exit=hybrid or arm in ("exit", "entry_exit", "exit_smc_slots"),
                            pivot_only=hybrid,
                            check_partial=check, protect_profit=protect, **self.costs)
             outcome = _replay_selected(candidate, history, index, execution_diagnostics=detail, **options)
+            if capture:
+                # Include rejected fills and pending orders. A portfolio that
+                # reserves only eventual winners would know future fills.
+                attempt = dict(symbol=symbol, signal=signal, candidate=candidate, detail=detail,
+                               outcome=outcome, mark=None)
+                self.attempts[arm].append(attempt)
             if not outcome:
                 reason = detail.get("reason", "NO_FILL")
                 self.diagnostics[arm][reason] += 1
                 if reason == "POSITION_OPEN_AT_DATA_CUTOFF":
                     self.busy[slot] = float("inf")
-                    mark = _replay_selected(candidate, history, index, mark_at_end=True, **options)
+                    mark = _replay_selected(candidate, history, index, mark_at_end=True,
+                                            execution_diagnostics=detail if capture else None, **options)
                     if mark and mark["exit_reason"] == "TIME_EXIT":
+                        if capture:
+                            attempt["mark"] = mark
                         self.marks[arm].append(dict(mark, symbol=symbol, direction=candidate["direction"],
                                                     signal_time_ms=signal))
                 elif candidate["entry_type"] == "LIMIT":
