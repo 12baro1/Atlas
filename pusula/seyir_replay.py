@@ -3,6 +3,7 @@ from collections import Counter
 
 from .profit_guard import preview
 from .seyir_audit import summarize
+from .entry_check import status as sweep_status
 from .seyir_v2 import fresh, market_state, monitor, number
 
 
@@ -104,7 +105,7 @@ class Comparison:
         if not fresh(note, symbol, candidate["direction"], signal):
             raise ValueError("Missing or stale Seyir V2 review")
         self.reasons[note["reason"]] += 1
-        context = dict(market=market_state(note), regime=note["regime"],
+        context = dict(market=market_state(note), sweep=sweep_status(note), regime=note["regime"],
                        tactical=note.get("tactical", "UNKNOWN"), route=note["route"])
         # Reprice from this replay's rates, including stress runs. Never
         # reuse the display estimate, which belongs to a different fee model.
@@ -180,6 +181,8 @@ class Comparison:
                     matched_exits={name: matched_exits(self.trades["smc"], self.trades[name])
                                    for name in ("exit", "protection", *PAIRED) if name in self.trades},
                     arms={name: dict(all=summarize(rows), sensitivity=sensitivity(rows),
+                                     by_sweep={key: summarize([r for r in rows if r["sweep"] == key])
+                                               for key in sorted({r["sweep"] for r in rows})},
                                      **{split: summarize([r for r in rows if r["split"] == split])
                                         for split in ("is", "oos", "purged")},
                                      reviews=sum(r["exit_reason"] == "SHADOW_EXIT" for r in rows),
