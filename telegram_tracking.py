@@ -454,6 +454,7 @@ def evaluate_live(symbol, state, raw, now, read_trades):
     except EvidenceMissing:
         return
     previous = plan.get("live_price")
+    first_group = True
     for group in groups:
         if group.time < cursor:
             continue
@@ -469,6 +470,14 @@ def evaluate_live(symbol, state, raw, now, read_trades):
         tick = Candle(group.time, price, high, low, price, group.volume)
         if not apply_bar(plan, tick, 1):
             break
+        # Only the first time group in a complete range beginning exactly
+        # at the review boundary can establish the next opening price.
+        if first_group and plan.get("seyir_exit") and group.time < cursor + BAR:
+            from config import Config
+            from pusula.seyir_forward import observe_open
+            if Config.SEYIR_V2_SHADOW:
+                observe_open(plan, cursor, price, group.volume, "trade")
+        first_group = False
         previous = price
         plan["verified_until"] = group.time + 1
         plan["next_bar_time"] = plan["verified_until"] // BAR * BAR
@@ -526,6 +535,11 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
             plan["parent_width"] = width
             plan["parent_prices"] = prices
             refined = resolve_bar(plan, symbol, candle, width, history, now)
+            if width == BAR and plan.get("seyir_exit"):
+                from config import Config
+                from pusula.seyir_forward import observe_open
+                if Config.SEYIR_V2_SHADOW:
+                    observe_open(plan, stamp, candle.open, getattr(candle, "volume", None), "bar")
             plan["next_bar_time"] = stamp + width
             plan.pop("parent_prices")
             plan.pop("parent_width")
@@ -553,7 +567,13 @@ def evaluate(symbol, state, raw, now, candles=None, history=None):
                         from config import Config
                         if Config.SEYIR_V2_SHADOW:
                             from pusula.profit_guard import track_protection
+                            from pusula.seyir_forward import freeze_review
                             monitor(plan, candle.close, stamp + width)
+                            path = plan.get("seyir_path")
+                            if (isinstance(path, dict) and path.get("action") == "REVIEW"
+                                    and "seyir_exit" not in plan):
+                                freeze_review(plan, stamp + width, confirmed_target_levels(plan),
+                                              CandleSimulation()._norm_partial_weights(plan))
                             track_protection(plan, candle, stamp + width)
                 else:
                     # A carried-forward close is not a new executable price.

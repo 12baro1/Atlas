@@ -226,10 +226,12 @@ def monitor(plan, price, stamp):
     faded = peak >= 1 and peak-change >= distance
     action = "REVIEW" if broken or faded else "TRAIL" if peak >= 1 else "WATCH"
     path = dict(at=stamp, action=action, peak=peak, trough=trough)
+    if action == "REVIEW":
+        path["review_reason"] = "PIVOT" if broken else "GIVEBACK"
     if "first_review" in previous:
         path["first_review"] = previous["first_review"]
     elif action == "REVIEW":
-        path["first_review"] = dict(at=stamp, price=price, reason="PIVOT" if broken else "GIVEBACK")
+        path["first_review"] = dict(at=stamp, price=price, reason=path["review_reason"])
     plan["seyir_path"] = path
 
 

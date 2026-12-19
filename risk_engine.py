@@ -96,6 +96,12 @@ class RiskEngine:
         spread_rate = _payload_rate("spread_rate", "STOP_SPREAD_BUFFER_RATE", 0.0002)
         slippage_rate = _payload_rate("slippage_rate", "STOP_SLIPPAGE_BUFFER_RATE", 0.0003)
 
+        if not all(math.isfinite(rate) and 0 <= rate < 1 for rate in
+                   (maker_fee_rate, taker_fee_rate, spread_rate, slippage_rate)):
+            risk.update(risk_setup_valid=False, final_geometry_reconciled=False,
+                        risk_setup_reason="Invalid execution cost rate")
+            return risk
+
         tp_values = {}
         if isinstance(targets, dict):
             for name in KEYS:
@@ -286,6 +292,11 @@ class RiskEngine:
         risk["stop_cost_quote_per_unit"] = round(stop_cost["total"], 10)
         risk["stop_cost_breakdown"] = stop_cost
         risk["effective_risk_per_unit"] = round(effective_risk_per_unit, 8)
+        # The pool persists these fields on first publication. Without the
+        # model identifier the journal would charge the legacy flat rate.
+        risk.update(cost_model="per_fill_maker_taker_with_market_friction",
+                    maker_fee_rate=maker_fee_rate, taker_fee_rate=taker_fee_rate,
+                    spread_rate=spread_rate, slippage_rate=slippage_rate)
         risk["final_geometry_reconciled"] = True
         return risk
 

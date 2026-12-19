@@ -91,7 +91,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
                        limit_expiry_bars=8, funding_events=(), signal_candle=None,
                        execution_timeframe="15m", verified_limit=False, execution_diagnostics=None,
                        pending_limit_revalidate=None, shadow_exit=False, mark_at_end=False,
-                       check_partial=False, protect_profit=False):
+                       check_partial=False, protect_profit=False, pivot_only=False):
     """Replay published LIMIT levels; max_bars=None disables only the open-position time exit."""
     direction = str(candidate.get("direction") or "").upper()
     if direction not in {"LONG", "SHORT"} or not future_candles:
@@ -340,7 +340,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     review = None
     if shadow_exit and execution_timeframe == "5m":
         from pusula.seyir_replay import exit_review
-        review = exit_review(candidate, entry, stop, int(fill_candle.time))
+        review = exit_review(candidate, entry, stop, int(fill_candle.time), pivot_only=pivot_only)
     if mark_at_end:
         # Counterfactual liquidation of the residual at the final data close.
         # Never include this valuation in realized counts or learning.
@@ -419,6 +419,7 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
             f"spread{spread_rate:.6f}_slip{slippage_rate:.6f}_adverse_funding_v5_open_size_be_tp{3 if four else 2}"
             + ("_published_limit" if verified_limit else "")
             + ("_shadow_review" if review else "")
+            + ("_pivot_only" if review and pivot_only else "")
             + ("_partial_check" if check_partial else "")
             + ("_profit_guard" if protect else "")
         ),
