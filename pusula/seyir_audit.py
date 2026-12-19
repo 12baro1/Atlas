@@ -3,7 +3,7 @@ from collections import defaultdict
 from statistics import mean
 
 from .seyir_forward import observed_net
-from .seyir_v2 import SIDES, fresh, number
+from .seyir_v2 import SIDES, fresh, market_state, number
 
 
 def summarize(rows):
@@ -46,7 +46,7 @@ def records(tracked):
         context = (symbol, side, str(note.get("regime")), str(note.get("tactical")), str(note.get("route")),
                    str((p.get("payload") or {}).get("execution_costs", {}).get("entry_type")),
                    str(p.get("cost_model")), 4 if p.get("tp4") is not None else 3)
-        yield dict(context=context, at=note["at"], closed_at_ms=close, net_r=net,
+        yield dict(context=context, market=market_state(note), at=note["at"], closed_at_ms=close, net_r=net,
                    decision=note["verdict"], motors=note.get("motors") or [],
                    exit=p.get("exit_reason") or p["status"], peak=path.get("peak"),
                    trough=path.get("trough"),
@@ -95,6 +95,21 @@ def panel(tracked):
         stats = summarize([r for r in rows if r["decision"] == verdict])
         if stats["n"]:
             lines.append(f"{label} · {stats['n']} işlem · {stats['net']:+.2f}R · başarı %{stats['win_pct']:g}")
+    # Old plans lack a frozen peer snapshot. Do not assign them a new label.
+    known = [r for r in rows if r["market"] != "UNKNOWN"]
+    if known:
+        lines.append(f"BTC/ETH 24 saat · veri {len(known)}/{len(rows)} işlem")
+        for side in SIDES:
+            subset = [r for r in known if r["context"][1] == side]
+            if subset:
+                opposed = [r for r in subset if r["market"] == "OPPOSED"]
+                kept = [r for r in subset if r["market"] != "OPPOSED"]
+                groups = []
+                for label, sample in (("ters", opposed), ("diğer", kept)):
+                    if sample:
+                        stats = summarize(sample)
+                        groups.append(f"{label} {stats['n']} işlem {stats['net']:+.2f}R · %{stats['win_pct']:g}")
+                lines.append(f"{side} · " + " · ".join(groups))
     observed = [r for r in rows if number(r["peak"]) and number(r["trough"])]
     if observed:
         peak = mean(r["peak"] for r in observed)

@@ -173,3 +173,45 @@ Temmuz kontrolünde üçlü sınır ve korelasyon filtresi plan elemedi. Aşağ�
 | V2 çıkışı | 1 | −3,500 | −3,500 | 4,445 | 4,814 |
 
 Bu küçük örneklemde erken çıkış, açık pozisyonlar dahil düşüşü sınırlarken dönem sonucunu kötüleştirdi. Erken çıkış ve portföy sınırı otomatik işlem veya havuz kararı üretmez.
+
+## BTC ve ETH ile giriş yönünü karşılaştırma
+
+Atlas bir SMC planı seçtikten sonra, Seyir V2 sinyal anındaki son yedi kapalı dört saatlik mumu kullanır. İlk kapanıştan son kapanışa kadar geçen süre 24 saattir. BTC ve ETH ikisi de sinyal yönünde hareket ettiyse **aynı yönde**, ikisi de tersine hareket ettiyse **ters yönde** yazar. Hareketler ayrışırsa veya bir getiri sıfırsa sonuç **karışık** olur. Hesap son kapanmış dört saatlik mumda biter. Örneğin 14.15 UTC sinyalinde 12.00 UTC kapanışı kullanılır.
+
+Gözlem taramadaki mevcut veriyi kullanır. Ek istek, puan, emir veya otomatik ret üretmez. BTC ve ETH kendi karşılaştırmalarına katılmaz. Mum eksik, eski, geçersiz veya hacimsizse etiket gösterilmez. Eski kayıtlar sonradan etiketlenmez.
+
+`/ogrenme` aynı sohbette kapanmış ve maliyeti kaydedilmiş sinyallerin kaçında etiket olduğunu gösterir. LONG ve SHORT için **ters** ve **diğer** gruplarının işlem sayısını, net R değerini ve kazanan yüzdesini ayrı verir. Diğer grubu aynı yönde ve karışık olanları kapsar. Bu gözlemlerde fonlama yoktur. Az işlemle yüksek bir yüzde görülebilir.
+
+### Filtre deneyi
+
+```bash
+python -m pusula.gate_smc --period 2026-04 --workers 2 > gate-april.json
+python -m pusula.gate_smc --period 2026-06 --workers 2 > gate-june.json
+```
+
+- `baseline_groups` kapanan işlemleri yön, dört saatlik rejim, taktik rejim ve BTC/ETH hareketine göre ayırır. Dört saatlik rejim geçişteyse taktik rejim saatlik mumlardan gelir.
+- `market_filter` yalnızca geçmiş testte çalışır. Her iki referans da ters yöndeyse planı atlar. Bilinmeyen veri varsa ilgili planı da atlar ve `complete` alanını kapatır. `raw_states` ham seçim sayılarını verir. Aynı plan birden çok kez seçilebilir.
+- Deney SMC ve aynı sembolün SMC kapanışını bekleyen V2 çıkışı için ayrı yürütülür. Elenen plan sembolü meşgul etmez. Daha sonra gelen girişler yeniden değerlendirilir. Ardından her senaryonun portföy sınırları ayrıca uygulanır.
+- `closed_changes` aynı fiyat, yön, sembol, stop, emir türü, sinyal ve dolum zamanına sahip kapanışları eşler. `common` iki taraftaki ortak işlem sayısıdır. `opposed` ters yöndeki girişleri, `unknown` verisi eksik girişleri, `displaced` diğer kaybolan girişleri, `added` yeni girişleri gösterir. Açık pozisyonlar bu karşılaştırmaya girmez. Dönem sonu değerlemesi için `net_if_closed` kullanılır.
+
+### 20 Aralık 2026 kontrolü
+
+13–26 Nisan ve 9–29 Haziran 2026 UTC aralıkları, ön hazırlık dahil kesintisiz beş dakikalık verisi olan iki ayrı dönemdir. 27 Nisan ve 27 Mayıs'ta birden fazla kontratta veri boşluğu görüldü. Bu boşluklara fiyat eklenmedi. Aynı altı Gate USDT sürekli vadeli kontratı ve önceki maliyet varsayımları kullanıldı. Her dönem açık pozisyon olmadan başlar. Dönemler tek bir sürekli portföy olarak birleştirilmez.
+
+20.160 karar anında zorunlu CHoCH koşulunu geçen 271 dört saatlik pencerede toplam 4.336 tam analiz yapıldı. 65 ham seçim, filtresiz her senaryoda sekiz kapanışa karşılık geldi. Aynı girişlerin farklı çıkışları ayrı işlem sayılmaz. Dört senaryoda da dönem sonlarında açık pozisyon kalmadı. Tabloda 1R başlangıçtaki fiyat riskidir. Net sonuçlar maliyetleri ve aleyhte fonlamayı içerir. Düşüş kapanışlara göre hesaplanır.
+
+| Dönem | Çıkış | Giriş filtresi | Kazanan | Net R | R/işlem | Kâr faktörü | Düşüş R | 2× spread ve kayma net R |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Nisan | SMC veya V2 | Her iki durumda | 0/2 | −2,274 | −1,137 | 0,000 | 2,274 | −2,382 |
+| Haziran | SMC | Yok | 2/6 | −1,478 | −0,246 | 0,624 | 2,065 | −1,596 |
+| Haziran | SMC | Var | 0/4 | −4,314 | −1,079 | 0,000 | 4,314 | −4,437 |
+| Haziran | V2 | Yok | 3/6 | −0,452 | −0,075 | 0,858 | 2,048 | −0,581 |
+| Haziran | V2 | Var | 0/4 | −3,372 | −0,843 | 0,000 | 3,372 | −3,495 |
+
+Nisanda 7 seçimin hepsi BTC ve ETH ile aynı yöndeydi. LTC'de bir LONG ve bir SHORT stop oldu. Bu dönemde filtre işlem elemedi.
+
+Haziranda 58 seçimin 17'si BTC ve ETH'ye tersti. Filtre SMC'nin altı kapanışından beşini eledi. Bu beşinin toplamı −0,435R idi. Sonradan açılan üç LONG işlemi toplam −3,272R kaybettirdi. Yalnızca elenen beş işlemi eski sonuçtan çıkarmak filtrenin katkısını yanlış gösterirdi. Bir işlem iki testte de aynı kaldı.
+
+Temmuz kontrolünde V2 çıkışıyla net sonuç −3,904R'den −1,392R'ye iyileşmişti. Bu etki diğer dönemlerde tekrarlanmadı. Gözlem sayısı sembol, rejim veya yön bazında işlem engellemek için yetersiz. Karar ve takip kuralları değişmedi.
+
+Her iki ek dönemde de saatlik ve dört saatlik fiyatlar beş dakikalık arşivle eşleşti. Nisanda BTC, haziranda ETH için birer günlük mum farklıydı. Dönem içindeki günlük fiyatlar arşivden yeniden üretildiğinde 65 seçimde kontrol edilen giriş, yön, emir türü, stop, hedef, pay, fiyat adımı, rejim ve V2 değerlendirme alanları aynı kaldı. Bu ikinci sınama elenen tüm anları kapsamadı.

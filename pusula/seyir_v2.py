@@ -42,6 +42,54 @@ def _window(data, tf, count, end):
     return bars
 
 
+MARKET_LABELS = {"ALIGNED": "aynı yönde", "OPPOSED": "ters yönde", "MIXED": "karışık"}
+
+
+def market_context(data, side, end):
+    """Two fixed benchmarks, six closed H4 intervals. Never vote on the setup."""
+    peers = data.get("correlation_universe")
+    if (side not in SIDES or not isinstance(peers, dict)
+            or data.get("symbol") in ("BTC/USDT:USDT", "ETH/USDT:USDT")
+            or type(end) is not int or end <= 0):
+        return {}
+    moves = {}
+    for symbol in ("BTC", "ETH"):
+        try:
+            bars = _window({"4h": peers.get(symbol)}, "4h", 7, end)
+            if any(b.volume <= 0 for b in bars):
+                return {}
+            change = bars[-1].close / bars[0].close - 1
+            if not number(change) or change <= -1:
+                return {}
+            moves[symbol] = change
+        except (AttributeError, TypeError, ValueError, ArithmeticError):
+            return {}
+    return dict(close_ms=end // TF_PERIOD_MS["4h"] * TF_PERIOD_MS["4h"],
+                btc=moves["BTC"], eth=moves["ETH"])
+
+
+def market_state(note):
+    """Derive alignment from the frozen returns only, never from today's prices."""
+    if not isinstance(note, dict):
+        return "UNKNOWN"
+    context = note.get("market_24h")
+    side, at = note.get("side"), note.get("at")
+    if (not isinstance(context, dict) or side not in SIDES
+            or note.get("symbol") in ("BTC/USDT:USDT", "ETH/USDT:USDT")
+            or type(at) is not int or at <= 0 or type(context.get("close_ms")) is not int
+            or context["close_ms"] != at // TF_PERIOD_MS["4h"] * TF_PERIOD_MS["4h"]):
+        return "UNKNOWN"
+    moves = (context.get("btc"), context.get("eth"))
+    if any(not number(v) or v <= -1 for v in moves):
+        return "UNKNOWN"
+    sign = 1 if side == "LONG" else -1
+    if all(sign*r > 0 for r in moves):
+        return "ALIGNED"
+    if all(sign*r < 0 for r in moves):
+        return "OPPOSED"
+    return "MIXED"
+
+
 def rejection(bars):
     """Last closed 15m sweep versus prior 20 bars, scaled by pre-event ATR."""
     prior, event = bars[:-1], bars[-1]
@@ -161,7 +209,8 @@ def review(data, candidate):
             base["tick"] = tick
         if partial:
             base["first_partial"] = partial
-        return {**base, "regime": regime, "tactical": tactical, "route": route, "reason": reason,
+        return {**base, "market_24h": market_context(data, side, end),
+                "regime": regime, "tactical": tactical, "route": route, "reason": reason,
                 "verdict": "PASS" if reason == "OK" else "WAIT",
                 "seyir_side": v["direction"], "score": v["score"],
                 "support": support, "opposition": opposition, "oi_change_pct": pressure,
@@ -192,6 +241,9 @@ def summary(note, symbol, side, now):
     vote = (f" · {note['seyir_side']} {score:g}/10" if note.get("seyir_side") in SIDES
             and number(score) and 0 < score <= 10 else "")
     line = f"Seyir V2 (gölge) · {regime}{vote} · {verdict}"
+    state = market_state(note)
+    if state in MARKET_LABELS:
+        line += f" · BTC/ETH 24 saat {MARKET_LABELS[state]}"
     partial = note.get("first_partial")
     if isinstance(partial, dict) and number(partial.get("net_r")):
         line += f" · İlk hedef sonrası kalan girişte kapanırsa {partial['net_r']:+.3f}R (masraf dahil, fonlama hariç)"
