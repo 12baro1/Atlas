@@ -706,6 +706,40 @@ def close_remaining_at_verified_mark(plan, now):
     return closed
 
 
+def open_net_summary(plan, now):
+    """Value the current stop and a verified mark without touching the tracked record."""
+    from pusula.seyir_forward import estimate_exit
+    from pusula.seyir_v2 import number
+    from target_ladder import prices
+
+    try:
+        if not isinstance(plan, dict) or plan.get("status") != "PENDING" or not entry_confirmed(plan):
+            return ""
+        weights = plan.get("partial_weights")
+        if isinstance(weights, dict):
+            weights = [weights.get(f"tp{i}") for i in range(1, len(prices(plan)) + 1)]
+        trial = dict(hits=confirmed_target_levels(plan), weights=weights)
+        stop = plan.get("trailing_stop")
+        if stop is None:
+            stop = plan.get("stop_loss")
+        projected = estimate_exit(plan, trial, stop)
+        if not projected:
+            return ""
+        possible = close_remaining_at_verified_mark(plan, now)
+        at_stop = round(projected["net_r"], 4)
+        lines = [f"Stopta {at_stop:+.4f}R"]
+        if possible and number(possible.get("realized_r")):
+            current = possible["realized_r"]
+            lines.insert(0, f"Şimdi kapansa {current:+.4f}R")
+            if current > 0 and at_stop < 0:
+                lines.append("Kâr zarara dönebilir")
+        else:
+            lines.append("Güncel kapanış fiyatı doğrulanmadı")
+        return "Tahmini net · " + " · ".join(lines) + " (fonlama hariç)"
+    except (TypeError, KeyError, ValueError, ArithmeticError, AttributeError, IndexError):
+        return ""
+
+
 def tracked_cost_summary(plan):
     """Show saved estimates only; a tracked signal cannot verify account costs."""
     def number(key):

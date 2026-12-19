@@ -43,7 +43,7 @@ def freeze_review(plan, stamp, hits, weights):
     plan["seyir_exit"] = dict(at=stamp, hits=list(hits), weights=list(weights))
 
 
-def _value(plan, trial, price):
+def estimate_exit(plan, trial, price):
     """Use the plan's recorded per-fill rates, never current configuration."""
     entry, stop, side = plan.get("entry"), plan.get("stop_loss"), plan.get("direction")
     targets = prices(plan)
@@ -80,7 +80,7 @@ def observe_open(plan, stamp, price, volume, source):
             or trial.get("at") != stamp or _trigger(plan) != stamp
             or not number(volume) or volume <= 0):
         return
-    result = _value(plan, trial, price)
+    result = estimate_exit(plan, trial, price)
     if result:
         trial.update(result, source=source)
 
@@ -92,6 +92,6 @@ def observed_net(plan, through):
             or type(through) is not int or type(trial.get("at")) is not int
             or trial["at"] > through or trial["at"] != _trigger(plan)):
         return
-    result = _value(plan, trial, trial.get("price"))
+    result = estimate_exit(plan, trial, trial.get("price"))
     if result and all(trial.get(k) == v and number(trial.get(k)) for k, v in result.items()):
         return result["net_r"]

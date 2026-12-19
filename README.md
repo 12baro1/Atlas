@@ -135,6 +135,8 @@ Token'ı depoya veya sohbetlere yazma. `ATLAS_TELEGRAM_CHAT_ID` yalnızca izin v
 Komutlar **sadece slash (`/`) formatında** çalışır:
 - `/btc` `/eth` `/sol` — Hızlı coin analizi
 - `/analiz BTC` — Belirtilen coin analizi
+- `/islemler` açık takipte kaydedilmiş oranlarla, kısmi hedefler dahil, şimdiki tahmini net R ile güncel stopta tahmini net R değerini karşılaştırır. Son 60 saniye içinde doğrulanmış fiyat yoksa yalnız stop hesabı görünür. Kayıtlı oranlar veya ağırlıklar eksikse tahmin verilmez. Fonlama, fiyat boşluğu ve gerçek hesap dolumları bu tahmine dahil değildir. Komut pozisyonu değiştirmez.
+- [Gate vadeli toparlanma testi](pusula/VADELI.md) iki ayrı kontrolde zarar ettiği için sadece çevrimdışı araştırmada kullanılır. Havuz kararlarını etkilemez.
 - `/giris` havuzdaki en fazla 10 güncel SMC planının 15 dakikalık dönüş durumunu listeler. `/giris ADA` süpürme seviyesini, gereken kapanışı ve dönüşü bozan fiyatı gösterir. Bu gözlem tarama veya takip başlatmaz. Güncel planı `/setup ADA` ile kontrol edebilirsin.
 - [Seyir V2](pusula/SEYIR_V2.md) mevcut SMC planlarını LONG ve SHORT yönlerinde gölge modunda karşılaştırır. İlk karar ve takip değişmez.
 - `/seyir havuz` — Havuz sırasındaki ilk beş uygun SMC LONG planının dakika verisini kontrol eder. Takibe eklemez. Ayrıntılar için `/setup BTC` gibi bir sorgu kullanın.
