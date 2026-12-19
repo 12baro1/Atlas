@@ -30,7 +30,7 @@ ATLAS_SMC_MOTOR_CONFLICT_WAIT=1 ATLAS_SMC_MOTOR_GRADUATED_SCORE=1 ATLAS_KILLZONE
 python -m strategy_backtest --symbol BTC/USDT:USDT --days 30 --compare-seyir-v2
 ```
 
-Komut çalıştırıldığı tarihten geriye bakar. Geçmiş fonlama ve kesintisiz 5 dakika verisi ister. Güncel kontrat fiyat adımını kullanır. Sinyal üretiminde saatlik açık pozisyon verisi bir saat geciktirilir. Dokuz senaryo ayrı pozisyon takibi kullanır. LIMIT bekleme süresi varsayılan iki saattir. Aynı geometri ikinci kez kullanılmaz. Çıkış incelemesi, simülasyonda mevcut mumun stop ve hedeflerinden sonra kalan miktarı sonraki 5 dakikalık açılıştan kapatır. Açılış boşluğu ve işlem maliyetleri hesaba katılır.
+Komut çalıştırıldığı tarihten geriye bakar. Geçmiş fonlama ve kesintisiz 5 dakika verisi ister. Güncel kontrat fiyat adımını kullanır. Sinyal üretiminde saatlik açık pozisyon verisi bir saat geciktirilir. On senaryo ayrı pozisyon takibi kullanır. LIMIT bekleme süresi varsayılan iki saattir. Aynı geometri ikinci kez kullanılmaz. Çıkış incelemesi, simülasyonda mevcut mumun stop ve hedeflerinden sonra kalan miktarı sonraki 5 dakikalık açılıştan kapatır. Açılış boşluğu ve işlem maliyetleri hesaba katılır.
 
 `all` kapanan işlemleri, `net_if_closed` ise açık kalanları son kapanıştan kapatma varsayımını içerir. `is` ve `oos` zamanın %70 ve %30'luk bölümleridir. Sınırı geçenler `purged` grubundadır. `--persist` ile birlikte kullanılamaz. Her senaryo farklı zamanda pozisyon boşaltabildiği için işlem sayısı değişebilir.
 
@@ -88,3 +88,33 @@ TUI ve mevcut Telegram özetlerinde ilk hedef tahmini görünür. Girişe taşı
 Koruma 12 ortak kapanışta 2 zararı kazanca çevirdi, 1 kazancı azalttı ve toplamı 2,3929R iyileştirdi. 8 Ağustos SOL LONG sonucu +3,6142R'den +1,7985R'ye indi. Erken çıkışın ardından yeniden açılan dört ek SOL işlemi toplam −3,0984R verdi. SMC'de açık kalan 11 Ekim SOL SHORT, korumayla +0,5070R'de kapandı. Bu farklar yüzünden sadece eşleşen işlemleri değerlendirmek yanıltıcıdır.
 
 **Sonuçlar geliştirme verisidir.** 13 işlemde en yüksek isabet %61,54 ile yeniden girişi bekleten korumada görüldü. En yüksek kapanan neti aynı beklemeyle V2 çıkış üretti. İki yöntem de Haziran–Temmuz'daki iki işlemde eksi yazdı. Eylül–Kasım, 17 Aralık araştırmasıyla örtüşür. Açık işlemin varsayımsal getirisi gerçekleşmiş kâr değildir. Bu sonuçlar canlıya geçiş için yetersizdir.
+
+## İleriye dönük çıkış ölçümü
+
+Yeni planlarda risk hesabının kullandığı maker, taker, spread ve kayma oranları maliyet modeliyle birlikte havuza aktarılır. Böylece Telegram takibi planlanan ücretleri her doluma ve kalan paya göre hesaplar. Eski işlemlere yeni ücret uygulanmaz. Bunlar halka açık verilerle yapılan tahminlerdir. Hesaptan kesilen gerçek tutarı göstermez.
+
+`/ogrenme` ekranındaki **İlk V2 çıkışı** satırı, kapanmış SMC sinyallerinin ilk çıkış uyarısı sonrasında ne olacağını ölçer. Deneme ana sinyali kapatmaz, yeni bir giriş açmaz ve motor puanını değiştirmez.
+
+1. Doğrulanmış 5 dakika kapanışında ilk inceleme uyarısı verilirse alınan hedefler ve payları kaydedilir. Aynı işlem için ikinci uyarı ilkini değiştiremez.
+2. Kalan pay için sonraki 5 dakikanın açılış fiyatı kullanılır. Veri akışı tam sınırdan başlıyorsa ilk işlem grubundaki tek fiyat da kabul edilir. Anlık sıra belirsizse daha sonraki bir işlem fiyatı seçilmez. Tamamlanmış ve doğrulanmış aynı mumun açılışı hâlâ kullanılabilir.
+3. Yalnızca hem ana kapanışı hem de tahmini çıkış hesabı doğrulanabilen çiftler toplama girer. Gerekli veri eksikse işlem uyarı sayısında kalır. Örneğin `4/6` yazıyorsa altı uyarının dördü karşılaştırılabilmiştir. Fark, V2 netinden aynı dört ana sinyalin neti çıkarılarak hesaplanır. Uyarısız işlemler, manuel kapanışlar ve fonlama bu ölçüme girmez. Değer tüm stratejinin getirisi olmayabilir.
+
+## Diğer kontratlarla deneme
+
+`pivot_protection_smc_slots` yönün tersinde pivot kırılınca kalan miktarı sonraki 5 dakikalık açılışta kapatmayı dener. Kârın bir kısmının geri verilmesi tek başına erken çıkış üretmez. İlk hedef sonrasında yukarıdaki kâr koruması geçerlidir. Aynı sembolde yeni giriş için ana SMC planının bitmesini bekler. Bu yalnızca geçmiş test senaryosudur.
+
+Her senaryodaki `sensitivity` bölümü en iyi işlem, en iyi UTC giriş günü veya en iyi kontrat çıkarıldığında kalan toplam neti verir. Aynı gruptaki bütün işlemler birlikte çıkarılır. Çıkarıldığında örnek kalmıyorsa değer `null` olur. Boşalan zamanlarda yeni işlem açılmaz. `by_symbol` ve `by_direction` kapanan sonuçları ayırır.
+
+### Sabit Gate testi
+
+1 Eylül – 27 Kasım 2026 UTC dönemi için komutlar aşağıdadır. İlk çalıştırma Gate'in herkese açık USDT vadeli arşivlerini indirir. Varsayılan önbellek `~/.cache/pusula/smc-202609` dizinidir. `--offline` seçeneği tüm gerekli dosyaların orada olmasını bekler. Varsayılan tek işçidir. Tam tarama uzun sürebilir.
+
+```bash
+python -m pusula.gate_smc --workers 2 > gate-smc.json
+python -m pusula.gate_smc --offline --symbols ADA > gate-ada.json
+```
+
+- XRP, ADA, DOGE, LINK, AVAX, LTC ve BCH incelenir. BTC ve ETH yalnız karşılaştırma verisi sağlar. SOL kullanılmaz. Tarihler önceki çalışmayla örtüşür. Bu, farklı sembollerde tarihsel bir kontroldür.
+- 20 Ağustos'tan itibaren kesintisiz 5 dakika verisi gerekir. Bu mumlardan 15 dakika serisi türetilir. Resmî saatlik ve dört saatlik fiyatlar arşivle eşleşmezse komut durur. Günlük farklar `ohlc_mismatches` alanında sayılır. Haftalık, günlük, dört saatlik ve saatlik ana seriler Gate API'den alınır. Fiyat adımı önbelleğe alındığı tarihe aittir.
+- Geçmiş açık pozisyon miktarı, emir defteri ve işlem akışı yoktur. Pilot dönemdeki dört hedef, motor desteği, maliyetler ve aleyhte fonlama kuralları korunur. Sadece zorunlu dört saatlik CHoCH koşulunu sağlayamayan pencereler önceden elenir. Tam analizi Atlas yapar. Tarama sonuçları üretim günlüğüne kaydedilmez.
+- Aynı seçimler standart maliyetlerle ve iki kat spread ve kaymayla simüle edilir. `is`, `oos` ve `purged` dönemleri kapanış zamanına göre ayrılır. Dönem sonunda açık kalanlar `open_marks` içinde ayrıca gösterilir. Her işlemde eşit ilk risk varsayılır. Eşzamanlı teminat, portföy limiti ve likidasyon modellenmez.

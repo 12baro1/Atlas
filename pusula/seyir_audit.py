@@ -2,6 +2,7 @@
 from collections import defaultdict
 from statistics import mean
 
+from .seyir_forward import observed_net
 from .seyir_v2 import SIDES, fresh, number
 
 
@@ -48,7 +49,8 @@ def records(tracked):
         yield dict(context=context, at=note["at"], closed_at_ms=close, net_r=net,
                    decision=note["verdict"], motors=note.get("motors") or [],
                    exit=p.get("exit_reason") or p["status"], peak=path.get("peak"),
-                   trough=path.get("trough"), early_review=bool(path.get("first_review")))
+                   trough=path.get("trough"),
+                   early_net=observed_net(p, close), early_review=bool(path.get("first_review")))
 
 
 def attribution(rows):
@@ -99,6 +101,16 @@ def panel(tracked):
         trough = mean(r["trough"] for r in observed)
         lines.append(f"5 dk kapanışları · {len(observed)} işlem · ort. lehte {peak:+.2f}R / aleyhte {trough:+.2f}R")
         lines.append(f"Çıkış incelemesi görülen işlem · {sum(r['early_review'] for r in observed)}")
+    reviews = [r for r in rows if r["early_review"]]
+    paired = [r for r in reviews if number(r["early_net"])]
+    if reviews:
+        lines.append(f"İlk V2 çıkışı · {len(paired)}/{len(reviews)} kapanış karşılaştırılabildi")
+    if paired:
+        actual = sum(r["net_r"] for r in paired)
+        trial = sum(r["early_net"] for r in paired)
+        lines.append(f"Aynı girişler · SMC {actual:+.2f}R · V2 {trial:+.2f}R · fark {trial-actual:+.2f}R")
+        lines.append(f"V2 daha iyi {sum(r['early_net'] > r['net_r'] for r in paired)}"
+                     f" · daha kötü {sum(r['early_net'] < r['net_r'] for r in paired)}")
     groups = list(attribution(rows))
     eligible = sum(bool(g["research_delta"]) for g in groups)
     lines.append(f"Motor grubu {len(groups)} · araştırma için ağırlık önerisi {eligible} · canlı etki yok")

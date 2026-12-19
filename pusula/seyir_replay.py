@@ -6,16 +6,23 @@ from .seyir_audit import summarize
 from .seyir_v2 import fresh, monitor, number
 
 
-def exit_review(candidate, entry, stop, fill_ms):
+PAIRED = ("exit_smc_slots", "protection_smc_slots", "pivot_protection_smc_slots")
+
+
+def exit_review(candidate, entry, stop, fill_ms, *, pivot_only=False):
     note = candidate["seyir_v2"]
     plan = dict(symbol=note["symbol"], direction=candidate["direction"], entry=entry,
                 stop_loss=stop, opened_at=note["at"], entry_reached_at=fill_ms, seyir_v2=note)
 
     def on_close(bar):
         volume = getattr(bar, "volume", None)
-        if number(volume) and volume > 0:
-            monitor(plan, bar.close, bar.time + 300_000)
-        return (plan.get("seyir_path") or {}).get("action") == "REVIEW"
+        if not number(volume) or volume <= 0:
+            return False
+        stamp = bar.time + 300_000
+        monitor(plan, bar.close, stamp)
+        path = plan.get("seyir_path") or {}
+        return (path.get("at") == stamp and path.get("action") == "REVIEW"
+                and (not pivot_only or path.get("review_reason") == "PIVOT"))
     return on_close
 
 
@@ -34,6 +41,25 @@ def matched_exits(baseline, trial):
                 losses_reversed=sum(a < 0 < b for a, b in pairs))
 
 
+def sensitivity(rows):
+    """Remove one contributor at a time. Do not optimize or re-enter freed slots."""
+    by_day, by_symbol = Counter(), Counter()
+    for row in rows:
+        by_day[row["fill_time_ms"] // 86_400_000] += row["net_r"]
+        by_symbol[row["symbol"]] += row["net_r"]
+
+    def excluding_best(values):
+        # A lone trade/day/symbol leaves no sample to evaluate.
+        return round(sum(values) - max(values), 4) if len(values) > 1 else None
+
+    return dict(entry_days=len(by_day), symbols=len(by_symbol),
+                net_without_best_trade=excluding_best([r["net_r"] for r in rows]),
+                net_without_best_day=excluding_best(by_day.values()),
+                net_without_best_symbol=excluding_best(by_symbol.values()),
+                by_symbol={s: summarize([r for r in rows if r["symbol"] == s]) for s in sorted(by_symbol)},
+                by_direction={d: summarize([r for r in rows if r["direction"] == d]) for d in ("LONG", "SHORT")})
+
+
 class Comparison:
     """Process every winner, even if an earlier winner still occupies another arm."""
 
@@ -42,7 +68,7 @@ class Comparison:
         self.costs = costs
         self.trades = {arm: [] for arm in ("smc", "entry", "exit", "entry_exit",
                                             "quality", "protection", "quality_protection",
-                                            "exit_smc_slots", "protection_smc_slots")}
+                                            *PAIRED)}
         self.marks = {arm: [] for arm in self.trades}
         self.busy = {}
         self.seen = set()
@@ -75,7 +101,7 @@ class Comparison:
         baseline = "smc", symbol
         smc_available = signal > self.busy.get(baseline, -1) and (baseline, geometry) not in self.seen
         for arm, rows in self.trades.items():
-            if arm in ("exit_smc_slots", "protection_smc_slots") and not smc_available:
+            if arm in PAIRED and not smc_available:
                 self.diagnostics[arm]["SMC_SLOT_BLOCKED"] += 1
                 continue
             if arm in ("entry", "entry_exit") and note["verdict"] != "PASS":
@@ -84,7 +110,8 @@ class Comparison:
             if signal <= self.busy.get(slot, -1) or (slot, geometry) in self.seen:
                 continue
             check = arm in ("quality", "quality_protection")
-            protect = arm in ("protection", "quality_protection", "protection_smc_slots")
+            hybrid = arm == "pivot_protection_smc_slots"
+            protect = hybrid or arm in ("protection", "quality_protection", "protection_smc_slots")
             if check and (not partial or not partial["covered"]):
                 self.diagnostics[arm]["PARTIAL_COST" if partial else "PARTIAL_UNKNOWN"] += 1
                 continue
@@ -95,7 +122,8 @@ class Comparison:
             detail = {}
             options = dict(max_bars=None, verified_limit=True,
                            funding_events=history.get("funding_records") or [],
-                           shadow_exit=arm in ("exit", "entry_exit", "exit_smc_slots"),
+                           shadow_exit=hybrid or arm in ("exit", "entry_exit", "exit_smc_slots"),
+                           pivot_only=hybrid,
                            check_partial=check, protect_profit=protect, **self.costs)
             outcome = _replay_selected(candidate, history, index, execution_diagnostics=detail, **options)
             if not outcome:
@@ -120,8 +148,8 @@ class Comparison:
     def report(self):
         return dict(cutoff=self.cutoff, reasons=dict(self.reasons), diagnostics=self.diagnostics,
                     matched_exits={name: matched_exits(self.trades["smc"], self.trades[name])
-                                   for name in ("exit", "protection", "exit_smc_slots", "protection_smc_slots")},
-                    arms={name: dict(all=summarize(rows),
+                                   for name in ("exit", "protection", *PAIRED)},
+                    arms={name: dict(all=summarize(rows), sensitivity=sensitivity(rows),
                                      **{split: summarize([r for r in rows if r["split"] == split])
                                         for split in ("is", "oos", "purged")},
                                      reviews=sum(r["exit_reason"] == "SHADOW_EXIT" for r in rows),
