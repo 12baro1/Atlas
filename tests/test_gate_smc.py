@@ -68,3 +68,16 @@ def test_sources_are_public_futures_only():
             assert "/" not in name
             assert url.startswith(("https://api.gateio.ws/api/v4/futures/usdt/",
                                    "https://download.gatedata.org/futures_usdt/"))
+
+
+def test_worker_overrides_inherited_fees_and_friction(monkeypatch):
+    import os
+    import strategy_backtest as sb
+    monkeypatch.setattr(gate.os, "environ", dict(os.environ, ATLAS_STOP_SPREAD_BUFFER_RATE=".07",
+                                               ATLAS_STOP_SLIPPAGE_BUFFER_RATE=".08",
+                                               ATLAS_MAKER_FEE_RATE=".02", ATLAS_TAKER_FEE_RATE=".05"))
+    monkeypatch.setattr(gate.logging, "disable", lambda *_: None)
+    monkeypatch.setattr(sb, "_disable_backtest_live_features", lambda: None)
+    monkeypatch.setattr(sb, "AtlasEngine", lambda: tuple(float(os.environ["ATLAS_"+key]) for key in (
+        "MAKER_FEE_RATE", "TAKER_FEE_RATE", "STOP_SPREAD_BUFFER_RATE", "STOP_SLIPPAGE_BUFFER_RATE")))
+    assert gate.engine_for_worker() == (.0002, .00055, .0002, .0003)

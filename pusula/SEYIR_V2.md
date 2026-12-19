@@ -118,3 +118,20 @@ python -m pusula.gate_smc --offline --symbols ADA > gate-ada.json
 - 20 Ağustos'tan itibaren kesintisiz 5 dakika verisi gerekir. Bu mumlardan 15 dakika serisi türetilir. Resmî saatlik ve dört saatlik fiyatlar arşivle eşleşmezse komut durur. Günlük farklar `ohlc_mismatches` alanında sayılır. Haftalık, günlük, dört saatlik ve saatlik ana seriler Gate API'den alınır. Fiyat adımı önbelleğe alındığı tarihe aittir.
 - Geçmiş açık pozisyon miktarı, emir defteri ve işlem akışı yoktur. Pilot dönemdeki dört hedef, motor desteği, maliyetler ve aleyhte fonlama kuralları korunur. Sadece zorunlu dört saatlik CHoCH koşulunu sağlayamayan pencereler önceden elenir. Tam analizi Atlas yapar. Tarama sonuçları üretim günlüğüne kaydedilmez.
 - Aynı seçimler standart maliyetlerle ve iki kat spread ve kaymayla simüle edilir. `is`, `oos` ve `purged` dönemleri kapanış zamanına göre ayrılır. Dönem sonunda açık kalanlar `open_marks` içinde ayrıca gösterilir. Her işlemde eşit ilk risk varsayılır. Eşzamanlı teminat, portföy limiti ve likidasyon modellenmez.
+
+### 19 Aralık 2026 kontrol sonucu
+
+59.136 karar anı içinden 731 uygun dört saatlik pencerede 11.696 tam analiz yapıldı. 169 ham seçimden SMC için 24 işlem kapandı. Dönem sonunda bu dört senaryoda açık işlem kalmadı. Tablodaki üç çıkış deneyi aynı 24 girişi kullandı. Erken çıkan yöntemler yeni giriş için ana SMC planının kapanmasını bekledi.
+
+| Yöntem | Kazanan | Net R | R/işlem | Kâr faktörü | Azami düşüş R | 2× spread ve kaymada net R | En iyi gün hariç R | En iyi kontrat hariç R |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| SMC | 12/24 | 1,572 | 0,0655 | 1,138 | 8,078 | 1,126 | −1,227 | 0,178 |
+| V2 çıkışı | 15/24 | 6,005 | 0,2502 | 1,715 | 4,084 | 5,460 | 4,074 | 3,674 |
+| Kâr koruması | 15/24 | 4,364 | 0,1818 | 1,467 | 4,084 | 3,840 | 2,281 | 2,266 |
+| Pivot ve koruma | 15/24 | 5,316 | 0,2215 | 1,633 | 4,084 | 4,793 | 3,233 | 3,219 |
+
+V2 çıkışı 12 sonucu iyileştirdi, 6 kazancı azalttı ve 6 işlemi değiştirmedi. Üç zarar kazanca döndü. Aynı bekleme olmadan V2 çıkışı 30 kapanışta +2,609R verdi. Beklemeli V2 çıkışında AVAX 6 kapanışta −2,491R getirdi. Diğer 6 kontrat toplamda ayrı ayrı artıda kaldı.
+
+Deney 17 farklı giriş gününü kapsıyor. Son %30'luk zaman diliminde yalnız iki kapanış var. Bu iki işlemde SMC +2,890R, V2 çıkışı +1,514R verdi. Bir V2 işlemi zaman sınırını geçti. Bulgular canlı geçiş, gelecekteki getiri veya kontrat eleme için yeterli kanıt sağlamıyor.
+
+İşlem listesinde saatlik ve dört saatlik fiyatlar arşivle eşleşti. Üç günlük mumda fark görüldü. Karşılaştırma serilerinde ayrıca 13 günlük mum farklıydı. 169 seçimin tamamında giriş, yön, stop, hedef, pay ve V2 karar verileri günlük fiyatlar arşivden türetilince aynı kaldı. Elenen anların tümü bu ikinci kontrolden geçmedi.

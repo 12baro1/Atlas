@@ -28,6 +28,7 @@ UNIVERSE = ("XRP", "ADA", "DOGE", "LINK", "AVAX", "LTC", "BCH")
 PEERS = ("BTC", "ETH")
 CAPS = {"1h": 1000, "4h": 1000, "1d": 500, "1w": 300}
 MAKER, TAKER = .0002, .00055
+SPREAD, SLIPPAGE = .0002, .0003
 
 
 def sources(symbol):
@@ -163,7 +164,10 @@ def engine_for_worker():
     # Run only in the child process. Keep Atlas' user state out of this study.
     os.environ.update(ATLAS_SMC_FOUR_TARGETS="1", ATLAS_SMC_MOTOR_CONFLICT_WAIT="1",
                       ATLAS_SMC_MOTOR_REQUIRE_SUPPORT="1", ATLAS_SMC_MOTOR_GRADUATED_SCORE="1",
-                      ATLAS_KILLZONE_ENABLED="0", ATLAS_TAKER_FEE_RATE=str(TAKER),
+                      ATLAS_KILLZONE_ENABLED="0",
+                      ATLAS_MAKER_FEE_RATE=str(MAKER), ATLAS_TAKER_FEE_RATE=str(TAKER),
+                      ATLAS_STOP_SPREAD_BUFFER_RATE=str(SPREAD),
+                      ATLAS_STOP_SLIPPAGE_BUFFER_RATE=str(SLIPPAGE),
                       ATLAS_SEYIR_V2_SHADOW="1")
     from strategy_backtest import AtlasEngine, _disable_backtest_live_features
     _disable_backtest_live_features()
@@ -198,7 +202,7 @@ def compare(markets, winners, multiplier):
     # Fixed chronological split. The complete symbol holdout is also reported.
     cutoff = (START + (END-START)*7//10)*1000
     comp = Comparison(cutoff, limit_expiry_bars=8, maker_fee=MAKER, taker_fee=TAKER,
-                      spread_rate=.0002*multiplier, slippage_rate=.0003*multiplier)
+                      spread_rate=SPREAD*multiplier, slippage_rate=SLIPPAGE*multiplier)
     history = {s: {"5m": d["h"]["5m"], "15m": d["h"]["15m"],
                    "funding_records": [dict(timestamp=t, value=v) for t,v in d["rates"]]}
                for s, d in markets.items()}

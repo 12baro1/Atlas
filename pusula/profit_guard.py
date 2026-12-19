@@ -27,7 +27,7 @@ def first_partial(side, entry, stop, targets, weights, entry_type, *,
     if not isinstance(weights, dict):
         return None
     shares = [weights.get(k) for k in KEYS[:len(targets)]]
-    if not all(_number(w) and 0 < w <= 1 for w in shares):
+    if not all(_number(w) and 0 <= w <= 1 for w in shares) or sum(shares) <= 0:
         return None
     sign = 1 if side == "LONG" else -1
     first = min(targets, key=lambda p: sign*p)

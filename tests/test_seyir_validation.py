@@ -167,3 +167,20 @@ def test_trade_stream_never_substitutes_a_later_price_for_an_ambiguous_open(ambi
     state, p = evaluate_live(BTC,"ACTIVE",raw,NOW+FIVE+6000,lambda *a:groups)
     assert state == "ACTIVE"
     assert p["seyir_exit"].get("price") == (None if ambiguous else 99.)
+
+
+def test_zero_weight_target_does_not_block_a_supported_three_target_trial():
+    from pusula.seyir_forward import freeze_review, observe_open, observed_net
+    from pusula.profit_guard import first_partial
+    p = _active()
+    p.pop("tp4")
+    ts = NOW+FIVE
+    p["seyir_path"] = dict(first_review=dict(at=ts, reason="GIVEBACK"))
+    freeze_review(p, ts, [1,2], [0.,0.,0.])
+    assert "seyir_exit" not in p
+    freeze_review(p, ts, [1,2], [.5,0.,.5])
+    observe_open(p,ts,100.,1.,"bar")
+    info = first_partial("LONG",100.,98.,[101.,102.,104.],dict(tp1=.5,tp2=0.,tp3=.5),"LIMIT",
+                         maker_fee=.0002,taker_fee=.00055,spread_rate=.0002,slippage_rate=.0003)
+    assert info["fraction"] == .5
+    assert observed_net(p,ts) == round(info["net_r"], 4)

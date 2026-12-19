@@ -29,7 +29,7 @@ def _trigger(plan):
 
 def _valid_position(hits, weights, count):
     return (isinstance(hits, list) and isinstance(weights, list) and len(weights) == count
-            and all(number(w) and 0 < w <= 1 for w in weights) and abs(sum(weights)-1.) <= 1e-8
+            and all(number(w) and 0 <= w <= 1 for w in weights) and abs(sum(weights)-1.) <= 1e-8
             and all(type(i) is int and 1 <= i <= count for i in hits)
             and len(set(hits)) == len(hits))
 
