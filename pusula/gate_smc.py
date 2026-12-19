@@ -1,4 +1,4 @@
-"""Reproduce the fixed seven-contract Gate SMC holdout using public data only.
+"""Reproduce the fixed Gate SMC studies using public data only.
 
 Run as a module in a fresh process. No credentials, private journals or orders.
 Gate archive timestamps are opening times in seconds. The engine uses ms.
@@ -7,6 +7,7 @@ import argparse
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import chdir
+from dataclasses import dataclass
 import gzip
 import json
 import logging
@@ -23,7 +24,6 @@ from .gate_replay import ARCHIVE, read
 from .gate_seyir import URL
 
 START, END = utc("2026-09-01"), utc("2026-11-28")
-WARMUP = START - 12 * 86400
 UNIVERSE = ("XRP", "ADA", "DOGE", "LINK", "AVAX", "LTC", "BCH")
 PEERS = ("BTC", "ETH")
 CAPS = {"1h": 1000, "4h": 1000, "1d": 500, "1w": 300}
@@ -31,10 +31,36 @@ MAKER, TAKER = .0002, .00055
 SPREAD, SLIPPAGE = .0002, .0003
 
 
-def sources(symbol):
+@dataclass(frozen=True)
+class Study:
+    start: int
+    end: int
+    months: tuple
+    api_end: int
+
+    @property
+    def warmup(self):
+        return self.start - 12*86400
+
+    @property
+    def funding_start(self):
+        month = self.months[0]
+        return utc(f"{month[:4]}-{month[4:]}-01")
+
+
+def original():
+    return Study(START, END, ("202608", "202609", "202610", "202611"), utc("2026-12-01"))
+
+
+JULY = Study(utc("2026-07-01"), utc("2026-08-12"),
+             ("202606", "202607", "202608"), utc("2026-08-12"))
+
+
+def sources(symbol, study=None):
+    study = study or original()
     if symbol not in UNIVERSE + PEERS:
         raise ValueError("Unexpected Gate contract")
-    for month in ("202608", "202609", "202610", "202611"):
+    for month in study.months:
         for kind in ("candlesticks_5m", "funding_applies"):
             if kind == "funding_applies" and symbol in PEERS:
                 continue
@@ -44,9 +70,8 @@ def sources(symbol):
         if tf == "1w" and symbol in PEERS:
             continue
         step = TF_PERIOD_MS[tf] // 1000
-        # Keep the same full November API pages as the original experiment.
-        limit = utc("2026-12-01")
-        for t in range(START - count*step, limit, 1900*step):
+        limit = study.api_end
+        for t in range(study.start - count*step, limit, 1900*step):
             query = urlencode({"contract": symbol+"_USDT", "interval": tf,
                                "from": t, "to": min(limit, t+1900*step)-1})
             yield f"{symbol}-{tf}-{t}.json", URL + "?" + query
@@ -79,8 +104,11 @@ def aggregate(micro, width):
                      min(b.low for b in group), group[-1].close, sum(b.volume for b in group))
 
 
-def load_market(cache, symbol):
-    files = [cache/name for name, _ in sources(symbol)]
+def load_market(cache, symbol, study=None):
+    study = study or original()
+    files = [cache/name for name, _ in sources(symbol, study)]
+    contract = (json.loads((cache/f"{symbol}-tick.json").read_bytes())
+                if symbol in UNIVERSE else {})
 
     def rows(kind):
         for file in files:
@@ -89,8 +117,8 @@ def load_market(cache, symbol):
                     yield line.split(",")
 
     micro = checked((Candle(int(t)*1000, *map(float, (o, h, l, c, v)))
-                     for t, v, c, h, l, o in rows("candlesticks_5m") if WARMUP <= int(t) < END),
-                    "5m", WARMUP, END)
+                     for t, v, c, h, l, o in rows("candlesticks_5m") if study.warmup <= int(t) < study.end),
+                    "5m", study.warmup, study.end)
     frames = {"5m": micro, "15m": list(aggregate(micro, 3))}
     for tf, n in CAPS.items():
         if tf == "1w" and symbol in PEERS:
@@ -98,27 +126,35 @@ def load_market(cache, symbol):
         bars = (Candle(r["t"]*1000, *(float(r[k]) for k in "ohlcv"))
                 for path in files if path.name.startswith(f"{symbol}-{tf}-")
                 for r in json.loads(path.read_bytes()))
-        frames[tf] = checked(bars, tf, START-n*TF_PERIOD_MS[tf]//1000, END)
+        first = study.start-n*TF_PERIOD_MS[tf]//1000
+        if tf == "1w" and contract.get("create_time"):
+            # A contract may be younger than 300 weeks. Still require every
+            # available week from listing and at least 280 closed weeks.
+            listed = int(contract["create_time"])
+            if listed > study.start - 280*604800:
+                raise ValueError(f"Short weekly history for {symbol}")
+            first = max(first, listed)
+        frames[tf] = checked(bars, tf, first, study.end)
     gaps = {}
     for tf in ("1h", "4h", "1d"):
         official = {b.time: (b.open, b.high, b.low, b.close) for b in frames[tf]}
         gaps[tf] = sum((b.open, b.high, b.low, b.close) != official.get(b.time)
-                       for b in aggregate(micro, TF_PERIOD_MS[tf]//300000) if b.time >= START*1000)
+                       for b in aggregate(micro, TF_PERIOD_MS[tf]//300000) if b.time >= study.start*1000)
     if gaps["1h"] or gaps["4h"]:
         raise ValueError(f"Gate intraday OHLC mismatch for {symbol}")
     tick, rates = None, []
     if symbol in UNIVERSE:
-        tick = float(json.loads((cache/f"{symbol}-tick.json").read_bytes())["order_price_round"])
+        tick = float(contract["order_price_round"])
         rates = sorted((int(t)*1000, float(v)) for t, v in rows("funding_applies")
-                       if utc("2026-08-01") <= int(t) < END+28800)
+                       if study.funding_start <= int(t) < study.end+28800)
         slots = [t//28_800_000 for t, _ in rates]
         if (not isfinite(tick) or tick <= 0 or any(not isfinite(v) or abs(v) >= 1
                 or t % 28_800_000 > 60_000 for t, v in rates)
-                or slots != list(range(utc("2026-08-01")//28800, END//28800+1))):
+                or slots != list(range(study.funding_start//28800, study.end//28800+1))):
             raise ValueError(f"Invalid tick or incomplete funding for {symbol}")
         # The cost model includes a settlement exactly at an exit timestamp.
         # A publication a few seconds later must stay outside the test.
-        rates = [(t, v) for t, v in rates if t <= END*1000]
+        rates = [(t, v) for t, v in rates if t <= study.end*1000]
     return dict(h=frames, rates=rates, tick=tick, mismatches=gaps,
                 times={tf: [b.time+TF_PERIOD_MS[tf] for b in bars] for tf, bars in frames.items()})
 
@@ -175,12 +211,13 @@ def engine_for_worker():
     return AtlasEngine()
 
 
-def scan_symbol(cache, symbol):
-    markets = {s: load_market(cache, s) for s in (*PEERS, symbol)}
+def scan_symbol(cache, symbol, study=None):
+    study = study or original()
+    markets = {s: load_market(cache, s, study) for s in (*PEERS, symbol)}
     calls, winners = 0, []
     with TemporaryDirectory() as folder, chdir(folder):
         engine = engine_for_worker()
-        for t in range(START, END, 14400):
+        for t in range(study.start, study.end, 14400):
             sides = directions(engine, window(markets[symbol], "4h", t*1000, 1000))
             if not sides:
                 continue
@@ -197,30 +234,35 @@ def scan_symbol(cache, symbol):
     return calls, winners
 
 
-def compare(markets, winners, multiplier):
+def compare(markets, winners, multiplier, study=None):
+    study = study or original()
     from .seyir_replay import Comparison
     # Fixed chronological split. The complete symbol holdout is also reported.
-    cutoff = (START + (END-START)*7//10)*1000
-    comp = Comparison(cutoff, limit_expiry_bars=8, maker_fee=MAKER, taker_fee=TAKER,
+    cutoff = (study.start + (study.end-study.start)*7//10)*1000
+    comp = Comparison(cutoff, collect_portfolio=True, limit_expiry_bars=8, maker_fee=MAKER, taker_fee=TAKER,
                       spread_rate=SPREAD*multiplier, slippage_rate=SLIPPAGE*multiplier)
     history = {s: {"5m": d["h"]["5m"], "15m": d["h"]["15m"],
                    "funding_records": [dict(timestamp=t, value=v) for t,v in d["rates"]]}
                for s, d in markets.items()}
     for dt, symbol, candidate in sorted(winners, key=lambda row: row[:2]):
         index = bisect_right(markets[symbol]["times"]["15m"], dt*1000)-1
-        if not START <= dt < END or markets[symbol]["times"]["15m"][index] != dt*1000:
+        if not study.start <= dt < study.end or markets[symbol]["times"]["15m"][index] != dt*1000:
             raise ValueError("Unexpected signal time")
         comp.observe(symbol+"/USDT:USDT", candidate, history[symbol], index)
-    return dict(comp.report(), costs=comp.costs)
+    from .seyir_portfolio import portfolio_report
+    return dict(comp.report(), costs=comp.costs,
+                portfolio={arm: portfolio_report(attempts, markets, history, comp.costs)
+                           for arm, attempts in comp.attempts.items()})
 
 
-def report(markets, calls, winners):
-    return dict(start_ms=START*1000, end_exclusive_ms=END*1000, symbols=list(markets),
-                decision_count=len(markets)*(END-START)//900, full_analyses=calls,
+def report(markets, calls, winners, study=None):
+    study = study or original()
+    return dict(start_ms=study.start*1000, end_exclusive_ms=study.end*1000, symbols=list(markets),
+                decision_count=len(markets)*(study.end-study.start)//900, full_analyses=calls,
                 raw_selections=len(winners), historical_orderbook=False, historical_oi=False,
                 tick={s: m["tick"] for s,m in markets.items()},
                 ohlc_mismatches={s: m["mismatches"] for s,m in markets.items()},
-                normal=compare(markets, winners, 1), double_friction=compare(markets, winners, 2))
+                normal=compare(markets, winners, 1, study), double_friction=compare(markets, winners, 2, study))
 
 
 def main():
@@ -228,21 +270,25 @@ def main():
     parser.add_argument("--cache", type=Path, default=Path.home()/".cache"/"pusula"/"smc-202609")
     parser.add_argument("--offline", action="store_true", help="Sadece indirilen arşivi kullan")
     parser.add_argument("--workers", type=int, choices=range(1, 8), default=1)
-    parser.add_argument("--symbols", nargs="+", choices=UNIVERSE, default=UNIVERSE)
+    parser.add_argument("--period", choices=("2026-09", "2026-07"), default="2026-09")
+    parser.add_argument("--symbols", nargs="+", choices=UNIVERSE)
     args = parser.parse_args()
-    symbols = list(dict.fromkeys(args.symbols))
+    study = JULY if args.period == "2026-07" else original()
+    # BCH lacks 45 five-minute candles in the July study including warmup.
+    default = [s for s in UNIVERSE if study != JULY or s != "BCH"]
+    symbols = list(dict.fromkeys(args.symbols or default))
     cache = args.cache.expanduser().resolve()
     if not args.offline:
         cache.mkdir(parents=True, exist_ok=True)
         for s in (*PEERS, *symbols):
-            for name, url in sources(s):
+            for name, url in sources(s, study):
                 read(cache, name, url)
     with ProcessPoolExecutor(max_workers=min(len(symbols), args.workers)) as pool:
-        jobs = [pool.submit(scan_symbol, cache, s) for s in symbols]
+        jobs = [pool.submit(scan_symbol, cache, s, study) for s in symbols]
         results = [job.result() for job in jobs]
-    markets = {s: load_market(cache, s) for s in symbols}
+    markets = {s: load_market(cache, s, study) for s in symbols}
     winners = [row for _, rows in results for row in rows]
-    output = report(markets, sum(n for n, _ in results), winners)
+    output = report(markets, sum(n for n, _ in results), winners, study)
     print(json.dumps(output, ensure_ascii=False, allow_nan=False, indent=2))
 
 

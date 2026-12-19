@@ -16,7 +16,7 @@ Seyir V2, Gate USDT sürekli vadeli sözleşmelerinde mevcut SMC planını ikinc
 3. Seyir son 15 dakikalık mumun önceki 20 mumun tek bir ucunu süpürüp aralığa dönmesini arar. Önceki kapanış medyanından en az 1,5 ATR sapma, mum aralığının en az %60 geri alınması ve dönüş yönünde gövde gerekir. ATR olaydan önce hesaplanır. İki yönlü süpürme oy üretmez.
 4. Trend yönünde geri çekilme, ters yönde ve yatayda süpürme, sıkışmada kapanışla kırılım aranır. Yüksek oynaklıkta dönüş puanı en az 8 olmalıdır. Geçişte geri dönüş, teyitli kırılım veya destekli LIMIT testi gerekir. Bekleyen LIMIT için önceki aralığın uygun yarısı ve motor desteği aranır. Emir dolumu varsayılmaz.
 5. Her yönde en güçlü kanıt kullanılır. Puanlar toplanmaz. Destek farkı en az 4 olmalıdır. 0–10 ölçeği olasılık değildir. Açık pozisyon miktarındaki %5 veya daha büyük düşüş, dönüş kanıtı yoksa uyarı üretir. Bu veri tek başına tasfiye kanıtı sayılmaz.
-6. Sohbete özel gölge sınır üç açık sinyaldir. Yöne göre düzeltilmiş korelasyon en az 0,90 ise ortak risk uyarısı çıkar. Eksik korelasyon güvenli kabul edilmez. Son 512 sembol saklanır, tek sorguda en fazla 20 aday ve 3 açık sinyal karşılaştırılır. Bu gösterim hesap bakiyesini ölçmez ve geçmiş testteki tek sembollü filtreye dahil değildir.
+6. Sohbete özel gölge sınır üç plandır. Açık, bekleyen ve doğrulaması süren planlar birlikte sayılır. Yöne göre düzeltilmiş korelasyon en az 0,90 ise ortak risk uyarısı çıkar. Eksik korelasyon güvenli kabul edilmez. Son 512 sembol saklanır, tek sorguda en fazla 20 aday ve 3 kayıtlı plan karşılaştırılır. Bu gösterim hesap bakiyesini ölçmez ve geçmiş testteki tek sembollü filtreye dahil değildir.
 7. Zarar tarafındaki önceki 20 mumun sınırı kapanışla kırılırsa veya 1R sonrasında geri çekilme eşiği aşılırsa çıkış incelemesi kaydedilir. Geri çekilme eşiği en az 0,5R, trend dönüş düzeltmelerinde 2 ATR ve diğer durumlarda 1,25 ATR'dir. ATR giriş planının oluşturulduğu anda sabitlenir.
 8. Motorlar sembol, yön, rejim, saatlik değerlendirme, giriş kuralı, emir türü, maliyet modeli, hedef sayısı ve oy yönüne göre ayrılır. Tarih sıralı iki yarının sınırını aşan eğitim işlemleri çıkarılır. Her iki yarıda en az 300 kapanış aranır. Her ikisinde de beklenti ≥0,20R, kâr faktörü ≥1,5, başarı ≥%60 ve kapanış bazlı gerileme <10R ise araştırma önerisi +0,25 olur. İki yarı da negatifse öneri −0,25 olur. Bunlar seçilmiş örneklem üzerindeki ilişkilerdir. Canlı ağırlıklara aktarılmaz.
 
@@ -117,7 +117,7 @@ python -m pusula.gate_smc --offline --symbols ADA > gate-ada.json
 - XRP, ADA, DOGE, LINK, AVAX, LTC ve BCH incelenir. BTC ve ETH yalnız karşılaştırma verisi sağlar. SOL kullanılmaz. Tarihler önceki çalışmayla örtüşür. Bu, farklı sembollerde tarihsel bir kontroldür.
 - 20 Ağustos'tan itibaren kesintisiz 5 dakika verisi gerekir. Bu mumlardan 15 dakika serisi türetilir. Resmî saatlik ve dört saatlik fiyatlar arşivle eşleşmezse komut durur. Günlük farklar `ohlc_mismatches` alanında sayılır. Haftalık, günlük, dört saatlik ve saatlik ana seriler Gate API'den alınır. Fiyat adımı önbelleğe alındığı tarihe aittir.
 - Geçmiş açık pozisyon miktarı, emir defteri ve işlem akışı yoktur. Pilot dönemdeki dört hedef, motor desteği, maliyetler ve aleyhte fonlama kuralları korunur. Sadece zorunlu dört saatlik CHoCH koşulunu sağlayamayan pencereler önceden elenir. Tam analizi Atlas yapar. Tarama sonuçları üretim günlüğüne kaydedilmez.
-- Aynı seçimler standart maliyetlerle ve iki kat spread ve kaymayla simüle edilir. `is`, `oos` ve `purged` dönemleri kapanış zamanına göre ayrılır. Dönem sonunda açık kalanlar `open_marks` içinde ayrıca gösterilir. Her işlemde eşit ilk risk varsayılır. Eşzamanlı teminat, portföy limiti ve likidasyon modellenmez.
+- Aynı seçimler standart maliyetlerle ve iki kat spread ve kaymayla simüle edilir. `is`, `oos` ve `purged` dönemleri kapanış zamanına göre ayrılır. Dönem sonunda açık kalanlar `open_marks` içinde ayrıca gösterilir. Her işlemde eşit ilk risk varsayılır. Bu temel sonuçlarda eşzamanlı teminat, portföy limiti ve likidasyon modellenmez.
 
 ### 19 Aralık 2026 kontrol sonucu
 
@@ -135,3 +135,41 @@ V2 çıkışı 12 sonucu iyileştirdi, 6 kazancı azalttı ve 6 işlemi değişt
 Deney 17 farklı giriş gününü kapsıyor. Son %30'luk zaman diliminde yalnız iki kapanış var. Bu iki işlemde SMC +2,890R, V2 çıkışı +1,514R verdi. Bir V2 işlemi zaman sınırını geçti. Bulgular canlı geçiş, gelecekteki getiri veya kontrat eleme için yeterli kanıt sağlamıyor.
 
 İşlem listesinde saatlik ve dört saatlik fiyatlar arşivle eşleşti. Üç günlük mumda fark görüldü. Karşılaştırma serilerinde ayrıca 13 günlük mum farklıydı. 169 seçimin tamamında giriş, yön, stop, hedef, pay ve V2 karar verileri günlük fiyatlar arşivden türetilince aynı kaldı. Elenen anların tümü bu ikinci kontrolden geçmedi.
+
+## Portföy ve ayrı dönem kontrolü
+
+```bash
+python -m pusula.gate_smc --period 2026-07 --workers 2 > gate-july.json
+```
+
+1 Temmuz – 11 Ağustos 2026 UTC döneminde XRP, ADA, DOGE, LINK, AVAX ve LTC kullanıldı. BTC ve ETH karşılaştırma serileridir. 19 Haziran'da başlayan hazırlık dahil 45 adet beş dakikalık mum eksik olduğu için BCH dışarıda kaldı. Açıkça BCH istenirse eksik veri hatası alınır. Yeni listelenmiş sözleşmeler için en az 280 kapalı hafta ve listeleme sonrasındaki tüm haftalar aranır. ADA başlangıçta 294 hafta sağladı.
+
+24.192 karar anı tarandı. Dört saatlik 1.512 pencereden 257'si zorunlu CHoCH ön kontrolünü geçti. Atlas 4.112 tam analizde 30 seçim üretti. Saatlik ve dört saatlik fiyatlar arşivle eşleşti. Günlük fark sayısı DOGE için 1, BTC ve ETH için ikişerdi. Dönem içindeki günlük fiyatlar 5 dakikalık arşivden yeniden üretildiğinde 30 seçimde yön, emir türü, giriş, stop, hedefler, paylar ve V2 incelemesinin kontrol edilen alanları değişmedi. Elenen anlar bu ikinci kontrolden geçmedi.
+
+### Aynı çıkış kurallarının sonucu
+
+Önceki tabloyla aynı birim kullanılır. 1R ilk giriş ile stop arasındaki fiyat farkıdır. Sonuçlardan işlem maliyetleri ve aleyhte fonlama düşülür. Başarı, beklenti ve kâr faktörü yalnız kapanan işlemlere aittir.
+
+| Yöntem | Kazanan | Net R | R/işlem | Kâr faktörü | Açık | Son fiyattan kapatılsa toplam R | 2× spread ve kaymayla aynı toplam R |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SMC | 3/8 | −2,927 | −0,366 | 0,468 | 1 | −1,749 | −1,978 |
+| V2 çıkışı | 2/9 | −3,904 | −0,434 | 0,265 | 0 | −3,904 | −4,217 |
+
+İki yöntemde de kapanan aynı 8 girişte V2 toplamı 0,795R azalttı. Üç sonuç iyileşti, dördü aynı kaldı. DOGE short +1,683R yerine −0,313R ile kapandı. Dokuzuncu giriş olan XRP, SMC'de açık kaldı. Son fiyatla tahmini değeri +1,179R iken V2 −0,181R ile çıkmıştı. Son %30'luk dilimde iki yöntemde de yalnız birer kapanış var. Önceki dönemin kazancı burada tekrarlanmadı. Bu gözlemlerle yön, sembol veya eşik seçilmedi.
+
+### Portföy hesabı
+
+Her iki dönemin JSON raporunda `normal.portfolio` ve `double_friction.portfolio` altında `smc` ve `exit_smc_slots` karşılaştırılır. Bu bölümde **1R bütçesine planlanan giriş ve stopun işlem masrafları dahildir**. Büyüklük, gerçekleşen fiyat bilinmeden belirlenir. Fonlama ve fiyat boşlukları kaybı 1R üzerine taşıyabilir. Kaldıraç, teminat ve likidasyon simüle edilmez.
+
+- `unlimited` tüm uygun planları alır. `limited` sinyal anında en fazla üç plan ayırır. Aynı anda gelenler ağırlıklı net RR, güç ve sembolle sıralanır. Bekleyen LIMIT de yer tutar. Dolmayan plan sekiz adet 15 dakikalık mum sonunda yer açar. Eşzamanlı kapanış yeni sinyale aynı anda yer açmaz.
+- Yönle düzeltilmiş dört saatlik getiri korelasyonu 0,90 ve üzerindeyse veya ortak veri yetersizse ikinci plan alınmaz. Son 73 kapalı mumdan en az 20 ortak getiri gerekir. İki senaryoda da referans SMC planı bitmeden aynı sembol tekrar kullanılmaz. Elenen planların yerine yeni bir tarama yapılmaz. Deney tüm uygun SMC girişlerini kapsar. Telegram'daki uyarı ise V2 onayı alan adaylarda gösterilir.
+- `drawdown_5m` aynı zamandaki değer değişimlerini toplar. Her beş dakikalık kapanışta gerçekleşen hedefleri, kalanın o fiyattan kapanma maliyetini ve o ana kadarki aleyhte fonlamayı içerir. Mum içindeki en kötü fiyatı ölçmez. Açık pozisyon fiyatlanamıyorsa portföy toplamı ve bu düşüş değeri `null` olur.
+
+Temmuz kontrolünde üçlü sınır ve korelasyon filtresi plan elemedi. Aşağıdaki iki satır her iki sınır seçeneği için de geçerlidir.
+
+| Yöntem | En çok eşzamanlı plan | Yalnız kapanmış net R | Son fiyattan kapatılsa toplam R | Kapananlara göre düşüş R | 5 dk düşüş R |
+|---|---:|---:|---:|---:|---:|
+| SMC | 2 | −2,712 | −1,577 | 4,158 | 6,558 |
+| V2 çıkışı | 1 | −3,500 | −3,500 | 4,445 | 4,814 |
+
+Bu küçük örneklemde erken çıkış, açık pozisyonlar dahil düşüşü sınırlarken dönem sonucunu kötüleştirdi. Erken çıkış ve portföy sınırı otomatik işlem veya havuz kararı üretmez.

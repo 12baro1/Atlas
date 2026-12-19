@@ -445,12 +445,13 @@ class PoolStore:
             return "CLOSED", plan
 
 
-    def shadow_positions(self, chat):
-        """Read only this chat's open exposure, including unresolved confirmed fills."""
+    def shadow_positions(self, chat, *, include_pending=False):
+        """Optionally reserve this chat's pending and unresolved plans as well."""
         rows = self._thread_conn().execute(
             "SELECT symbol,json_extract(payload,'$.direction') FROM chat_plans "
             "WHERE chat=? AND (state='ACTIVE' OR "
-            "(state='AMBIGUOUS' AND json_extract(payload,'$.entry_reached')=1)) LIMIT 3", (chat,))
+            "(state='AMBIGUOUS' AND json_extract(payload,'$.entry_reached')=1) OR "
+            "(? AND state IN ('WAITING','AMBIGUOUS'))) LIMIT 3", (chat, int(include_pending)))
         return list(rows)
 
     def tracked(self, chat):

@@ -378,12 +378,18 @@ def simulate_candidate(candidate, future_candles, *, maker_fee=0.0002, taker_fee
     trading_cost_r = float(cost_parts["total"]) / risk
     entry_time_ms = int(fill_candle.time)
     exit_time_ms = _closed_at(closed_candle, execution_timeframe)
+    reductions = [(_closed_at(simulation_candles[offset], execution_timeframe), weight)
+                  for offset, weight in outcome.get("position_reductions", ())]
+    if execution_diagnostics is not None and execution_diagnostics.get("capture_fills"):
+        # Preserve actual MARKET rebasing, TP order and fractions for interim
+        # valuation. Only the portfolio study asks for this additional trace.
+        execution_diagnostics.update(targets=list(targets), weights=dict(tp_weights),
+                                     reductions=reductions, levels=list(outcome.get("levels", ())))
     funding = adverse_funding_cost_r(
         direction, entry, risk, entry_time_ms, exit_time_ms,
         candles=future_candles[:full_exit_index + 1],
         funding_records=funding_events, timeframe_ms=TF_PERIOD_MS[execution_timeframe],
-        position_reductions=[(_closed_at(simulation_candles[offset], execution_timeframe), weight)
-                             for offset, weight in outcome.get("position_reductions", ())],
+        position_reductions=reductions,
     )
     funding_pnl = funding["funding_pnl_r"]
     cost_r = trading_cost_r + funding["funding_cost_r"]

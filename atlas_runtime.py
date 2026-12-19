@@ -693,33 +693,8 @@ class AtlasRuntime:
             source = {symbol: dict(values) for symbol, (observed, values) in cache.items()
                       if (shadow_symbols is None or symbol in shadow_symbols)
                       and 0 <= now_ms - observed <= 8 * 3_600_000}
-        period = 4 * 3_600_000
-        returns = {}
-        for symbol, prices in source.items():
-            if not prices or now_ms - max(prices) > 8 * 3_600_000:
-                continue
-            values = {stamp: price / prices[stamp - period] - 1.0
-                      for stamp, price in prices.items() if stamp - period in prices}
-            if len(values) >= 20:
-                returns[symbol] = values
-        correlations = {}
-        symbols = sorted(returns)
-        for i, left in enumerate(symbols):
-            for right in symbols[i + 1:]:
-                common = sorted(returns[left].keys() & returns[right].keys())
-                if len(common) < 20:
-                    continue
-                x = [returns[left][t] for t in common]
-                y = [returns[right][t] for t in common]
-                avg_x, avg_y = sum(x) / len(x), sum(y) / len(y)
-                dx, dy = [v - avg_x for v in x], [v - avg_y for v in y]
-                variance = sum(v * v for v in dx) * sum(v * v for v in dy)
-                if variance <= 0:
-                    continue
-                corr = sum(a * b for a, b in zip(dx, dy)) / math.sqrt(variance)
-                if math.isfinite(corr):
-                    correlations[frozenset((left, right))] = max(-1.0, min(1.0, corr))
-        return correlations
+        from shared.h4_correlation import correlations
+        return correlations(source, now_ms)
 
     def verify_market_opportunity(self, candidate):
         """Verify the exact MARKET proposal being considered for display."""
