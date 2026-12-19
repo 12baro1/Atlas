@@ -3,7 +3,7 @@ from collections import Counter
 
 from .profit_guard import preview
 from .seyir_audit import summarize
-from .seyir_v2 import fresh, monitor, number
+from .seyir_v2 import fresh, market_state, monitor, number
 
 
 PAIRED = ("exit_smc_slots", "protection_smc_slots", "pivot_protection_smc_slots")
@@ -26,14 +26,31 @@ def exit_review(candidate, entry, stop, fill_ms, *, pivot_only=False):
     return on_close
 
 
+def _fill_key(row):
+    return tuple(row[k] for k in ("symbol", "direction", "signal_time_ms", "fill_time_ms",
+                                  "entry_type", "entry", "stop_loss"))
+
+
+def entry_changes(baseline, trial):
+    """Attribute closed P&L to the entry veto and subsequent changes in availability."""
+    base = {_fill_key(row): row for row in baseline}
+    new = {_fill_key(row): row for row in trial}
+    if len(base) != len(baseline) or len(new) != len(trial):
+        raise ValueError("Duplicate closed fill")
+    missing = [r for k, r in base.items() if k not in new]
+    added = [r for k, r in new.items() if k not in base]
+    return dict(common=len(base.keys() & new.keys()),
+                opposed=summarize([r for r in missing if r["market"] == "OPPOSED"]),
+                unknown=summarize([r for r in missing if r["market"] == "UNKNOWN"]),
+                displaced=summarize([r for r in missing if r["market"] in ("ALIGNED", "MIXED")]),
+                added=summarize(added),
+                closed_delta=round(sum(r["net_r"] for r in trial) - sum(r["net_r"] for r in baseline), 4))
+
+
 def matched_exits(baseline, trial):
     """Compare only identical fills closed in both arms, excluding open marks."""
-    def key(row):
-        return tuple(row[k] for k in ("symbol", "direction", "signal_time_ms", "fill_time_ms",
-                                      "entry_type", "entry", "stop_loss"))
-
-    original = {key(row): row["net_r"] for row in baseline}
-    pairs = [(original[key(r)], r["net_r"]) for r in trial if key(r) in original]
+    original = {_fill_key(row): row["net_r"] for row in baseline}
+    pairs = [(original[_fill_key(r)], r["net_r"]) for r in trial if _fill_key(r) in original]
     return dict(n=len(pairs), baseline_only=len(baseline)-len(pairs), trial_only=len(trial)-len(pairs),
                 net_delta=round(sum(b-a for a, b in pairs), 4) if pairs else None,
                 improved=sum(b > a for a, b in pairs), worse=sum(b < a for a, b in pairs),
@@ -63,13 +80,13 @@ def sensitivity(rows):
 class Comparison:
     """Process every winner, even if an earlier winner still occupies another arm."""
 
-    def __init__(self, cutoff, *, collect_portfolio=False, **costs):
+    def __init__(self, cutoff, *, collect_portfolio=False, paired_only=False, **costs):
         self.attempts = {arm: [] for arm in ("smc", "exit_smc_slots")} if collect_portfolio else {}
         self.cutoff = cutoff
         self.costs = costs
-        self.trades = {arm: [] for arm in ("smc", "entry", "exit", "entry_exit",
-                                            "quality", "protection", "quality_protection",
-                                            *PAIRED)}
+        arms = ("smc", "exit_smc_slots") if paired_only else (
+            "smc", "entry", "exit", "entry_exit", "quality", "protection", "quality_protection", *PAIRED)
+        self.trades = {arm: [] for arm in arms}
         self.marks = {arm: [] for arm in self.trades}
         self.busy = {}
         self.seen = set()
@@ -87,6 +104,8 @@ class Comparison:
         if not fresh(note, symbol, candidate["direction"], signal):
             raise ValueError("Missing or stale Seyir V2 review")
         self.reasons[note["reason"]] += 1
+        context = dict(market=market_state(note), regime=note["regime"],
+                       tactical=note.get("tactical", "UNKNOWN"), route=note["route"])
         # Reprice from this replay's rates, including stress runs. Never
         # reuse the display estimate, which belongs to a different fee model.
         partial = preview(candidate, {
@@ -145,21 +164,21 @@ class Comparison:
                         if capture:
                             attempt["mark"] = mark
                         self.marks[arm].append(dict(mark, symbol=symbol, direction=candidate["direction"],
-                                                    signal_time_ms=signal))
+                                                    signal_time_ms=signal, **context))
                 elif candidate["entry_type"] == "LIMIT":
                     self.busy[slot] = signal+self.costs["limit_expiry_bars"]*900_000-1
                 continue
             self.busy[slot] = outcome["closed_at_ms"]
             self.seen.add((slot, geometry))
             row = dict(outcome, symbol=symbol, direction=candidate["direction"], signal_time_ms=signal,
-                       route=note["route"], regime=note["regime"])
+                       **context)
             row["split"] = _validation_split(row, self.cutoff)
             rows.append(row)
 
     def report(self):
         return dict(cutoff=self.cutoff, reasons=dict(self.reasons), diagnostics=self.diagnostics,
                     matched_exits={name: matched_exits(self.trades["smc"], self.trades[name])
-                                   for name in ("exit", "protection", *PAIRED)},
+                                   for name in ("exit", "protection", *PAIRED) if name in self.trades},
                     arms={name: dict(all=summarize(rows), sensitivity=sensitivity(rows),
                                      **{split: summarize([r for r in rows if r["split"] == split])
                                         for split in ("is", "oos", "purged")},

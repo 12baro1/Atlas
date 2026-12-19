@@ -5,6 +5,7 @@ Gate archive timestamps are opening times in seconds. The engine uses ms.
 """
 import argparse
 from bisect import bisect_right
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import chdir
 from dataclasses import dataclass
@@ -54,6 +55,11 @@ def original():
 
 JULY = Study(utc("2026-07-01"), utc("2026-08-12"),
              ("202606", "202607", "202608"), utc("2026-08-12"))
+
+
+APRIL = Study(utc("2026-04-13"), utc("2026-04-27"), ("202604",), utc("2026-04-27"))
+JUNE = Study(utc("2026-06-09"), utc("2026-06-30"), ("202605", "202606"), utc("2026-06-30"))
+PERIODS = {"2026-04": APRIL, "2026-06": JUNE, "2026-07": JULY, "2026-09": original()}
 
 
 def sources(symbol, study=None):
@@ -234,13 +240,31 @@ def scan_symbol(cache, symbol, study=None):
     return calls, winners
 
 
+def _regime_groups(rows):
+    """Hold the side and both timeframes fixed. Never count an open mark as a win."""
+    from .seyir_audit import summarize
+    groups = defaultdict(list)
+    for row in rows:
+        key = (row["direction"], row["regime"], row["tactical"], row["market"])
+        groups[key].append(row)
+    return [dict(direction=side, regime=h4, tactical=tactical, market=state,
+                 closed=summarize(groups[side, h4, tactical, state]))
+            for side, h4, tactical, state in sorted(groups)]
+
+
 def compare(markets, winners, multiplier, study=None):
     study = study or original()
-    from .seyir_replay import Comparison
+    from .seyir_replay import Comparison, entry_changes
+    from .seyir_v2 import market_state
+    from .seyir_portfolio import portfolio_report
     # Fixed chronological split. The complete symbol holdout is also reported.
     cutoff = (study.start + (study.end-study.start)*7//10)*1000
     comp = Comparison(cutoff, collect_portfolio=True, limit_expiry_bars=8, maker_fee=MAKER, taker_fee=TAKER,
                       spread_rate=SPREAD*multiplier, slippage_rate=SLIPPAGE*multiplier)
+    # A veto must release the symbol for later signals. Removing rows after
+    # simulating the baseline would keep a rejected trade's busy interval.
+    filtered = Comparison(cutoff, collect_portfolio=True, paired_only=True, **comp.costs)
+    states = Counter()
     history = {s: {"5m": d["h"]["5m"], "15m": d["h"]["15m"],
                    "funding_records": [dict(timestamp=t, value=v) for t,v in d["rates"]]}
                for s, d in markets.items()}
@@ -248,11 +272,24 @@ def compare(markets, winners, multiplier, study=None):
         index = bisect_right(markets[symbol]["times"]["15m"], dt*1000)-1
         if not study.start <= dt < study.end or markets[symbol]["times"]["15m"][index] != dt*1000:
             raise ValueError("Unexpected signal time")
-        comp.observe(symbol+"/USDT:USDT", candidate, history[symbol], index)
-    from .seyir_portfolio import portfolio_report
-    return dict(comp.report(), costs=comp.costs,
-                portfolio={arm: portfolio_report(attempts, markets, history, comp.costs)
-                           for arm, attempts in comp.attempts.items()})
+        state = market_state(candidate.get("seyir_v2"))
+        states[state] += 1
+        name = symbol+"/USDT:USDT"
+        comp.observe(name, candidate, history[symbol], index)
+        if state in ("ALIGNED", "MIXED"):
+            filtered.observe(name, candidate, history[symbol], index)
+
+    def portfolios(run):
+        return {arm: portfolio_report(attempts, markets, history, run.costs)
+                for arm, attempts in run.attempts.items()}
+
+    trial = dict(filtered.report(), portfolio=portfolios(filtered),
+                 closed_changes={arm: entry_changes(comp.trades[arm], filtered.trades[arm])
+                                 for arm in filtered.trades},
+                 raw_states=dict(states), complete=not states["UNKNOWN"])
+    return dict(comp.report(), costs=comp.costs, portfolio=portfolios(comp),
+                baseline_groups={arm: _regime_groups(comp.trades[arm]) for arm in comp.attempts},
+                market_filter=trial)
 
 
 def report(markets, calls, winners, study=None):
@@ -270,12 +307,12 @@ def main():
     parser.add_argument("--cache", type=Path, default=Path.home()/".cache"/"pusula"/"smc-202609")
     parser.add_argument("--offline", action="store_true", help="Sadece indirilen arşivi kullan")
     parser.add_argument("--workers", type=int, choices=range(1, 8), default=1)
-    parser.add_argument("--period", choices=("2026-09", "2026-07"), default="2026-09")
+    parser.add_argument("--period", choices=tuple(PERIODS), default="2026-09")
     parser.add_argument("--symbols", nargs="+", choices=UNIVERSE)
     args = parser.parse_args()
-    study = JULY if args.period == "2026-07" else original()
-    # BCH lacks 45 five-minute candles in the July study including warmup.
-    default = [s for s in UNIVERSE if study != JULY or s != "BCH"]
+    study = PERIODS[args.period]
+    # Keep the same six-contract panel for all pre-September periods.
+    default = [s for s in UNIVERSE if args.period == "2026-09" or s != "BCH"]
     symbols = list(dict.fromkeys(args.symbols or default))
     cache = args.cache.expanduser().resolve()
     if not args.offline:
