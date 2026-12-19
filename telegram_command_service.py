@@ -1881,7 +1881,7 @@ class TelegramCommandService:
 
     def handle_islemler(self) -> str:
         from telegram_tracking import (CandleSimulation, LIMIT_ENTRY_GAP_UNVERIFIED,
-                                       QUICK_VERIFICATION_ATTEMPTS, entry_confirmed, tracked_cost_summary)
+                                       QUICK_VERIFICATION_ATTEMPTS, entry_confirmed, open_net_summary, tracked_cost_summary)
 
         rows = get_opportunity_pool().tracking.iter_tracked(self.chat_id)
         tz = ZoneInfo("Europe/Istanbul")
@@ -1967,6 +1967,8 @@ class TelegramCommandService:
                     card.append(f"{label} · {progress}" if progress else label)
                 if state in {"ACTIVE", "WAITING", "MARKET", "AMBIGUOUS"}:
                     card.extend(_format_islemler_levels(plan, state))
+                    if state == "ACTIVE" and (net := open_net_summary(plan, int(time.time()*1000))):
+                        card.append(net)
                     if state == "ACTIVE" and Config.SEYIR_V2_SHADOW:
                         if line := tracking_line(plan, int(time.time()*1000)):
                             card.append(line)
