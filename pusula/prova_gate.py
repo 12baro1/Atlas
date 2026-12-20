@@ -47,6 +47,7 @@ def describe(name, plan, end, result):
     title = f"ATLAS | PROVA · {name} {plan.side} · {clock(end // 1000)} TSİ"
     if result["state"] != "REPLAY":
         return f"{title}\nBEKLE · Son kapanış limit ile ilk hedef arasında değil."
+    ladder = "Dört hedef" if len(plan.targets) == 4 else "Üç hedef"
     n = len(result["rows"])
     a, b = result["ladder"], result["first"]
     rows = [title, f"Limit {plan.entry:.10g} · Stop {plan.stop:.10g} · İlk fiyat hedefi {plan.first:.10g}",
@@ -54,21 +55,21 @@ def describe(name, plan, end, result):
     if result["missing"]:
         rows.append(f"Eksik {result['missing']} mum · boşluk içeren dönemler dışarıda.")
     if a["n"]:
-        rows += [_summary("Dört hedef", a), _summary("İlk hedefte tamamı", b)]
+        rows += [_summary(ladder, a), _summary("İlk hedefte tamamı", b)]
         hit = [r for r in result["rows"] if r["state"] == "FILLED" and r["first"]["levels"]]
         losses = sum(r["ladder"]["net"] < 0 for r in hit)
         if hit:
-            rows.append(f"İlk hedefe ulaşan {len(hit)} işlemden {losses} tanesi dört hedefle zararda kapandı.")
-        rows.append(f"Dört hedefin tek hedefe göre farkı {a['mean']-b['mean']:+.2f}R/işlem")
+            rows.append(f"İlk hedefe ulaşan {len(hit)} işlemden {losses} tanesi kademeli çıkışla zararda kapandı.")
+        rows.append(f"{ladder}in tek hedefe göre farkı {a['mean']-b['mean']:+.2f}R/işlem")
         if a["n"] > 1:
-            rows.append(f"En iyi dolum hariç ortalama · dört hedef {a['without_best']:+.2f}R"
+            rows.append(f"En iyi dolum hariç ortalama · kademeli {a['without_best']:+.2f}R"
                         f" · tek hedef {b['without_best']:+.2f}R")
     if a["n"] < 20:
         rows.append("BEKLE · 20 dolumdan az. Karşılaştırma için veri yetersiz.")
     elif a["mean"] <= 0:
-        rows.append("Dört hedef bu örneklerde masrafları karşılayamadı.")
+        rows.append("Kademeli çıkış bu örneklerde masrafları karşılayamadı.")
     elif min(a["stress"], a["without_best"]) <= 0:
-        rows.append("Dört hedefin artısı maliyete veya tek bir sonuca bağlı.")
+        rows.append("Kademeli çıkışın artısı maliyete veya tek bir sonuca bağlı.")
     rows.append("Geçmiş fiyat senaryosu · fonlama hariç. SMC isabet oranı veya emir sinyali değildir.")
     return "\n".join(rows)
 
@@ -106,9 +107,9 @@ def observe(pool, symbol):
         return "Kullanım · /prova ADA"
     items = pool.get_validated_setups(symbol=symbol, strategy="smc", limit=20)
     item = next((x for x in items if x.symbol == symbol and x.entry_type == "LIMIT"
-                 and not x.model_id and x.tp4 is not None and pool.is_current_opportunity(x)), None)
+                 and not x.model_id and pool.is_current_opportunity(x)), None)
     if item is None:
-        return f"{name} · BEKLE · Havuzda güncel dört hedefli SMC LIMIT planı yok."
+        return f"{name} · BEKLE · Havuzda güncel SMC LIMIT planı yok."
     now = int(time.time() * 1000)
     end = now // STEP * STEP
     stamp = item.evidence_at_ms or item.validated_at_ms

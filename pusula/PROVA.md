@@ -13,6 +13,8 @@ Soru şu. Aynı kontratta benzer bir fiyat hareketinden sonra bugünkü limit gi
 
 ## Telegram kullanımı
 
+Arşiv deneyi dört hedefli planlarla sınırlı tutuldu. Telegram komutu ayrıca varsayılan üç hedefli kurulumu da destekler. Bu durumda Atlas kayıtlı TP2 sonrasında stopu girişe taşır. Üç hedef için otomatik testler çalıştırıldı, aşağıdaki arşiv sonuçları yalnızca dört hedef için geçerlidir.
+
 1. `/prova` havuzdaki ilk 20 doğrulanmış SMC planı içinde en fazla 10 uygun kontratı listeler. Bu adım veri indirmez.
 2. `/prova ADA` gibi bir komut yalnız seçilen kontratı inceler. Her 15 dakikalık dönem için en fazla sekiz kontratın geçmişi bellekte tutulur. Önbellekte yoksa üç paralel Gate isteği yapılır. Komut sürerken plan veya dönem değişirse sonuç kullanılmaz.
 3. İlk fiyat hedefi kâr yönündeki en yakın seviyedir. Bu, kayıttaki TP1 ile her zaman aynı seviye olmayabilir. Dört hedefli simülatör, kayıtlı TP3 çalıştığında stopu girişe taşır. Stop ve hedef aynı mumda görülürse önce mevcut stop değerlendirilir.

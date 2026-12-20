@@ -227,3 +227,26 @@ def test_read_does_not_outlive_its_candle(pool, monkeypatch):
     monkeypatch.setattr(gate, "history", slow_read)
     assert "geçersiz" in gate.observe(pool, BTC)
     assert "BEKLE" in gate.shortlist(pool)
+
+
+@pytest.mark.parametrize("side", ["LONG", "SHORT"])
+def test_default_three_targets_use_saved_weights_and_break_even_after_tp2(side):
+    item = setup(side)
+    item.tp4 = None
+    with pytest.raises(ValueError):
+        Plan.from_setup(item)  # Never reinterpret four shares as three.
+    item.execution_costs["partial_exit_weights"] = dict(tp1=.5, tp2=.3, tp3=.2)
+    plan = Plan.from_setup(item)
+    bars = path()
+    bars[1].low, bars[2].high, bars[2].low = 99., 103., 99.9
+    if side == "SHORT":
+        bars = [Candle(b.time, 200-b.open, 200-b.low, 200-b.high, 200-b.close, 1.) for b in bars]
+    result = paired(plan, bars, 100, 100)
+    a = result["ladder"]
+    assert a["levels"] == [1, 2] and a["reason"] == "TRAILING_STOP"
+    assert a["net"] + a["cost"] == pytest.approx(.55)
+    rows = [result]
+    trial = dict(state="REPLAY", rows=rows, missing=0, ladder=stats(rows, "ladder"),
+                 first=stats(rows, "first"))
+    msg = gate.describe("BTC", plan, END, trial)
+    assert "Üç hedef" in msg and "dört" not in msg.lower()

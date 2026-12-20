@@ -37,15 +37,16 @@ class Plan:
     @classmethod
     def from_setup(cls, item):
         costs = item.execution_costs
-        targets = tuple(getattr(item, key) for key in KEYS)
+        keys = KEYS if item.tp4 is not None else KEYS[:3]
+        targets = tuple(getattr(item, key) for key in keys)
         if (item.strategy_id != "smc" or item.model_id or item.entry_type != "LIMIT"
                 or not all(number(x) and x > 0 for x in (item.entry_price, item.stop_loss, *targets))
                 or not valid_geometry(item.direction, item.entry_price, item.stop_loss, targets)):
-            raise ValueError("Dört hedefli SMC LIMIT planı gerekli")
+            raise ValueError("Üç veya dört hedefli SMC LIMIT planı gerekli")
         if not isinstance(costs, dict) or costs.get("model") != MODEL:
             raise ValueError("Maliyet modeli eksik")
         weights = costs.get("partial_exit_weights")
-        if (not isinstance(weights, dict) or set(weights) != set(KEYS)
+        if (not isinstance(weights, dict) or set(weights) != set(keys)
                 or not all(number(w) and 0 < w < 1 for w in weights.values())
                 or abs(sum(weights.values()) - 1) > 1e-8
                 or not all(number(costs.get(k)) and 0 <= costs[k] < 1 for k in RATES)):
