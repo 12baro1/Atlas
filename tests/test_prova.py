@@ -250,3 +250,35 @@ def test_default_three_targets_use_saved_weights_and_break_even_after_tp2(side):
                  first=stats(rows, "first"))
     msg = gate.describe("BTC", plan, END, trial)
     assert "Üç hedef" in msg and "dört" not in msg.lower()
+
+
+@pytest.mark.parametrize("side", ["LONG", "SHORT"])
+@pytest.mark.parametrize("offset", [1, 2, 8])
+def test_target_open_blocks_later_limit_even_when_bar_crosses_entry(side, offset):
+    bars = path()
+    bars[offset].open = bars[offset].high = 102.
+    bars[offset].low = 99.
+    if side == "SHORT":
+        bars = [Candle(b.time, 200-b.open, 200-b.low, 200-b.high, 200-b.close, 1.) for b in bars]
+    assert paired(Plan.from_setup(setup(side)), bars, 1., 1.) == {"state": "PASSED"}
+
+
+def test_terminal_dispatch_uses_same_read_only_pool(pool, monkeypatch):
+    from atlas_tui import AtlasTUIApp, _is_supported_input
+    from unittest.mock import Mock
+    assert _is_supported_input("prova") and _is_supported_input("prova BTC")
+    assert not _is_supported_input("prova BTC ETH")
+    monkeypatch.setattr(gate.time, "time", lambda: END/1000)
+    item = _make_validated_candidate(pool, "p")
+    vars(item).update(vars(setup()))
+    saved = deepcopy(item)
+    monkeypatch.setattr(gate, "history", lambda name, end: tape())
+    app = Mock()
+    app.runtime._opportunity_pool.return_value = pool
+    app.runtime.normalize_symbol.return_value = BTC
+    for command, expected in [("prova", "/prova BTC"), ("prova BTC", "PROVA · BTC LONG"),
+                              ("/prova btc", "PROVA · BTC LONG")]:
+        AtlasTUIApp._run_command(app, command)
+        assert expected in app.call_from_thread.call_args.args[1]
+    app.runtime.analyze_symbol.assert_not_called()
+    assert item == saved

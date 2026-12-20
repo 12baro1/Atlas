@@ -126,6 +126,9 @@ def paired(plan, bars, anchor, reference):
     if sign * (path[1].open - plan.entry) <= 0:
         return dict(state="MISSED")
     for i, b in enumerate(path):
+        # Unlike the two wicks, the open is known to precede any intrabar fill.
+        if sign * (b.open - plan.first) >= 0:
+            return dict(state="PASSED")
         adverse, favorable = (b.low, b.high) if sign == 1 else (b.high, b.low)
         if 1 <= i <= 8 and sign * (adverse - plan.entry) < 0:
             # An entry wick proves no earlier TP. Keep only the adverse excursion.
