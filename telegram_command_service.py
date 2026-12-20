@@ -969,6 +969,8 @@ class TelegramCommandService:
             return parts[0].upper() if _is_symbol_input(parts[0]) else None
         if command and command.handler in {"handle_best_five", "handle_best_ten"}:
             return "FIRSAT KONTROLÜ"
+        if command and command.handler == "handle_prova":
+            return "PROVA"
         if command and command.handler == "handle_seyir":
             return "SEYİR"
         if command and command.handler == "handle_killzone" and len(parts) == 1:
@@ -1381,6 +1383,16 @@ class TelegramCommandService:
     def handle_pool(self) -> str:
         """Show the current validated opportunity pool without starting a scan."""
         return self._format_best_setups(20)
+
+    def handle_prova(self, symbol=None) -> str:
+        from atlas_tui import _is_symbol_input
+        from pusula.prova_gate import observe, shortlist
+
+        if not symbol:
+            return shortlist(get_opportunity_pool())
+        if not _is_symbol_input(symbol):
+            return "Kullanım · /prova ADA"
+        return observe(get_opportunity_pool(), self.runtime.normalize_symbol(symbol))
 
     def handle_entry_check(self, symbol=None) -> str:
         """Inspect the stored sweep only. Never subscribe, scan or publish a live entry."""
