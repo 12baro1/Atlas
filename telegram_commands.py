@@ -49,6 +49,7 @@ TELEGRAM_COMMANDS = [
     TelegramCommand("eniyi10", "Havuzdaki en iyi 10 güncel setup’ı göster ve takibe al", "handle_best_ten", "scan"),
     TelegramCommand("havuz", "Havuzdaki doğrulanmış setup listesini göster", "handle_pool", "setup"),
     TelegramCommand("havuzdurum", "Kalıcı setup havuzu durumu", "handle_pool_status", "setup"),
+    TelegramCommand("prova", "Havuz planını geçmiş fiyatlarda sına · /prova ADA", "handle_prova", "setup", True, "sembol", True),
     TelegramCommand("giris", "15 dk süpürme ve dönüş kontrolü · /giris ADA", "handle_entry_check", "setup", True, "sembol", True),
     TelegramCommand("setup", "Belirtilen sembolün havuz setup detayları (örn: /setup BTC)", "handle_setup_symbol", "setup", True, "symbol"),
     TelegramCommand("kapat", "Yalnız Atlas takibindeki kalan miktarı kapat (örn: /kapat ERA)", "handle_close_tracked", "setup", True, "symbol"),

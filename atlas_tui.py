@@ -105,11 +105,21 @@ def _parse_liquidity_command(value: str):
     return False
 
 
+def _parse_prova_command(value: str):
+    parts = str(value or "").strip().split()
+    if not parts or parts[0].lower() not in {"prova", "/prova"}:
+        return False
+    if len(parts) == 1:
+        return None
+    return parts[1].upper() if len(parts) == 2 and _is_symbol_input(parts[1]) else False
+
+
 def _is_supported_input(value: str) -> bool:
     """Recognize supported commands before treating input as a coin ticker."""
     return (
         _parse_scan_command(value) is not None
         or _is_report_command(value)
+        or _parse_prova_command(value) is not False
         or _parse_liquidity_command(value) is not False
         or _is_symbol_input(value)
     )
@@ -645,6 +655,7 @@ class AtlasTUIApp(App):
                 "PERFORMANS / ANALİZ\n"
                 "• performans — sinyal ve manuel işlem sonuçlarını ayrı göster\n"
                 "• öğrenme — geçmiş işlem öğrenme verisini göster\n"
+                "• prova veya prova ADA — havuzdaki limit planlarının çıkışlarını karşılaştır\n"
                 "• likidite BTC — BSL/SSL, EQH/EQL ve sweep haritası\n\n"
                 "Atlas emir göndermez. Sıralama puanı kazanma olasılığı değildir.\n"
                 "Çıktıda gezinme: PageUp / PageDown veya Ctrl+U / Ctrl+D.\n"
@@ -664,9 +675,10 @@ class AtlasTUIApp(App):
         self.query_one("#events", RichLog).clear()
         self._code_frame_index = 0
         self._log_event(f"ANALYSIS TRACE STARTED  |  {command.upper()}")
-        self._motor_cycle_active = not _is_report_command(command)
+        is_prova = _parse_prova_command(command) is not False
+        self._motor_cycle_active = not _is_report_command(command) and not is_prova
         self._trace_active = self._motor_cycle_active
-        if _is_symbol_input(command):
+        if not is_prova and _is_symbol_input(command):
             symbol = command.strip().upper()
             self._active_symbol = symbol if "/" in symbol else f"{symbol}/USDT:USDT"
             self.query_one("#chart", Static).update(self._chart_renderable([], self._active_symbol))
@@ -677,10 +689,11 @@ class AtlasTUIApp(App):
             self._request_market_refresh()
         elif _parse_scan_command(command) is not None:
             self._log_event(f"MARKET SCAN START  |  {command.upper()}")
-        if not _is_report_command(command):
+        if self._motor_cycle_active:
             self.query_one("#motors", Static).update(self._motors_renderable("RUNNING"))
             self.query_one("#pipeline", Static).update(self._pipeline_renderable("RUNNING"))
-        self._show(f"{command.upper()}\nAnaliz ediliyor…\nVeri kaynağına bağlanılıyor.")
+        self._show("PROVA · Havuz planları kontrol ediliyor…" if is_prova else
+                   f"{command.upper()}\nAnaliz ediliyor…\nVeri kaynağına bağlanılıyor.")
         threading.Thread(target=self._run_command, args=(command,), daemon=True).start()
 
     def _run_command(self, command: str) -> None:
@@ -688,7 +701,15 @@ class AtlasTUIApp(App):
             lowered = command.strip().lower()
             scan_request = _parse_scan_command(lowered)
             liquidity_symbol = _parse_liquidity_command(command)
-            if _is_report_command(command):
+            prova_symbol = _parse_prova_command(command)
+            if prova_symbol is not False:
+                from pusula.prova_gate import observe, shortlist
+                pool = self.runtime._opportunity_pool()
+                if prova_symbol is None:
+                    result_text = shortlist(pool)
+                else:
+                    result_text = observe(pool, self.runtime.normalize_symbol(prova_symbol))
+            elif _is_report_command(command):
                 result_text = self._format_performance(command)
             elif liquidity_symbol is not False:
                 symbol = liquidity_symbol or self.runtime.current_symbol()
