@@ -63,3 +63,7 @@ Ayna'da 166 sabit zaman penceresi var. Son dönemdeki 26 karardan 21'i giriş ko
 Ritim'de Örgü'nün 2025 neti +%4,08, çift giderde +%2,68. 2026'da 15 Aralık dahil net −%6,71, çift giderde −%8,07. Yıllar ayrı başlar. Sonuç bileşenleri başlangıç sermayesine göre gösterilir. Yedi farklı başlangıç gününü karşılaştırma, ana test sonrasında eklenen bir duyarlılık ölçümüdür. Yeni başlangıç günü seçilmez.
 
 Binance verisi herkese açık USDT vadeli `/fapi/v1/klines` ve `/fapi/v1/fundingRate` uçlarından gelir. Fonlama kayıtlarının ilk dakikadaki zaman farkları ilgili döneme yuvarlanır. İşlem giderleri varsayımdır. Özel hesap veya emir bağlantısı bulunmaz.
+
+## Yön · fiyat koşulları
+
+[Gate USDT vadeli yön araştırması](YON.md) 30 kontratta 6, 24 ve 72 saat sonraki hareketleri ve işlem maliyetleriyle iki strateji adayını sınar. Her iki aday da kontrolü geçemedi. Geçmiş veri araştırması için `python -m pusula.yon --export /tmp/atlas-yon.json` çalıştırılır.
