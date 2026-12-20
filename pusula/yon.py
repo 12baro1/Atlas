@@ -94,11 +94,13 @@ def triggers(f, sign):
     return a, b
 
 
-def choices(f, sign, rule):
+def choices(f, sign, rule, *, prefer_both=True):
     a, b = triggers(f, sign)
     active = {"A": a, "B": b, "AB": a | b}[rule] & f["valid"][:, None]
-    both = a & b & active
-    eligible = np.where(both.any(axis=1, keepdims=True), both, active)
+    eligible = active
+    if prefer_both:
+        both = a & b & active
+        eligible = np.where(both.any(axis=1, keepdims=True), both, active)
     # Stable first match in the frozen universe for equal price changes.
     which = np.where(eligible, -sign*f["day"], -np.inf).argmax(axis=1)
     return np.where(active.any(axis=1), which, -1)
@@ -183,7 +185,7 @@ def stats(rows):
 def replay(d, x, names, f, start, end, model):
     sign, rule, exit_type = model[:3]
     variant = model[3] if len(model) == 4 else None
-    picks = choices(f, sign, rule)
+    picks = choices(f, sign, rule, prefer_both=variant is None)
     decisions = d + HOUR
     valid = (decisions % (4*HOUR) == 0) & (decisions >= start) & (decisions+25*HOUR <= end)
     rows, skipped, free, missing = [], 0, start, []

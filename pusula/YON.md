@@ -21,20 +21,22 @@ Kontroller açılmadan önce 2022–2024 içinde ilk ve tekrarlanan sinyalleri, 
 
 - Son 24 saatte en az %5 düşüş ve gerçekleşmiş toplam fonlama sıfırın altında. Onlu sepette en çok düşen uygun kontrat. Dört saatlik karar anı, tek pozisyon. Karar anındaki son 24 saatlik dipten iki ATR aşağısı ilk geçersizlik eşiği. Bir saat sonraki açılış ilk eşikten yüksek ve sinyal kapanışından düşük olmalı. İlk deneydeki mutlak 1 ATR bandı bu ikinci hipotezde kullanılmaz.
 - Aynı üç çıkış, üç farklı stop ile denendi. İlk eşik, bekleme saatinin dip fiyatının iki ATR altı ile ilk eşikten düşük olan, girişin dört ATR altı ile ilk eşikten düşük olan. Erken kapanan işlemde bile girişten itibaren 24 saat dolana kadar yeni pozisyon yok. 24 saatin sonunda bir yeni saatlik mumdan sonra ilk dört saatlik karara geç. Diğer masraflar ve dolum varsayımları aynı.
-- Dokuz ek modeli ilk ölçütlerle sıraladık. Geliştirmede geçenler arasında en kötü yıl neti en yüksek aday, **dört ATR tabanlı stop ve önceki günlük kapanış** oldu. Hedef sinyalden tam 24 saat önceki saatlik kapanış. 114 işlem, %55,3 isabet, +11,577R, çift gider +8,139R, en kötü yıl +1,966R. Bundan sonra ilk aday ve bu aday aynı üç kontrol grubunda değişmeden karşılaştırılacak. Ek adayın kontrol eşiği ilk adayla aynı. Kontrollere göre üçüncü bir tur yapılmayacak.
+- Dokuz ek modeli ilk ölçütlerle sırala. Geliştirmede geçenler arasında en kötü yıl neti en yüksek adayı ilk adayla aynı üç kontrol grubunda karşılaştır. Ek adayın kontrol eşiği ilk adayla aynı. Kontrollere göre üçüncü bir tur yapılmayacak.
 
 ## Sonuçlar
 
-**BEKLE.** İlk aday ve ikinci aday üç kontrolün hiçbirinde bütün şartları geçmedi. Yön araştırması havuza, tarayıcıya veya emir sistemine bağlanmadı. Yeni sembol eklenmedi, kontrol görüldükten sonra strateji değiştirilmedi. Geliştirmede bakılan eşikler, saat tercihleri ve devam denemeleri seçim yanlılığı yaratır.
+**BEKLE.** Her iki aday da üç kontrolün hiçbirinde bütün şartları geçmedi. Yön araştırması havuza, tarayıcıya veya emir sistemine bağlanmadı. Geliştirmede bakılan eşikler, saat tercihleri ve devam denemeleri seçim yanlılığı yaratır.
+
+İlk uygulama ikinci hipotezde de A ve B koşullarını birlikte sağlayan kontrata öncelik verdi. Bu hata kontrol sonuçları görüldükten sonra düzeltildi. Önceki günlük kapanışı hedefleyen ilk hesapta kontrol sonuçları −2,59R, +1,78R ve −10,05R idi. Aday sıralamasını planlandığı gibi yalnız günlük düşüşe göre yapıp tüm modelleri aynı seçim ölçütleriyle yeniden çalıştırdık. İlk 18 model, ilk aday ve fiyat istatistikleri değişmedi. Ek dokuz modelde geliştirme eşiklerini yalnız **dört ATR tabanlı stop ve son 24 saatlik fiyat aralığının ortasını hedefleyen** model geçti. Düzeltilmiş sonuçlar yeni bir kör test sayılmaz.
 
 | İkinci aday | Kazanan / işlem | İsabet | Net R | R / işlem | Kâr faktörü | En büyük düşüş R | Çift gider net R |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2022–24 ilk 10 | 63 / 114 | %55,3 | +11,58 | +0,102 | 1,42 | 3,64 | +8,14 |
-| 2025–Kasım 2026 ilk 10 | 43 / 100 | %43,0 | −2,59 | −0,026 | 0,91 | 8,89 | −6,23 |
-| Aynı dönem ikinci 10 | 57 / 117 | %48,7 | +1,78 | +0,015 | 1,05 | 4,61 | −2,19 |
-| Aynı dönem üçüncü 10 | 53 / 126 | %42,1 | −10,05 | −0,080 | 0,75 | 11,78 | −13,74 |
+| 2022–24 ilk 10 | 69 / 112 | %61,6 | +7,25 | +0,065 | 1,28 | 3,67 | +3,88 |
+| 2025–Kasım 2026 ilk 10 | 51 / 98 | %52,0 | −3,73 | −0,038 | 0,86 | 9,87 | −7,36 |
+| Aynı dönem ikinci 10 | 58 / 115 | %50,4 | −3,56 | −0,031 | 0,89 | 5,51 | −7,49 |
+| Aynı dönem üçüncü 10 | 61 / 122 | %50,0 | −11,10 | −0,091 | 0,70 | 11,86 | −14,71 |
 
-İlk aday kontrol gruplarında sırasıyla 160, 196 ve 195 işlemde −0,16R, +5,94R ve −24,78R verdi. İkinci adayda ilk onlu grubun brüt +1,14R sonucu, 3,64R işlem gideri ve 0,10R fonlama sonrası −2,59R oldu. İkinci onluda en iyi üç kapanış hariç −2,65R. Üçüncü onluda brüt −6,22R. Düşüş, gerçekleşmiş sonuçların sıfırdan başlayan toplamında zirveden en düşük noktaya farktır. Bileşik getiri, pozisyon büyüklüğü, gerçek likidasyon ve derinlik etkisi ölçülmedi.
+İlk aday kontrol gruplarında sırasıyla 160, 196 ve 195 işlemde −0,16R, +5,94R ve −24,78R verdi. İkinci adayda ilk onluda brüt −0,02R, ikinci onluda brüt +0,48R, üçüncü onluda brüt −7,37R görüldü. İkinci grubun 3,93R işlem gideri ve 0,11R fonlama yükü brüt kazancı aştı. Düşüş, gerçekleşmiş sonuçların sıfırdan başlayan toplamında zirveden en düşük noktaya farktır. Bileşik getiri, pozisyon büyüklüğü, gerçek likidasyon ve derinlik etkisi ölçülmedi.
 
 ## Fiyat hareketi ve işlem arasındaki fark
 

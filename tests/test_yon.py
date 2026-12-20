@@ -98,3 +98,18 @@ def test_no_trades_or_missing_position_never_passes():
     m = y.stats(rows)
     assert y.passed({"metrics": m, "missing": []})
     assert not y.passed({"metrics": m, "missing": [["AAA", "gap"]]})
+
+
+def test_second_hypothesis_ranks_by_daily_drop_even_if_only_runner_up_meets_b():
+    d, x = sample()
+    i = 199
+    x[i, :, :4] = 96., 97., 94., 95.
+    x[i, :2, 5] = -.0001
+    x[i, 0, :4] = 97., 98., 93., 94.
+    x[i-4, 1, :4] = 92., 93., 90., 91.
+    x[i, 1, :4] = 91., 92., 89., 90.
+    x[i+1:i+3, :2, :4] = [[93., 95., 92., 93.], [89., 91., 88., 89.]]
+    f = y.features(x)
+    for variant, index in [((), 0), (("BASE",), 1), (("WAIT",), 1), (("WIDE",), 1)]:
+        r = y.replay(d, x, y.SYMBOLS, f, y.START, d[-1], (1, "A", "PREV", *variant))
+        assert r["rows"][0]["symbol"] == y.SYMBOLS[index]
